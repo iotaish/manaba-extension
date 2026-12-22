@@ -118,3 +118,257 @@ Deno.test("ManabaBackgroundService: 依存モジュール欠落なく初期化�
     globalThis.chrome = origChrome;
   }
 });
+
+async function withMockedBackgroundEnv(options, fn) {
+  const origBrowser = globalThis.browser;
+  const origChrome = globalThis.chrome;
+  const origFetch = globalThis.fetch;
+
+  const calls = {
+    canceled: [],
+    erased: [],
+    downloaded: [],
+    fetched: [],
+    tabMessages: [],
+  };
+  let downloadCreatedListener = null;
+  let messageListener = null;
+
+  const configText = await Deno.readTextFile(
+    new URL("../source_code/config.json", import.meta.url),
+  );
+  const config = JSON.parse(configText);
+
+  globalThis.browser = undefined;
+  globalThis.chrome = {
+    runtime: {
+      id: "ext-test-id",
+      getURL: (path) => `chrome-extension://ext-test-id/${path}`,
+      onInstalled: { addListener: () => {} },
+      onMessage: { addListener: (listener) => (messageListener = listener) },
+    },
+    storage: {
+      local: {
+        get: (_keys, cb) => cb({}),
+        set: (_items, cb) => cb?.(),
+        remove: (_keys, cb) => cb?.(),
+      },
+    },
+    webRequest: {
+      onHeadersReceived: { addListener: () => {} },
+    },
+    tabs: {
+      sendMessage: (tabId, payload) => {
+        calls.tabMessages.push({ tabId, payload });
+        return Promise.resolve();
+      },
+    },
+    downloads: {
+      onCreated: { addListener: (listener) => (downloadCreatedListener = listener) },
+      onChanged: { addListener: () => {} },
+      cancel: (id, cb) => {
+        calls.canceled.push(id);
+        cb?.();
+      },
+      erase: (query, cb) => {
+        calls.erased.push(query);
+        cb?.();
+      },
+      download: (opts, cb) => {
+        calls.downloaded.push(opts);
+        cb?.(calls.downloaded.length);
+      },
+    },
+  };
+
+  globalThis.fetch = (input) => {
+    const url = String(input);
+    if (url.endsWith("/config.json")) {
+      return Promise.resolve(
+        new Response(JSON.stringify(config), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    }
+    calls.fetched.push(url);
+    return Promise.resolve(options.fetchHandler(url));
+  };
+
+  try {
+    const service = new ManabaBackgroundService();
+    service.init();
+    const fireDownloadCreated = async (item) => {
+      downloadCreatedListener(item);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    };
+    const sendMessage = (msg) =>
+      new Promise((resolve) => {
+        messageListener(msg, {}, resolve);
+      });
+    await fn({ calls, fireDownloadCreated, sendMessage });
+  } finally {
+    globalThis.browser = origBrowser;
+    globalThis.chrome = origChrome;
+    globalThis.fetch = origFetch;
+  }
+}
+
+Deno.test("ManabaBackgroundService: 起動時の履歴再通知（完了済み・中断済み・古い開始時刻・自己起動・HTML MIME）は無視する", async () => {
+  await withMockedBackgroundEnv(
+    {
+      fetchHandler: () => new Response("should not fetch", { status: 200 }),
+    },
+    async ({ calls, fireDownloadCreated }) => {
+      const keyUrl = "https://cit.manaba.jp/ct/page_1_2_3/slide.key?view=full";
+      const freshIso = new Date().toISOString();
+      const staleIso = new Date(Date.now() - 5 * 60_000).toISOString();
+
+      await fireDownloadCreated({
+        id: 1,
+        url: keyUrl,
+        state: "complete",
+        startTime: freshIso,
+      });
+      await fireDownloadCreated({
+        id: 2,
+        url: keyUrl,
+        state: "interrupted",
+        startTime: freshIso,
+      });
+      await fireDownloadCreated({
+        id: 3,
+        url: keyUrl,
+        state: "in_progress",
+        startTime: staleIso,
+      });
+      await fireDownloadCreated({
+        id: 4,
+        url: keyUrl,
+        state: "in_progress",
+        startTime: freshIso,
+        byExtensionId: "ext-test-id",
+      });
+      await fireDownloadCreated({
+        id: 5,
+        url: keyUrl,
+        state: "in_progress",
+        startTime: freshIso,
+        mime: "text/html",
+      });
+
+      assert.deepEqual(calls.canceled, []);
+      assert.deepEqual(calls.erased, []);
+      assert.deepEqual(calls.fetched, []);
+      assert.deepEqual(calls.downloaded, []);
+    },
+  );
+});
+
+Deno.test("ManabaBackgroundService: 新規 .key ダウンロードがログイン画面 HTML を返した場合はフォールバック再ダウンロードしない", async () => {
+  await withMockedBackgroundEnv(
+    {
+      fetchHandler: () =>
+        new Response("<!DOCTYPE HTML><html><title>manaba - login</title></html>", {
+          status: 200,
+          headers: { "content-type": "text/html; charset=UTF-8" },
+        }),
+    },
+    async ({ calls, fireDownloadCreated }) => {
+      const keyUrl = "https://cit.manaba.jp/ct/page_1_2_3/slide.key?view=full";
+      await fireDownloadCreated({
+        id: 10,
+        tabId: 7,
+        url: keyUrl,
+        state: "in_progress",
+        startTime: new Date().toISOString(),
+      });
+
+      assert.deepEqual(calls.canceled, [10]);
+      assert.deepEqual(calls.erased, [{ id: 10 }]);
+      assert.deepEqual(calls.fetched, [keyUrl]);
+      assert.deepEqual(calls.downloaded, []);
+      assert.equal(calls.tabMessages.length, 1);
+      assert.equal(calls.tabMessages[0].payload.ok, false);
+      assert.equal(calls.tabMessages[0].payload.reason, "html_response");
+    },
+  );
+});
+
+Deno.test("ManabaBackgroundService: Content-Type が octet-stream でも本文が HTML ならフォールバック再ダウンロードしない", async () => {
+  await withMockedBackgroundEnv(
+    {
+      fetchHandler: () =>
+        new Response("\uFEFF  <!doctype html><html>login</html>", {
+          status: 200,
+          headers: { "content-type": "application/octet-stream" },
+        }),
+    },
+    async ({ calls, fireDownloadCreated }) => {
+      const keyUrl = "https://cit.manaba.jp/ct/page_1_2_3/slide.key?view=full";
+      await fireDownloadCreated({
+        id: 11,
+        tabId: 8,
+        url: keyUrl,
+        state: "in_progress",
+        startTime: new Date().toISOString(),
+      });
+
+      assert.deepEqual(calls.downloaded, []);
+      assert.equal(calls.tabMessages[0].payload.reason, "html_response");
+    },
+  );
+});
+
+Deno.test("ManabaBackgroundService: bypassUrls は url と finalUrl が異なる場合でも一致して再処理を抑制する", async () => {
+  await withMockedBackgroundEnv(
+    {
+      fetchHandler: () => new Response("should not fetch", { status: 200 }),
+    },
+    async ({ calls, fireDownloadCreated, sendMessage }) => {
+      const rawUrl = "https://cit.manaba.jp/ct/page_1_2_3/slide.key";
+      const finalUrl = "https://cit.manaba.jp/ct/page_1_2_3/slide.key?view=full";
+      await sendMessage({ type: "MARK_BYPASS_DOWNLOAD", url: rawUrl });
+
+      await fireDownloadCreated({
+        id: 12,
+        url: rawUrl,
+        finalUrl,
+        state: "in_progress",
+        startTime: new Date().toISOString(),
+      });
+
+      assert.deepEqual(calls.canceled, []);
+      assert.deepEqual(calls.fetched, []);
+      assert.deepEqual(calls.downloaded, []);
+    },
+  );
+});
+
+Deno.test("ManabaBackgroundService: 通常のバイナリ .key ダウンロードが変換失敗した場合は従来どおり元ファイルへフォールバックする", async () => {
+  await withMockedBackgroundEnv(
+    {
+      fetchHandler: () =>
+        new Response(new Uint8Array([0x00, 0x01, 0x02, 0x03]), {
+          status: 200,
+          headers: { "content-type": "application/octet-stream" },
+        }),
+    },
+    async ({ calls, fireDownloadCreated }) => {
+      const keyUrl = "https://cit.manaba.jp/ct/page_1_2_3/slide.key?view=full";
+      await fireDownloadCreated({
+        id: 13,
+        tabId: 9,
+        url: keyUrl,
+        state: "in_progress",
+        startTime: new Date().toISOString(),
+      });
+
+      assert.deepEqual(calls.canceled, [13]);
+      assert.deepEqual(calls.erased, [{ id: 13 }]);
+      assert.equal(calls.downloaded.length, 1);
+      assert.equal(calls.downloaded[0].url, keyUrl);
+      assert.equal(calls.tabMessages[0].payload.ok, false);
+    },
+  );
+});

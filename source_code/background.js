@@ -11,6 +11,9 @@
 
   const HEADER_CACHE_TTL_MS = 60_000;
   const BYPASS_CACHE_TTL_MS = 30_000;
+  const DOWNLOAD_MAX_AGE_MS = 60_000;
+  const HTML_CONTENT_TYPE_RE = /^\s*(?:text\/html|application\/xhtml\+xml)\b/i;
+  const HTML_DOC_PREFIX_RE = /^(?:<!doctype\s+html\b|<html\b)/i;
 
   /**
    * 拡張機能のバックグラウンド処理（ダウンロード検知・変換・メッセージ処理）を統括するクラス
@@ -116,9 +119,7 @@
           return { ok: true, settings };
         }
         case "MARK_BYPASS_DOWNLOAD": {
-          if (message.url) {
-            this.bypassUrls.set(message.url, Date.now() + BYPASS_CACHE_TTL_MS);
-          }
+          this.#markBypassUrl(message.url);
           return { ok: true };
         }
         case "FETCH_MANABA_HTML": {
@@ -179,7 +180,7 @@
         case "DOWNLOAD_ORIGINAL_KEY": {
           const url = String(message.url || "");
           if (!url) return { ok: false, error: "missing_url" };
-          this.bypassUrls.set(url, Date.now() + BYPASS_CACHE_TTL_MS);
+          this.#markBypassUrl(url);
           const downloadId = await BrowserApi.download({
             url,
             filename: message.filename || undefined,
@@ -192,16 +193,88 @@
       }
     }
 
+    #markBypassUrl(...urls) {
+      const expiresAt = Date.now() + BYPASS_CACHE_TTL_MS;
+      for (const candidate of urls) {
+        const normalized = String(candidate || "");
+        if (normalized) {
+          this.bypassUrls.set(normalized, expiresAt);
+        }
+      }
+    }
+
+    #consumeBypassUrl(...urls) {
+      let matched = false;
+      for (const candidate of urls) {
+        const normalized = String(candidate || "");
+        if (normalized && this.bypassUrls.has(normalized)) {
+          this.bypassUrls.delete(normalized);
+          matched = true;
+        }
+      }
+      return matched;
+    }
+
+    static #isHtmlContentType(contentType) {
+      return HTML_CONTENT_TYPE_RE.test(String(contentType || ""));
+    }
+
+    static #looksLikeHtmlBytes(bytes) {
+      if (!(bytes instanceof Uint8Array) || bytes.length === 0) {
+        return false;
+      }
+      const headBytes = bytes.subarray(0, Math.min(bytes.length, 512));
+      const headText = new TextDecoder("utf-8", { fatal: false })
+        .decode(headBytes)
+        .replace(/^\uFEFF/, "")
+        .trimStart();
+      return HTML_DOC_PREFIX_RE.test(headText);
+    }
+
+    static #isStaleDownloadItem(item, nowMs = Date.now()) {
+      const rawStartTime = item?.startTime;
+      if (rawStartTime === undefined || rawStartTime === null || rawStartTime === "") {
+        return false;
+      }
+      const startedAtMs = typeof rawStartTime === "number"
+        ? rawStartTime
+        : Date.parse(String(rawStartTime));
+      if (!Number.isFinite(startedAtMs)) {
+        return false;
+      }
+      return nowMs - startedAtMs > DOWNLOAD_MAX_AGE_MS;
+    }
+
     async #onDownloadCreated(item) {
       this.#pruneExpiredMaps();
-      const url = String(item?.finalUrl || item?.url || "");
+      const rawUrl = String(item?.url || "");
+      const finalUrl = String(item?.finalUrl || "");
+      const url = finalUrl || rawUrl;
       if (!url || url.startsWith("blob:") || url.startsWith("data:")) {
         return;
       }
 
+      // 起動時のダウンロード履歴再通知（完了済み・中断済み・古い開始時刻）は絶対に再処理しない
+      if (item?.state && item.state !== "in_progress") {
+        return;
+      }
+      if (ManabaBackgroundService.#isStaleDownloadItem(item)) {
+        return;
+      }
+
+      // 拡張機能自身が起動したダウンロードは再処理しない（SW再起動でbypassUrlsが消えても防止）
+      const ownExtensionId = BrowserApi.getRawApi()?.runtime?.id;
+      if (ownExtensionId && item?.byExtensionId && item.byExtensionId === ownExtensionId) {
+        return;
+      }
+
       // 拡張機能自身が起動したバイパス・フォールバックダウンロードは再処理しない
-      if (this.bypassUrls.has(url)) {
-        this.bypassUrls.delete(url);
+      if (this.#consumeBypassUrl(rawUrl, finalUrl)) {
+        return;
+      }
+
+      // ログイン画面等の HTML レスポンスは .key 変換・再ダウンロード対象外にする
+      if (ManabaBackgroundService.#isHtmlContentType(item?.mime)) {
         return;
       }
 
@@ -217,7 +290,8 @@
         return;
       }
 
-      const headerEntry = this.headerFilenameByUrl.get(url);
+      const headerEntry = this.headerFilenameByUrl.get(url) ||
+        this.headerFilenameByUrl.get(rawUrl);
       const candidateName = headerEntry?.filename || item.filename ||
         FilenameUtils.extractFilenameFromUrl(url);
       if (
@@ -243,7 +317,26 @@
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}`);
         }
+        const contentType = response.headers?.get?.("content-type") || "";
+        if (ManabaBackgroundService.#isHtmlContentType(contentType)) {
+          this.#notifyTab(item.tabId, {
+            type: "KEY_CONVERT_STATUS",
+            ok: false,
+            reason: "html_response",
+            filename: sourceFilename,
+          });
+          return;
+        }
         const keyBytes = new Uint8Array(await response.arrayBuffer());
+        if (ManabaBackgroundService.#looksLikeHtmlBytes(keyBytes)) {
+          this.#notifyTab(item.tabId, {
+            type: "KEY_CONVERT_STATUS",
+            ok: false,
+            reason: "html_response",
+            filename: sourceFilename,
+          });
+          return;
+        }
         const result = await this.converter.convert(keyBytes, {
           filename: sourceFilename,
           converterEndpointUrl: settings.converterEndpointUrl,
@@ -268,7 +361,7 @@
         });
 
         if (settings.keepOriginalKeyOnFail) {
-          this.bypassUrls.set(url, Date.now() + BYPASS_CACHE_TTL_MS);
+          this.#markBypassUrl(rawUrl, finalUrl);
           await BrowserApi.download({ url, conflictAction: "uniquify" });
         }
       } catch (err) {
@@ -279,7 +372,7 @@
           filename: sourceFilename,
         });
         if (settings.keepOriginalKeyOnFail) {
-          this.bypassUrls.set(url, Date.now() + BYPASS_CACHE_TTL_MS);
+          this.#markBypassUrl(rawUrl, finalUrl);
           await BrowserApi.download({ url, conflictAction: "uniquify" });
         }
       }
