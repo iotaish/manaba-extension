@@ -142,9 +142,15 @@
     /**
      * リネームダイアログを開き、リアルタイムバリデーションと確定されたファイル名を返す
      * @param {string[]} filenames
-     * @returns {Promise<{ index: number, newFilename: string, sanitizedChanged: boolean } | null>}
+     * @param {{
+     *   expectedExtensions?: string[],
+     *   context?: object,
+     *   presets?: Array<{ label: string, pattern: string }>,
+     *   history?: string[]
+     * }} [options]
+     * @returns {Promise<{ index: number, newFilename: string, sanitizedChanged: boolean, pattern?: string } | null>}
      */
-    promptRename(filenames) {
+    promptRename(filenames, options = {}) {
       if (!Array.isArray(filenames) || filenames.length === 0) {
         return Promise.resolve(null);
       }
@@ -158,6 +164,7 @@
       const pickerEl = dialog.querySelector('[data-manaba-ext-field="file-picker"]');
       const inputLabelEl = dialog.querySelector('[data-manaba-ext-field="input-label"]');
       const inputEl = dialog.querySelector('[data-manaba-ext-field="filename-input"]');
+      const presetsEl = dialog.querySelector('[data-manaba-ext-field="presets"]');
       const warningsEl = dialog.querySelector('[data-manaba-ext-field="warnings"]');
       const errorEl = dialog.querySelector('[data-manaba-ext-field="error"]');
       const cancelBtn = dialog.querySelector('[data-manaba-ext-action="cancel"]');
@@ -170,6 +177,11 @@
       cancelBtn.textContent = this.config.ui.dialogCancelLabel;
       confirmBtn.textContent = this.config.ui.dialogConfirmLabel;
 
+      const expectedExts = Array.isArray(options?.expectedExtensions)
+        ? options.expectedExtensions
+        : [];
+      let selectedPattern = null;
+
       const renderWarnings = (originalName) => {
         if (!warningsEl || !root.NameValidator) return null;
         const validation = root.NameValidator.validate(
@@ -177,9 +189,24 @@
           originalName,
           this.config.ui.validation || {},
         );
+        const warningMessages = [...validation.warnings];
+        if (expectedExts.length > 0 && root.RenamePresets?.checkExtensionMismatch) {
+          const mismatchInfo = root.RenamePresets.checkExtensionMismatch(
+            inputEl.value,
+            expectedExts,
+          );
+          if (mismatchInfo?.mismatch) {
+            const tpl = this.config.ui.validation?.expectedExtensionMismatchWarning ||
+              "課題の指定形式（{expected}）と異なる拡張子（{current}）です。";
+            const msg = tpl
+              .replaceAll("{expected}", mismatchInfo.expectedExts.join(" / "))
+              .replaceAll("{current}", mismatchInfo.currentExt || "なし");
+            warningMessages.push(msg);
+          }
+        }
         warningsEl.replaceChildren();
-        if (validation.warnings.length > 0) {
-          for (const msg of validation.warnings) {
+        if (warningMessages.length > 0) {
+          for (const msg of warningMessages) {
             const li = this.#cloneTemplate("template.manaba-ext-warning-item-tpl");
             li.textContent = msg;
             warningsEl.appendChild(li);
@@ -195,6 +222,52 @@
         const idx = filenames.length > 1 ? Number(pickerEl.value) || 0 : 0;
         return filenames[idx];
       };
+
+      const presets = Array.isArray(options?.presets) ? options.presets : [];
+      const history = Array.isArray(options?.history) ? options.history : [];
+      if (presetsEl && (presets.length > 0 || history.length > 0)) {
+        presetsEl.replaceChildren();
+        const addChip = (label, pattern, isPreset) => {
+          const item = this.#cloneTemplate("template.manaba-ext-preset-chip-tpl");
+          const btn = item.querySelector("[data-manaba-ext-preset-chip]");
+          if (!btn) return;
+          btn.textContent = label;
+          btn.title = pattern;
+          btn.addEventListener("click", () => {
+            const baseName = getCurrentOriginalName();
+            const split = root.FilenameUtils?.splitExtension?.(baseName) || {
+              stem: baseName,
+              ext: "",
+            };
+            const nextValue = isPreset && root.RenamePresets?.expandTemplate
+              ? root.RenamePresets.expandTemplate(pattern, {
+                ...(options.context || {}),
+                stem: split.stem,
+                ext: split.ext,
+              })
+              : pattern;
+            inputEl.value = nextValue;
+            selectedPattern = pattern;
+            errorEl.dataset.state = "hidden";
+            inputEl.focus();
+            renderWarnings(baseName);
+          });
+          presetsEl.appendChild(item);
+        };
+        for (const preset of presets) {
+          if (preset?.pattern) {
+            addChip(preset.label || preset.pattern, preset.pattern, true);
+          }
+        }
+        for (const entry of history) {
+          if (typeof entry === "string" && entry.trim()) {
+            addChip(entry, entry, false);
+          }
+        }
+        presetsEl.dataset.state = presetsEl.childNodes?.length > 0 ? "visible" : "hidden";
+      } else if (presetsEl) {
+        presetsEl.dataset.state = "hidden";
+      }
 
       const selectInitialStem = (name) => {
         inputEl.value = name;
@@ -282,11 +355,15 @@
           if (typeof dialog.close === "function") {
             dialog.close("confirm");
           }
-          cleanup({
+          const payload = {
             index: selectedIndex,
             newFilename: validation.sanitized,
             sanitizedChanged: validation.changed,
-          });
+          };
+          if (selectedPattern !== null) {
+            payload.pattern = selectedPattern;
+          }
+          cleanup(payload);
         });
 
         if (typeof dialog.showModal === "function") {

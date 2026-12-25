@@ -81,6 +81,16 @@ function createMockPopupDom() {
     "noticeHideEnabled",
     "threadBulkReadEnabled",
     "newsBulkReadEnabled",
+    "homeDeadlineWidgetEnabled",
+    "homeStatusDirectLinkEnabled",
+    "homeTimetableEnhancementEnabled",
+    "homeUnreadSummaryEnabled",
+    "reportDraftAutoSaveEnabled",
+    "reportCharCountEnabled",
+    "reportDropRenameEnabled",
+    "contentNavEnabled",
+    "bulkMaterialDownloadEnabled",
+    "textPreviewEnabled",
     "autoLinkUrlsEnabled",
   ];
   const checkboxes = new Map();
@@ -249,7 +259,7 @@ async function withMockedPopupEnv(initialSettings, fn) {
   }
 }
 
-Deno.test("PopupController: 初期表示で全13設定・バージョンバッジ・ヒント・従属状態・エンドポイント状態を反映する", async () => {
+Deno.test("PopupController: 初期表示で全23設定・バージョンバッジ・ヒント・従属状態・エンドポイント状態を反映する", async () => {
   await withMockedPopupEnv(
     {
       renameFeatureEnabled: false,
@@ -263,6 +273,16 @@ Deno.test("PopupController: 初期表示で全13設定・バージョンバッ�
       threadBulkReadEnabled: true,
       newsBulkReadEnabled: false,
       converterEndpointUrl: "http://127.0.0.1:8787/convert",
+      homeDeadlineWidgetEnabled: false,
+      homeStatusDirectLinkEnabled: true,
+      homeTimetableEnhancementEnabled: false,
+      homeUnreadSummaryEnabled: true,
+      reportDraftAutoSaveEnabled: false,
+      reportCharCountEnabled: true,
+      reportDropRenameEnabled: false,
+      contentNavEnabled: true,
+      bulkMaterialDownloadEnabled: false,
+      textPreviewEnabled: true,
       autoLinkUrlsEnabled: false,
       themeMode: "system",
     },
@@ -279,6 +299,16 @@ Deno.test("PopupController: 初期表示で全13設定・バージョンバッ�
       assert.equal(dom.checkboxes.get("noticeHideEnabled").checked, false);
       assert.equal(dom.checkboxes.get("threadBulkReadEnabled").checked, true);
       assert.equal(dom.checkboxes.get("newsBulkReadEnabled").checked, false);
+      assert.equal(dom.checkboxes.get("homeDeadlineWidgetEnabled").checked, false);
+      assert.equal(dom.checkboxes.get("homeStatusDirectLinkEnabled").checked, true);
+      assert.equal(dom.checkboxes.get("homeTimetableEnhancementEnabled").checked, false);
+      assert.equal(dom.checkboxes.get("homeUnreadSummaryEnabled").checked, true);
+      assert.equal(dom.checkboxes.get("reportDraftAutoSaveEnabled").checked, false);
+      assert.equal(dom.checkboxes.get("reportCharCountEnabled").checked, true);
+      assert.equal(dom.checkboxes.get("reportDropRenameEnabled").checked, false);
+      assert.equal(dom.checkboxes.get("contentNavEnabled").checked, true);
+      assert.equal(dom.checkboxes.get("bulkMaterialDownloadEnabled").checked, false);
+      assert.equal(dom.checkboxes.get("textPreviewEnabled").checked, true);
       assert.equal(dom.checkboxes.get("autoLinkUrlsEnabled").checked, false);
 
       assert.equal(dom.downloadRadios.find((r) => r.value === "silent").checked, true);
@@ -413,12 +443,15 @@ Deno.test("PopupController: エンドポイント URL の保存・検証エラ�
   });
 });
 
-Deno.test("popup.html / popup.css: 全13設定の配置順序・セマンティック構造・規約遵守を維持する", () => {
+Deno.test("popup.html / popup.css: 全23設定の配置順序・セマンティック構造・規約遵守を維持する", () => {
   const requiredNames = [
     "downloadOpenMode",
     "previewOpenMode",
     "multiPreviewEnabled",
     "pdfPreviewEnabled",
+    "textPreviewEnabled",
+    "contentNavEnabled",
+    "bulkMaterialDownloadEnabled",
     "autoLinkUrlsEnabled",
     "alwaysConvertKeyToPdf",
     "keepOriginalKeyOnFail",
@@ -426,7 +459,14 @@ Deno.test("popup.html / popup.css: 全13設定の配置順序・セマンティ�
     "noticeHideEnabled",
     "threadBulkReadEnabled",
     "newsBulkReadEnabled",
+    "homeDeadlineWidgetEnabled",
+    "homeStatusDirectLinkEnabled",
+    "homeTimetableEnhancementEnabled",
+    "homeUnreadSummaryEnabled",
     "renameFeatureEnabled",
+    "reportDraftAutoSaveEnabled",
+    "reportCharCountEnabled",
+    "reportDropRenameEnabled",
     "themeMode",
   ];
   for (const name of requiredNames) {

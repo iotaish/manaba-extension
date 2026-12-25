@@ -13,7 +13,7 @@ Last updated: 2026-11-30
 - **リネーム機能・`.key` → `.pdf` 変換機能**:
   ファイルのアップロード前リネームおよび Apple Keynote（`.key`）ファイルの PDF 変換処理（ZIP 内蔵プレビュー抽出および内蔵 `.iwa` レンダラによる変換）は、すべて利用者のブラウザ内でローカル実行されます。
 - **設定・補助データの保存（`storage.local` / `localStorage`）**:
-  各機能のオン／オフ設定、任意設定の変換サーバー URL、および FOUC 防止用のテーマ設定キャッシュのみを端末内のブラウザストレージに保存します。開発者のサーバーや第三者へ同期・送信されることはありません。
+  各機能のオン／オフ設定、任意設定の変換サーバー URL、テキスト課題の下書きバックアップ、ホーム画面の折りたたみ／非表示コース状態、リネーム履歴・プリセット、および FOUC 防止用のテーマ設定キャッシュのみを端末内のブラウザストレージに保存します。開発者のサーバーや第三者へ同期・送信されることはありません。
 
 ### 3. 権限の利用目的
 - `https://*.manaba.jp/*`: manaba の課題提出ページ・資料ページ上でリネーム UI・プレビュー UI を表示し、ページ上の `.key` ファイルをブラウザ内で取得・変換するため。
@@ -42,7 +42,7 @@ This extension **does not collect, store, or transmit** any personal information
 
 ### 2. Local Processing & Storage
 - **File Renaming & `.key` to `.pdf` Conversion**: All file renaming and Keynote (`.key`) to PDF conversion (embedded preview extraction and built-in `.iwa` rendering) run 100% locally inside your browser.
-- **Settings & Local State (`storage.local` / `localStorage`)**: Only your feature toggle preferences, optional custom converter URL, and a theme cache for FOUC prevention are stored locally in browser storage.
+- **Settings & Local State (`storage.local` / `localStorage`)**: Only your feature preferences, optional custom converter URL, local text-report drafts, home view collapse/hidden-course preferences, rename preset history, and a theme cache for FOUC prevention are stored locally in browser storage. None of this data is synced or transmitted to the developer or any third party.
 
 ### 3. Permissions Usage
 - `https://*.manaba.jp/*`: Injects rename and PDF preview controls on manaba pages and fetches `.key` resources within your active session for local conversion.

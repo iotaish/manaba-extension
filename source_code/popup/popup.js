@@ -4,7 +4,19 @@
   const root = globalThis.ManabaExt ?? (globalThis.ManabaExt = {});
   const DOWNLOAD_MODES = ["background-tab", "silent", "default"];
   const THEME_MODES = ["light", "dark", "system"];
-  const EXTRA_TOGGLE_KEYS = ["autoLinkUrlsEnabled"];
+  const EXTRA_TOGGLE_KEYS = [
+    "homeDeadlineWidgetEnabled",
+    "homeStatusDirectLinkEnabled",
+    "homeTimetableEnhancementEnabled",
+    "homeUnreadSummaryEnabled",
+    "reportDraftAutoSaveEnabled",
+    "reportCharCountEnabled",
+    "reportDropRenameEnabled",
+    "contentNavEnabled",
+    "bulkMaterialDownloadEnabled",
+    "textPreviewEnabled",
+    "autoLinkUrlsEnabled",
+  ];
 
   /**
    * ポップアップ設定 UI の初期化と永続化を担うクラス
@@ -127,10 +139,6 @@
           input.checked = Boolean(settings[key] ?? true);
         }
       }
-      const themeModeInputs = form.querySelectorAll?.('input[name="themeMode"]') || [];
-      for (const input of themeModeInputs) {
-        input.checked = input.value === themeMode;
-      }
       const previewModeInputs = form.querySelectorAll?.('input[name="previewOpenMode"]') || [];
       for (const input of previewModeInputs) {
         input.checked = input.value === previewOpenMode;
@@ -138,6 +146,10 @@
       const downloadModeInputs = form.querySelectorAll?.('input[name="downloadOpenMode"]') || [];
       for (const input of downloadModeInputs) {
         input.checked = input.value === downloadOpenMode;
+      }
+      const themeModeInputs = form.querySelectorAll?.('input[name="themeMode"]') || [];
+      for (const input of themeModeInputs) {
+        input.checked = input.value === themeMode;
       }
       const endpointUrl = String(settings.converterEndpointUrl || "");
       if (endpointInput) endpointInput.value = endpointUrl;

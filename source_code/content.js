@@ -20,6 +20,12 @@
       this.previewManager = null;
       this.noticeHider = null;
       this.themeManager = null;
+      this.homeDashboard = null;
+      this.reportEditorHelper = null;
+      this.reportDropHelper = null;
+      this.contentNavigator = null;
+      this.materialBulkDownloader = null;
+      this.textPreviewManager = null;
       this.autoLinker = null;
       this.threadReader = null;
       this.newsReader = null;
@@ -94,6 +100,64 @@
         this.renamer = new root.ManabaFileRenamer(this.config, this.ui);
         await this.renamer.init(this.currentSettings);
 
+        this.homeDashboard = root.ManabaHomeDashboard
+          ? new root.ManabaHomeDashboard(this.config, {
+            documentRef: this.doc,
+            uiManager: this.ui,
+          })
+          : null;
+        if (this.homeDashboard) {
+          void this.homeDashboard.init(this.currentSettings).catch((err) => {
+            console.error("[manaba-ext] Home dashboard initialization failed:", err);
+          });
+        }
+
+        this.reportEditorHelper = root.ManabaReportEditorHelper
+          ? new root.ManabaReportEditorHelper(this.config, {
+            documentRef: this.doc,
+            uiManager: this.ui,
+          })
+          : null;
+        if (this.reportEditorHelper) {
+          void this.reportEditorHelper.init(this.currentSettings).catch((err) => {
+            console.error("[manaba-ext] Report editor helper initialization failed:", err);
+          });
+        }
+
+        this.reportDropHelper = root.ManabaReportDropHelper
+          ? new root.ManabaReportDropHelper(this.config, this.ui, {
+            documentRef: this.doc,
+          })
+          : null;
+        this.reportDropHelper?.init(this.currentSettings);
+
+        this.contentNavigator = root.ManabaContentNavigator
+          ? new root.ManabaContentNavigator(this.config, {
+            documentRef: this.doc,
+            uiManager: this.ui,
+          })
+          : null;
+        if (this.contentNavigator) {
+          void this.contentNavigator.init(this.currentSettings).catch((err) => {
+            console.error("[manaba-ext] Content navigator initialization failed:", err);
+          });
+        }
+
+        this.materialBulkDownloader = root.ManabaMaterialBulkDownloader
+          ? new root.ManabaMaterialBulkDownloader(this.config, this.ui, {
+            documentRef: this.doc,
+          })
+          : null;
+        this.materialBulkDownloader?.init(this.currentSettings);
+
+        this.textPreviewManager = root.ManabaTextPreviewManager
+          ? new root.ManabaTextPreviewManager(this.config, {
+            documentRef: this.doc,
+            uiManager: this.ui,
+          })
+          : null;
+        this.textPreviewManager?.init(this.#settingsWithResolvedTheme(this.currentSettings));
+
         this.autoLinker = root.ManabaAutoLinker
           ? new root.ManabaAutoLinker(this.config, { documentRef: this.doc })
           : null;
@@ -116,6 +180,13 @@
       }
     }
 
+    #settingsWithResolvedTheme(settings) {
+      return {
+        ...settings,
+        textPreviewTheme: this.themeManager?.getResolvedTheme?.() || "light",
+      };
+    }
+
     #bindRuntimeListeners() {
       if (this.runtimeListenersBound) return;
       this.runtimeListenersBound = true;
@@ -127,9 +198,16 @@
           const updated = { ...this.config.defaults, ...changes[key].newValue };
           this.currentSettings = updated;
           this.themeManager?.updateSettings(updated);
+          const themed = this.#settingsWithResolvedTheme(updated);
           this.renamer?.updateSettings(updated);
           this.previewManager?.updateSettings(updated);
           this.noticeHider?.updateSettings(updated);
+          this.homeDashboard?.updateSettings(updated);
+          this.reportEditorHelper?.updateSettings(updated);
+          this.reportDropHelper?.updateSettings(updated);
+          this.contentNavigator?.updateSettings(updated);
+          this.materialBulkDownloader?.updateSettings(updated);
+          this.textPreviewManager?.updateSettings(themed);
           this.autoLinker?.updateSettings(updated);
           this.threadReader?.updateSettings(updated);
           this.newsReader?.updateSettings(updated);
