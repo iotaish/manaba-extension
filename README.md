@@ -83,10 +83,9 @@
 
 ## インストール
 
-[GitHub Releases](https://github.com/iotaish/manaba-extension/releases/latest) から、お使いのブラウザ向けのファイルを導入してください。
-
-- **Firefox（121 以上）**: `vX_Y_Z.xpi` をダウンロードし、Firefox のアドオン管理画面（`about:addons`）へドラッグ＆ドロップしてインストールします（以降は自動更新されます）。
-- **Chrome / Edge**: `vX_Y_Z.zip` をダウンロードして展開し、`chrome://extensions`（または `edge://extensions`）でデベロッパーモードを有効にして「パッケージ化されていない拡張機能を読み込む」から展開フォルダを選択します。
+- **Chrome / Edge（推奨）**: [Chrome ウェブストア](https://chromewebstore.google.com/detail/edamlphilokcpeejnfmofmfahhppomkn) からインストールできます（以降は自動更新されます）。
+- **Firefox（121 以上）**: [GitHub Releases](https://github.com/iotaish/manaba-extension/releases/latest) から `vX_Y_Z.xpi` をダウンロードし、Firefox のアドオン管理画面（`about:addons`）へドラッグ＆ドロップしてインストールします（以降は自動更新されます）。
+- **Chrome / Edge（手動インストール）**: ストアを利用できない環境では、[GitHub Releases](https://github.com/iotaish/manaba-extension/releases/latest) から `vX_Y_Z.zip` をダウンロードして展開し、`chrome://extensions`（または `edge://extensions`）でデベロッパーモードを有効にして「パッケージ化されていない拡張機能を読み込む」から展開フォルダを選択します。
 
 ローカルビルド・開発者モードでの読み込み手順は [CONTRIBUTING.md](.github/CONTRIBUTING.md) を参照してください。
 

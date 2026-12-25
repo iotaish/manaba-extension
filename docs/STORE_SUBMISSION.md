@@ -33,23 +33,37 @@ deno task package  # sh scripts/package.sh を実行
   `manaba の提出ファイルリネーム、Apple Keynote (.key) のブラウザ内自動 PDF 変換・プレビュー、複数ウィンドウでの資料同時表示を提供します。`
 - **詳細説明（日本語）**:
   ```text
-  manaba（*.manaba.jp）での課題提出と資料閲覧をより快適にする拡張機能です。すべての主要処理はブラウザ内で完結し、外部サーバーへのデータ送信は行いません。
+  manaba（*.manaba.jp）での課題提出と資料閲覧をより快適にするクロスブラウザ拡張機能です。すべての主要処理はブラウザ内で完結し、外部サーバーへのデータ送信は一切行いません。
 
   【主な機能】
-  1. 提出ファイルのリネーム
-  - レポート提出画面のファイル選択（+ ファイル追加）横に「名前を指定して追加」ボタンを追加し、アップロード前にファイル名を変更できます。
-  - 下書き・提出済みファイル一覧の横にも「リネーム」ボタンを追加し、締切ガード（提出締切直前の安全中止・元ファイルバックアップ退避）付きで安全にリネーム・再提出できます。
-  - Windows / macOS 禁止文字の自動サニタイズ、全角英数字・空白・拡張子変更の警告表示に対応しています。
+  1. 提出ファイルのリネーム & ドロップ提出
+  - レポート提出画面のファイル選択欄横に「リネーム」（自動送信型では「名前を指定して追加」）ボタンを表示し、アップロード前にブラウザ上でファイル名を変更できます。
+  - 下書き・提出済みファイル一覧の横にも「リネーム」ボタンを追加し、締切ガードと元ファイルバックアップ退避を備えた安全トランザクションでリネーム・再提出できます。
+  - Windows / macOS 禁止文字の自動サニタイズ、全角・空白・拡張子変更の警告、ドロップ時のリネーム確認、命名プリセット・履歴チップに対応しています。
 
-  2. Apple Keynote（.key）の自動 PDF 変換＆プレビュー
+  2. Apple Keynote（.key）の自動 PDF 変換 & 事前プレビュー
   - サーバー不要・ブラウザ内完結（Windows / macOS / Linux 対応）で .key ファイルを PDF に変換します。
   - .key リンクを含むページを開いた時点で事前変換し、「PDF表示」ボタンからブラウザ上でそのままプレビューできます。
-  - 通常の .key リンククリック時も自動的に PDF へ変換して保存します（変換できない場合の元ファイル保存フォールバック付き）。
+  - リンククリック時も自動的に PDF へ変換して保存します（変換できない場合の元ファイル保存フォールバック付き）。
   - 必要に応じてローカル変換サーバー等を任意設定することも可能です（初期値は未設定）。
 
-  3. 資料プレビューの複数同時ウィンドウ表示＆ダウンロード時の開き方設定
-  - manaba 標準の「表示」ボタンで複数資料を同時に別ウィンドウ（または新規タブ）で並べて閲覧できるよう補完します。
-  - 添付ファイルのダウンロードリンククリック時の挙動を「背面タブ」（初期設定・フォーカス移動なし）／「直接保存」（タブを開かず保存）／「標準」の 3 択で切り替えられます。
+  3. プレビューの複数同時表示 & 資料閲覧の効率化
+  - manaba 標準の「表示」ボタンで複数の資料や変換済み .key PDF を同時に別タブまたは別ウィンドウで並べて閲覧できます。
+  - コースニュースなどの PDF 添付リンク横にも「PDF表示」ボタンを追加し、ダウンロードせずにブラウザ上で閲覧できます。
+  - .md / .txt / ソースコード類を安全な内蔵レンダラでプレビュー表示できます。
+  - 個別コンテンツページの上下に前後ナビゲーションと全ページジャンプを追加し、講義資料のまとめて ZIP 保存にも対応します。
+  - 添付ファイルのダウンロードリンククリック時の挙動を「背面タブ（初期設定）」「直接保存」「標準」から選択できます。
+
+  4. ホーム画面・未読管理・外観の快適化
+  - 非表示に設定した課題の通知マーク・バッジも非表示にします。
+  - 掲示板・コースニュースの「すべて既読」一括既読化ボタンを追加します。
+  - ホーム画面での未提出課題と残り時間表示（.ics カレンダー保存対応）、ステータスアイコン直行リンク、今日の曜日ハイライト・コース検索・「その他の曜日」折りたたみ、未読ニュースまとめを提供します。
+  - テキスト課題の自動下書き保存・復元と文字数／単語数／文数カウンターを追加します。
+  - チラつきなしのダークモード（ライト／ダーク／自動）と本文中の URL 自動リンク化に対応しています。
+
+  【プライバシーについて】
+  個人情報・閲覧履歴・認証情報・提出ファイルの内容などを収集・外部送信することは一切ありません。設定・下書き・履歴等のデータはすべて端末内のブラウザストレージにのみ保存されます。
+  プライバシーポリシー: https://github.com/iotaish/manaba-extension/blob/main/PRIVACY.md
   ```
 - **プライバシーポリシー URL**:
   `https://github.com/iotaish/manaba-extension/blob/main/PRIVACY.md`
@@ -58,25 +72,35 @@ deno task package  # sh scripts/package.sh を実行
 
 ---
 
-## 3. Chrome Web Store 審査用入力内容
+## 3. Chrome Web Store 公開情報・審査用入力内容
+
+### 公開情報
+
+- **アイテム ID**: `edamlphilokcpeejnfmofmfahhppomkn`
+- **ストア URL**: `https://chromewebstore.google.com/detail/edamlphilokcpeejnfmofmfahhppomkn`
+- **カテゴリ / 言語**: 教育 / 日本語
+- **公開設定**: 公開 / 料金なし / すべての地域
+- **バージョン更新手順**: `deno task package` で `dist/vX_Y_Z.zip` を生成し、Chrome ウェブストア デベロッパー ダッシュボードの「パッケージ」タブから新しいパッケージをアップロードして審査に提出します。
 
 ### Single Purpose（単一目的）
+
 ```text
-Enhance usability on manaba (*.manaba.jp) by enabling safe file renaming for assignment submissions, local in-browser conversion/preview of Apple Keynote (.key) files to PDF, and multi-window previewing of course materials.
+Enhance usability on manaba (*.manaba.jp) by enabling safe file renaming for assignment submissions, local in-browser conversion/preview of Apple Keynote (.key) files to PDF, multi-window previewing, and reading/course-management helpers.
 ```
 
 ### Permission Justifications（権限の理由）
+
 - **`Host permission (https://*.manaba.jp/*)`**:
   ```text
-  Required to inject rename and PDF preview UI controls onto manaba course and assignment pages, intercept .key file downloads on manaba, and fetch .key files within the user's authenticated manaba session for local in-browser PDF conversion.
+  Required to inject rename, preview, navigation, draft backup, unread batch-read, and theme UI controls onto manaba course and assignment pages, intercept .key file downloads on manaba, and fetch .key/material files within the user's authenticated manaba session for local in-browser PDF conversion and preview.
   ```
 - **`storage`**:
   ```text
-  Stores user preferences locally (feature toggles and an optional user-specified local converter URL). No data is synced or sent to developer servers.
+  Stores user preferences and local helper state strictly on the user's device (feature toggles, theme preference, home view collapse/hidden courses, local text-report drafts, rename preset history, and an optional user-specified local converter URL). No data is synced or sent to developer servers.
   ```
 - **`downloads`**:
   ```text
-  Detects .key file downloads initiated on *.manaba.jp so they can be converted locally into .pdf and saved via browser.downloads/chrome.downloads, saves manaba attachment files directly when the user selects the "silent" download mode, or backs up files locally if a rename transaction is interrupted.
+  Detects .key file downloads initiated on *.manaba.jp so they can be converted locally into .pdf and saved via chrome.downloads, saves manaba attachment files directly when the user selects the silent download mode, exports bulk ZIP archives/.ics files locally, or backs up files locally if a rename transaction is interrupted.
   ```
 - **`webRequest`**:
   ```text
