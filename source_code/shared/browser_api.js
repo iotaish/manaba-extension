@@ -17,9 +17,17 @@
       return null;
     }
 
+    /**
+     * Firefox のネイティブ Promise 版 browser.* API 環境かどうかを判定する。
+     * コンテンツスクリプトでは runtime.getBrowserInfo が未定義のため runtime.id も確認する。
+     * @returns {boolean}
+     */
     static isFirefoxNative() {
       return typeof globalThis.browser !== "undefined" &&
-        Boolean(globalThis.browser?.runtime?.getBrowserInfo);
+        Boolean(
+          globalThis.browser?.runtime?.getBrowserInfo ||
+            globalThis.browser?.runtime?.id,
+        );
     }
 
     static callApi(target, method, ...args) {
@@ -28,7 +36,11 @@
       }
       // browser.* (Firefox / Promise対応環境) は引数をそのまま渡すと Promise を返す場合がある
       if (BrowserApi.isFirefoxNative()) {
-        return Promise.resolve(target[method](...args));
+        try {
+          return Promise.resolve(target[method](...args));
+        } catch (err) {
+          return Promise.reject(err);
+        }
       }
       return new Promise((resolve, reject) => {
         try {
