@@ -366,3 +366,87 @@ Deno.test("ManabaPreviewManager.openPreviewWindow: previewOpenMode が tab の�
   assert.equal(opened[3].name, "manaba_ext_preview_single");
   assert.equal(opened[3].features, undefined);
 });
+
+Deno.test("ManabaPreviewManager: document_start 時はクリック横取りのみ即時有効化し PDF ボタン注入は DOMContentLoaded まで遅延する", async () => {
+  const configText = await Deno.readTextFile(
+    new URL("../source_code/config.json", import.meta.url),
+  );
+  const config = JSON.parse(configText);
+  const listeners = new Map();
+  let inserted = false;
+  let clickHandler = null;
+
+  const pdfAnchor = {
+    href: "https://cit.manaba.jp/ct/course_1_news_2__3/doc.pdf?view=full",
+    textContent: "doc.pdf",
+    dataset: {},
+    getAttribute: (n) => (n === "href" ? "course_1_news_2__3/doc.pdf?view=full" : null),
+    closest: () => null,
+    insertAdjacentElement: () => {
+      inserted = true;
+    },
+  };
+
+  const mockDoc = {
+    readyState: "loading",
+    body: null,
+    addEventListener(type, fn) {
+      listeners.set(type, fn);
+      if (type === "click") clickHandler = fn;
+    },
+    removeEventListener(type, fn) {
+      if (listeners.get(type) === fn) listeners.delete(type);
+    },
+    querySelectorAll: (sel) => (sel === "a[href]" ? [pdfAnchor] : []),
+    createElement: () => ({
+      type: "",
+      className: "",
+      dataset: {},
+      textContent: "",
+      title: "",
+      addEventListener: () => {},
+    }),
+  };
+
+  const opened = [];
+  const manager = new ManabaPreviewManager(config, {
+    documentRef: mockDoc,
+    locationRef: { href: "https://cit.manaba.jp/ct/course_1_news_2" },
+    openWindow: (url, name) => {
+      opened.push({ url, name });
+      return {};
+    },
+  });
+
+  manager.init({ multiPreviewEnabled: true, previewOpenMode: "tab", pdfPreviewEnabled: true });
+
+  // loading 中はクリック横取りのみ有効で、PDF ボタンはまだ注入しない
+  assert.equal(typeof clickHandler, "function");
+  assert.equal(inserted, false);
+  const fakeButton = {
+    tagName: "INPUT",
+    dataset: {},
+    getAttribute: (name) => name === "onclick" ? "return openpreviewwindow(1001, true)" : null,
+    closest: () => fakeButton,
+  };
+  clickHandler({
+    defaultPrevented: false,
+    button: 0,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    target: fakeButton,
+    preventDefault() {},
+    stopPropagation() {},
+    stopImmediatePropagation() {},
+  });
+  assert.equal(opened.length, 1);
+
+  // DOMContentLoaded 後に PDF プレビューボタンが注入される
+  mockDoc.readyState = "interactive";
+  listeners.get("DOMContentLoaded")?.();
+  assert.equal(inserted, true);
+
+  manager.destroy();
+});
