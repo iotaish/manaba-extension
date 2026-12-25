@@ -421,3 +421,101 @@ img[data-manaba-ext-ignored-assignment="true"] {
 span.my-unreadcount[data-manaba-ext-ignored-assignment="true"] {
   display: none !important;
 }
+
+/* コンテンツ前後ナビ・一括ZIP保存・テキストプレビュー（既存コンパクトボタンと統一） */
+
+nav[data-manaba-ext-content-nav] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin: 8px 0;
+  padding: 5px 10px;
+  background: var(--manaba-ext-surface);
+  border: 1px solid var(--manaba-ext-border);
+  border-radius: 4px;
+  color: var(--manaba-ext-text);
+  font-size: 12px;
+}
+
+nav[data-manaba-ext-content-nav] a {
+  color: var(--manaba-ext-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+nav[data-manaba-ext-content-nav] a:hover {
+  text-decoration: underline;
+}
+
+nav[data-manaba-ext-content-nav] a[data-state="disabled"] {
+  opacity: 0.4;
+  pointer-events: none;
+  text-decoration: none;
+}
+
+nav[data-manaba-ext-content-nav] label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--manaba-ext-muted);
+}
+
+nav[data-manaba-ext-content-nav] select {
+  max-width: 18rem;
+  padding: 2px 6px;
+  border: 1px solid var(--manaba-ext-border);
+  border-radius: 4px;
+  background: var(--manaba-ext-surface);
+  color: var(--manaba-ext-text);
+  font-size: 11.5px;
+}
+
+button[data-manaba-ext-action="bulk-download"],
+button[data-manaba-ext-action="text-preview"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border: 1px solid #b5c0d2;
+  border-bottom-color: #8f9fba;
+  border-radius: 4px;
+  background: linear-gradient(to bottom, #ffffff 0%, #f6f8fc 40%, #e0e6f2 92%, #eff2f9 100%);
+  color: #2449a8;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: normal;
+  line-height: 1.45;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.9);
+  cursor: pointer;
+  vertical-align: middle;
+  position: relative;
+  top: -1px;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.65);
+}
+
+button[data-manaba-ext-action="bulk-download"] {
+  border-color: #b4c3b9;
+  border-bottom-color: #8ea395;
+  background: linear-gradient(to bottom, #ffffff 0%, #f6f9f7 40%, #dfeae3 92%, #eff5f1 100%);
+  color: #1f4d2f;
+}
+
+button[data-manaba-ext-action="bulk-download"]:hover:not(:disabled),
+button[data-manaba-ext-action="text-preview"]:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+button[data-manaba-ext-action="bulk-download"][data-state="loading"],
+button[data-manaba-ext-action="text-preview"][data-state="loading"],
+button[data-manaba-ext-action="bulk-download"]:disabled,
+button[data-manaba-ext-action="text-preview"]:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}

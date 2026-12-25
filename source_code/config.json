@@ -10,7 +10,10 @@
     "noticeHideEnabled": true,
     "threadBulkReadEnabled": true,
     "newsBulkReadEnabled": true,
-    "converterEndpointUrl": ""
+    "converterEndpointUrl": "",
+    "contentNavEnabled": true,
+    "bulkMaterialDownloadEnabled": true,
+    "textPreviewEnabled": true
   },
   "deadlineGuard": {
     "uploadFirstMarginMs": 30000,

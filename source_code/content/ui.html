@@ -106,3 +106,45 @@
     <p data-manaba-ext-field="message"></p>
   </article>
 </template>
+
+<template class="manaba-ext-content-nav-tpl">
+  <nav
+    class="manaba-ext-content-nav"
+    data-manaba-ext-content-nav
+    data-state="ready"
+    aria-label="コンテンツ前後ナビ"
+  >
+    <a
+      class="manaba-ext-content-nav-prev"
+      data-manaba-ext-field="prev"
+      data-state="ready"
+    >← 前のページ</a>
+    <label class="manaba-ext-content-nav-jump">
+      <span data-manaba-ext-field="jump-label">ページを選択</span>
+      <select data-manaba-ext-field="page-select"></select>
+    </label>
+    <a
+      class="manaba-ext-content-nav-next"
+      data-manaba-ext-field="next"
+      data-state="ready"
+    >次のページ →</a>
+  </nav>
+</template>
+
+<template class="manaba-ext-bulk-download-btn-tpl">
+  <button
+    type="button"
+    class="manaba-ext-bulk-download-btn"
+    data-manaba-ext-action="bulk-download"
+    data-state="ready"
+  ></button>
+</template>
+
+<template class="manaba-ext-text-preview-btn-tpl">
+  <button
+    type="button"
+    class="manaba-ext-text-preview-btn"
+    data-manaba-ext-action="text-preview"
+    data-state="ready"
+  ></button>
+</template>

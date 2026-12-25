@@ -585,3 +585,103 @@ Deno.test("ManabaBackgroundService: OPEN_CONVERTED_PDF_TAB は拡張機能側 bl
     URL.revokeObjectURL = origRevoke;
   }
 });
+
+Deno.test("ManabaBackgroundService: DOWNLOAD_BYTES は .zip / .ics の拡張子を維持して保存し空バイトを拒否する", async () => {
+  await withMockedBackgroundEnv(
+    {
+      fetchHandler: () => new Response(null, { status: 200 }),
+    },
+    async ({ calls, sendMessage }) => {
+      const zipRes = await sendMessage({
+        type: "DOWNLOAD_BYTES",
+        filename: "materials.zip",
+        mimeType: "application/zip",
+        bytesBase64: btoa("PK\x03\x04test"),
+      });
+      assert.equal(zipRes.ok, true);
+      assert.equal(zipRes.filename, "materials.zip");
+      assert.equal(calls.downloaded[0].filename, "materials.zip");
+
+      const icsRes = await sendMessage({
+        type: "DOWNLOAD_BYTES",
+        filename: "manaba-deadlines.ics",
+        contentType: "text/calendar;charset=utf-8",
+        bytesBase64: btoa("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"),
+      });
+      assert.equal(icsRes.ok, true);
+      assert.equal(icsRes.filename, "manaba-deadlines.ics");
+      assert.equal(calls.downloaded[1].filename, "manaba-deadlines.ics");
+
+      const emptyRes = await sendMessage({
+        type: "DOWNLOAD_BYTES",
+        filename: "empty.zip",
+        bytesBase64: "",
+      });
+      assert.equal(emptyRes.ok, false);
+      assert.equal(emptyRes.error, "empty_bytes");
+      assert.equal(calls.downloaded.length, 2);
+    },
+  );
+});
+
+Deno.test("ManabaBackgroundService: OPEN_PREVIEW_HTML_TAB は blob URL タブを開き閉鎖時に解放し非対応環境ではフォールバック応答を返す", async () => {
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  const revoked = [];
+  URL.revokeObjectURL = (url) => {
+    revoked.push(url);
+  };
+  try {
+    await withMockedBackgroundEnv(
+      {
+        fetchHandler: () => new Response(null, { status: 200 }),
+        onCreateTab: (_opts, cb) => cb?.({ id: 654 }),
+      },
+      async ({ calls, sendMessage }) => {
+        const res = await sendMessage(
+          {
+            type: "OPEN_PREVIEW_HTML_TAB",
+            filename: "README.md",
+            html: "<!doctype html><html><body>ok</body></html>",
+          },
+          { tab: { id: 15 } },
+        );
+        assert.equal(res.ok, true);
+        assert.equal(res.tabId, 654);
+        assert.equal(calls.createdTabs[0].active, true);
+        assert.equal(calls.createdTabs[0].openerTabId, 15);
+        assert.ok(calls.createdTabs[0].url.startsWith("blob:"));
+
+        calls.onTabRemoved?.(654);
+        assert.deepEqual(revoked, [calls.createdTabs[0].url]);
+
+        const emptyRes = await sendMessage({
+          type: "OPEN_PREVIEW_HTML_TAB",
+          filename: "empty.md",
+          html: "",
+        });
+        assert.equal(emptyRes.ok, false);
+        assert.equal(emptyRes.error, "empty_html");
+      },
+    );
+
+    URL.createObjectURL = undefined;
+    await withMockedBackgroundEnv(
+      {
+        fetchHandler: () => new Response(null, { status: 200 }),
+      },
+      async ({ sendMessage }) => {
+        const fallbackRes = await sendMessage({
+          type: "OPEN_PREVIEW_HTML_TAB",
+          filename: "notes.md",
+          html: "<!doctype html><html><body>fallback</body></html>",
+        });
+        assert.equal(fallbackRes.ok, false);
+        assert.equal(fallbackRes.reason, "blob_url_unavailable");
+      },
+    );
+  } finally {
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+  }
+});
