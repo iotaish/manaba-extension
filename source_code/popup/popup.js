@@ -23,9 +23,7 @@
       const settings = await root.ConfigLoader.getSettings(this.config);
 
       const titleEl = this.doc.querySelector('[data-field="title"]');
-      const subtitleEl = this.doc.querySelector('[data-field="subtitle"]');
       if (titleEl) titleEl.textContent = this.config.popup.title;
-      if (subtitleEl) subtitleEl.textContent = this.config.popup.subtitle;
       this.#syncVersionBadge();
 
       const form = this.doc.querySelector('[data-form="settings"]');

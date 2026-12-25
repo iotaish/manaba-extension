@@ -143,7 +143,6 @@
   },
   "popup": {
     "title": "manaba Extension",
-    "subtitle": "よく使う開き方と機能ごとの設定",
     "savedStatus": "設定を保存しました",
     "invalidUrlStatus": "URL は http:// または https:// で始めてください",
     "clearedStatus": "変換サーバーURLをクリアしました",
