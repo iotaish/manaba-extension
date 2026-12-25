@@ -656,6 +656,14 @@ Deno.test("content.css: #id セレクタを含まない（静的検証）", asyn
       "select",
       ".manaba-ext-dialog",
       ".manaba-ext-toast",
+      ".userpage-top",
+      ".collist .collist-year",
+      ".collist-course .collist-courseinfo",
+      "table.collldatalist",
+      "body .hilitecolor",
+      ".section .coursecard:hover",
+      "body table.collldatalist tr:hover",
+      "input.inputfocus",
     ]
   ) {
     assert.ok(
@@ -663,4 +671,9 @@ Deno.test("content.css: #id セレクタを含まない（静的検証）", asyn
       `ダークスタイルが不足: ${selector}`,
     );
   }
+
+  assert.ok(
+    !css.includes("@media (prefers-color-scheme: dark)"),
+    "content.css に prefers-color-scheme: dark を直接記述しないこと",
+  );
 });
