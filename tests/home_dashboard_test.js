@@ -1659,3 +1659,162 @@ Deno.test("テンプレートが無い環境では安全に何も注入せず例
 
   await dashboard.destroy();
 });
+
+// ---- ホーム URL バリエーション・過去コースクラス対応 ---------------------------
+
+Deno.test("home_ / 過去コース / 年度指定 / home_course 系 URL でもホーム機能が起動する", async () => {
+  const urls = [
+    "https://cit.manaba.jp/ct/home_?chglistformat=timetable",
+    "https://cit.manaba.jp/ct/home__past?chglistformat=timetable",
+    "https://cit.manaba.jp/ct/home__upcoming?chglistformat=list",
+    "https://cit.manaba.jp/ct/home__all?chglistformat=thumbnail",
+    "https://cit.manaba.jp/ct/home___y2026?chglistformat=timetable",
+    "https://cit.manaba.jp/ct/home___y0?chglistformat=timetable",
+    "https://cit.manaba.jp/ct/home__past_y2026?chglistformat=timetable",
+    "https://cit.manaba.jp/ct/home__all_y2026?chglistformat=timetable",
+    "https://cit.manaba.jp/ct/home_course",
+    "https://cit.manaba.jp/ct/home_course_past?chglistformat=timetable",
+    "https://cit.manaba.jp/ct/home_course_upcoming?chglistformat=timetable",
+    "https://cit.manaba.jp/ct/home_course_all?chglistformat=timetable",
+    "https://cit.manaba.jp/ct/home_course__y2026?chglistformat=timetable",
+    "https://cit.manaba.jp/ct/home_course_all_y0?chglistformat=timetable",
+  ];
+
+  for (const href of urls) {
+    const { doc } = buildHomeDoc();
+    const storage = makeStorage();
+    const { fetchImpl } = makeFetchMock(defaultFetchHandler);
+    const dashboard = makeDashboard({
+      doc,
+      href,
+      fetchImpl,
+      storage,
+      nowMs: NOW_MONDAY,
+    });
+
+    await dashboard.init({});
+    assert.ok(
+      doc.querySelector('[data-manaba-ext-widget="deadlines"]'),
+      `${href} で締切ウィジェットが描画されること`,
+    );
+    assert.ok(
+      doc.querySelector('[data-manaba-ext-action="course-search"]'),
+      `${href} でコース検索が注入されること`,
+    );
+    assert.ok(
+      directLinkAnchors(doc).length > 0,
+      `${href} で直行リンクが生成されること`,
+    );
+    assert.ok(
+      doc.querySelectorAll("[data-manaba-ext-today]").length > 0,
+      `${href} で今日の曜日がハイライトされること`,
+    );
+    await dashboard.destroy();
+  }
+});
+
+Deno.test("home_usermemo 等の別ページ URL ではホーム機能を起動しない", async () => {
+  const nonHomeUrls = [
+    "https://cit.manaba.jp/ct/home_usermemo",
+    "https://cit.manaba.jp/ct/home_coursetable",
+    "https://cit.manaba.jp/ct/home_preferences",
+    "https://cit.manaba.jp/ct/home_submitlog",
+    "https://cit.manaba.jp/ct/home_library_query_listedit",
+    "https://cit.manaba.jp/ct/home_favoritecourse_123_set___",
+  ];
+
+  for (const href of nonHomeUrls) {
+    const { doc } = buildHomeDoc();
+    const storage = makeStorage();
+    const { calls, fetchImpl } = makeFetchMock(defaultFetchHandler);
+    const dashboard = makeDashboard({
+      doc,
+      href,
+      fetchImpl,
+      storage,
+      nowMs: NOW_MONDAY,
+    });
+
+    await dashboard.init({});
+    assert.equal(calls.length, 0, `${href} では fetch しないこと`);
+    assert.equal(doc.querySelector('[data-manaba-ext-widget="deadlines"]'), null);
+    assert.equal(doc.querySelector('[data-manaba-ext-action="course-search"]'), null);
+    assert.equal(directLinkAnchors(doc).length, 0);
+    await dashboard.destroy();
+  }
+});
+
+Deno.test("未提出課題欄が無い home_course では未読ニュース一覧を取得しない", async () => {
+  const { doc } = buildHomeDoc();
+  const submitlog = doc.querySelector(".my-infolist-submitlog");
+  submitlog.remove();
+  const storage = makeStorage();
+  const { calls, fetchImpl } = makeFetchMock(defaultFetchHandler);
+  const dashboard = makeDashboard({
+    doc,
+    href: "https://cit.manaba.jp/ct/home_course?chglistformat=timetable",
+    fetchImpl,
+    storage,
+    nowMs: NOW_MONDAY,
+  });
+
+  await dashboard.init({});
+
+  assert.equal(
+    calls.some((call) => /_news$/.test(call.url)),
+    false,
+    "描画先が無い場合は course_*_news を fetch しないこと",
+  );
+  assert.ok(doc.querySelector('[data-manaba-ext-action="course-search"]'));
+  assert.ok(directLinkAnchors(doc).length > 0);
+  assert.equal(doc.querySelector('[data-manaba-ext-widget="unread-summary"]'), null);
+
+  await dashboard.destroy();
+});
+
+Deno.test("過去コースのクラス（courselistweekly-r / courselist-r）にも非表示ボタンと検索フィルタが効く", async () => {
+  const { doc, refs } = buildHomeDoc();
+  refs.cellDiv.attributes.class = "courselistweekly-nonborder courselistweekly-r";
+  refs.tuesdayCellDiv.attributes.class = "courselistweekly-nonborder courselistweekly-r";
+  refs.otherRow1.attributes.class = "row1 courselist-r";
+  refs.otherRow2.attributes.class = "row0 courselist-r";
+
+  const storage = makeStorage();
+  const { fetchImpl } = makeFetchMock(defaultFetchHandler);
+  const dashboard = makeDashboard({
+    doc,
+    href: "https://cit.manaba.jp/ct/home__past?chglistformat=timetable",
+    fetchImpl,
+    storage,
+    nowMs: NOW_MONDAY,
+  });
+
+  await dashboard.init({});
+
+  const hideBtns = doc.querySelectorAll('[data-manaba-ext-action="toggle-course-hidden"]');
+  assert.equal(hideBtns.length, 2, "過去コース行にも非表示ボタンが注入されること");
+
+  hideBtns[0].dispatchEvent(makeEvent("click"));
+  assert.equal(refs.otherRow1.dataset.manabaExtCourseHidden, "true");
+  assert.equal(
+    doc.querySelector('[data-manaba-ext-field="hidden-count"]').textContent,
+    "1",
+  );
+
+  const searchInput = doc.querySelector('[data-manaba-ext-action="course-search"]');
+  searchInput.value = "コースB";
+  searchInput.dispatchEvent(makeEvent("input"));
+  assert.equal(refs.cellDiv.dataset.manabaExtFilterMatch, "dim");
+  assert.equal(refs.tuesdayCellDiv.dataset.manabaExtFilterMatch, "dim");
+  assert.equal(refs.otherRow1.dataset.manabaExtFilterMatch, "match");
+  assert.equal(refs.otherRow2.dataset.manabaExtFilterMatch, "dim");
+
+  searchInput.value = "コースD";
+  searchInput.dispatchEvent(makeEvent("input"));
+  assert.equal(refs.cellDiv.dataset.manabaExtFilterMatch, "dim");
+  assert.equal(refs.tuesdayCellDiv.dataset.manabaExtFilterMatch, "match");
+  assert.equal(refs.otherRow1.dataset.manabaExtFilterMatch, "dim");
+  assert.equal(refs.otherRow2.dataset.manabaExtFilterMatch, "dim");
+
+  await dashboard.destroy();
+});
