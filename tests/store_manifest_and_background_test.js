@@ -163,6 +163,11 @@ async function withMockedBackgroundEnv(options, fn) {
         calls.tabMessages.push({ tabId, payload });
         return Promise.resolve();
       },
+      onRemoved: {
+        addListener: (fn) => {
+          calls.onTabRemoved = fn;
+        },
+      },
       create: (opts, cb) => {
         calls.createdTabs.push(opts);
         if (options.onCreateTab) {
@@ -518,6 +523,65 @@ Deno.test("ManabaBackgroundService: OPEN_BACKGROUND_TAB は active: false で別
       assert.equal(extRes.ok, false);
       assert.equal(extRes.error, "unsupported_host");
       assert.equal(calls.createdTabs.length, 3);
+
+      // blob:https://*.manaba.jp は許可し、非 manaba の blob: は拒否
+      const manabaBlobUrl = "blob:https://cit.manaba.jp/550e8400-e29b-41d4-a716-446655440000";
+      const blobOk = await sendMessage(
+        { type: "OPEN_BACKGROUND_TAB", url: manabaBlobUrl },
+        { tab: { id: 55 } },
+      );
+      assert.equal(blobOk.ok, true);
+      assert.deepEqual(calls.createdTabs[3], {
+        url: manabaBlobUrl,
+        active: false,
+        openerTabId: 55,
+      });
+
+      const blobEvil = await sendMessage({
+        type: "OPEN_BACKGROUND_TAB",
+        url: "blob:https://example.com/550e8400-e29b-41d4-a716-446655440000",
+      });
+      assert.equal(blobEvil.ok, false);
+      assert.equal(blobEvil.error, "unsupported_host");
     },
   );
+});
+
+Deno.test("ManabaBackgroundService: OPEN_CONVERTED_PDF_TAB は拡張機能側 blob: URL を背面タブで開き閉鎖時に解放する", async () => {
+  const origRevoke = URL.revokeObjectURL;
+  const revoked = [];
+  URL.revokeObjectURL = (url) => {
+    revoked.push(url);
+  };
+  try {
+    await withMockedBackgroundEnv(
+      {
+        fetchHandler: () => new Response(null, { status: 200 }),
+        onCreateTab: (_opts, cb) => cb?.({ id: 321 }),
+      },
+      async ({ calls, sendMessage }) => {
+        const res = await sendMessage(
+          {
+            type: "OPEN_CONVERTED_PDF_TAB",
+            filename: "slides.key",
+            pdfBase64: btoa("%PDF-1.6\n%%EOF"),
+          },
+          { tab: { id: 12 } },
+        );
+        assert.equal(res.ok, true);
+        assert.equal(res.tabId, 321);
+        assert.equal(res.filename, "slides.pdf");
+        assert.equal(calls.createdTabs.length, 1);
+        assert.equal(calls.createdTabs[0].active, false);
+        assert.equal(calls.createdTabs[0].openerTabId, 12);
+        assert.ok(calls.createdTabs[0].url.startsWith("blob:"));
+
+        // タブ閉鎖時に objectURL を解放する
+        calls.onTabRemoved?.(321);
+        assert.deepEqual(revoked, [calls.createdTabs[0].url]);
+      },
+    );
+  } finally {
+    URL.revokeObjectURL = origRevoke;
+  }
 });
