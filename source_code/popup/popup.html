@@ -74,6 +74,27 @@
             </span>
           </label>
 
+          <fieldset class="choice-row">
+            <legend class="choice-legend">ダウンロード時の開き方</legend>
+            <small class="choice-description">
+              「背面タブ」はフォーカスを移さず別タブで開きます。「直接保存」はタブを開かず保存します。「標準」は従来通り別タブへ移動します（Cmd/Ctrl+クリックは常に標準動作）
+            </small>
+            <span class="segmented-control">
+              <label class="segmented-option">
+                <input type="radio" name="downloadOpenMode" value="background-tab">
+                <span>背面タブ</span>
+              </label>
+              <label class="segmented-option">
+                <input type="radio" name="downloadOpenMode" value="silent">
+                <span>直接保存</span>
+              </label>
+              <label class="segmented-option">
+                <input type="radio" name="downloadOpenMode" value="default">
+                <span>標準</span>
+              </label>
+            </span>
+          </fieldset>
+
           <label class="toggle-row">
             <input type="checkbox" name="noticeHideEnabled">
             <span>

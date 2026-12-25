@@ -31,7 +31,11 @@
       this.#applySettingsToForm(form, settings);
 
       form.addEventListener("change", (event) => {
-        if (event.target?.type === "checkbox" || event.target?.name === "previewOpenMode") {
+        if (
+          event.target?.type === "checkbox" ||
+          event.target?.name === "previewOpenMode" ||
+          event.target?.name === "downloadOpenMode"
+        ) {
           this.#saveToggles(form).catch((err) => {
             this.showStatus(err instanceof Error ? err.message : String(err), "error");
           });
@@ -64,6 +68,11 @@
       const multiPreviewInput = form.elements.namedItem("multiPreviewEnabled");
       const previewOpenMode = settings.previewOpenMode === "popup" ? "popup" : "tab";
       const pdfPreviewInput = form.elements.namedItem("pdfPreviewEnabled");
+      const downloadOpenMode = ["background-tab", "silent", "default"].includes(
+          settings.downloadOpenMode,
+        )
+        ? settings.downloadOpenMode
+        : "background-tab";
       const noticeHideInput = form.elements.namedItem("noticeHideEnabled");
       const threadBulkReadInput = form.elements.namedItem("threadBulkReadEnabled");
       const newsBulkReadInput = form.elements.namedItem("newsBulkReadEnabled");
@@ -91,11 +100,21 @@
       for (const input of previewModeInputs) {
         input.checked = input.value === previewOpenMode;
       }
+      const downloadModeInputs = form.querySelectorAll?.('input[name="downloadOpenMode"]') || [];
+      for (const input of downloadModeInputs) {
+        input.checked = input.value === downloadOpenMode;
+      }
       if (endpointInput) endpointInput.value = String(settings.converterEndpointUrl || "");
     }
 
     async #saveToggles(form) {
       const checkedMode = form.querySelector?.('input[name="previewOpenMode"]:checked');
+      const checkedDownloadMode = form.querySelector?.('input[name="downloadOpenMode"]:checked');
+      const downloadOpenMode = ["background-tab", "silent", "default"].includes(
+          checkedDownloadMode?.value,
+        )
+        ? checkedDownloadMode.value
+        : "background-tab";
       await root.ConfigLoader.saveSettings(this.config, {
         renameFeatureEnabled: Boolean(form.elements.namedItem("renameFeatureEnabled")?.checked),
         alwaysConvertKeyToPdf: Boolean(form.elements.namedItem("alwaysConvertKeyToPdf")?.checked),
@@ -103,6 +122,7 @@
         multiPreviewEnabled: Boolean(form.elements.namedItem("multiPreviewEnabled")?.checked),
         previewOpenMode: checkedMode?.value === "popup" ? "popup" : "tab",
         pdfPreviewEnabled: Boolean(form.elements.namedItem("pdfPreviewEnabled")?.checked),
+        downloadOpenMode,
         noticeHideEnabled: Boolean(form.elements.namedItem("noticeHideEnabled")?.checked),
         threadBulkReadEnabled: Boolean(form.elements.namedItem("threadBulkReadEnabled")?.checked),
         newsBulkReadEnabled: Boolean(form.elements.namedItem("newsBulkReadEnabled")?.checked),
