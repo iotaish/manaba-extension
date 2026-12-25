@@ -276,6 +276,32 @@
           );
           return { ok: true, downloadId, filename: safeFilename };
         }
+        case "OPEN_PREVIEW_HTML_TAB": {
+          const html = String(message.html || "");
+          if (!html) {
+            return { ok: false, error: "empty_html" };
+          }
+          if (typeof URL.createObjectURL !== "function") {
+            return { ok: false, reason: "blob_url_unavailable" };
+          }
+          const blobUrl = URL.createObjectURL(
+            new Blob([html], { type: "text/html;charset=utf-8" }),
+          );
+          try {
+            const tab = await this.#openTab(blobUrl, sender, { active: true });
+            if (typeof tab?.id === "number") {
+              this.activeTabObjectUrls.set(tab.id, blobUrl);
+            }
+            return {
+              ok: true,
+              tabId: tab?.id,
+              filename: String(message.filename || "preview.html"),
+            };
+          } catch (err) {
+            URL.revokeObjectURL?.(blobUrl);
+            throw err;
+          }
+        }
         default:
           return { ok: false, error: `Unknown message type: ${message?.type}` };
       }
@@ -467,7 +493,12 @@
     }
 
     async #openBackgroundTab(url, sender) {
-      const createOptions = { url, active: false };
+      return await this.#openTab(url, sender, { active: false });
+    }
+
+    async #openTab(url, sender, options = {}) {
+      const active = Boolean(options.active);
+      const createOptions = { url, active };
       if (typeof sender?.tab?.id === "number" && sender.tab.id >= 0) {
         createOptions.openerTabId = sender.tab.id;
       }
@@ -475,7 +506,7 @@
         return await BrowserApi.createTab(createOptions);
       } catch (err) {
         if ("openerTabId" in createOptions) {
-          return await BrowserApi.createTab({ url, active: false });
+          return await BrowserApi.createTab({ url, active });
         }
         throw err;
       }

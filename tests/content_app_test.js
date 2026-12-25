@@ -125,6 +125,25 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
         }
         updateSettings() {}
       },
+      ManabaContentNavigator: class {
+        init() {
+          events.push("contentNavigator.init");
+          return Promise.resolve();
+        }
+        updateSettings() {}
+      },
+      ManabaMaterialBulkDownloader: class {
+        init() {
+          events.push("materialBulkDownloader.init");
+        }
+        updateSettings() {}
+      },
+      ManabaTextPreviewManager: class {
+        init() {
+          events.push("textPreviewManager.init");
+        }
+        updateSettings() {}
+      },
       ManabaThreadReader: class {
         init(settings) {
           latestThreadSettings = settings;
@@ -193,6 +212,9 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
         "homeDashboard.init",
         "reportEditorHelper.init",
         "reportDropHelper.init",
+        "contentNavigator.init",
+        "materialBulkDownloader.init",
+        "textPreviewManager.init",
         "threadReader.init",
         "newsReader.init",
       ]);

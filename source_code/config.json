@@ -17,7 +17,10 @@
     "homeUnreadSummaryEnabled": true,
     "reportDraftAutoSaveEnabled": true,
     "reportCharCountEnabled": true,
-    "reportDropRenameEnabled": true
+    "reportDropRenameEnabled": true,
+    "contentNavEnabled": true,
+    "bulkMaterialDownloadEnabled": true,
+    "textPreviewEnabled": true
   },
   "deadlineGuard": {
     "uploadFirstMarginMs": 30000,

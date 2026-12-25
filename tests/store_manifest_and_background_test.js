@@ -623,3 +623,64 @@ Deno.test("ManabaBackgroundService: DOWNLOAD_BYTES は .zip / .ics の拡張子�
     },
   );
 });
+Deno.test("ManabaBackgroundService: OPEN_PREVIEW_HTML_TAB は blob URL タブを開き閉鎖時に解放し非対応環境ではフォールバック応答を返す", async () => {
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  const revoked = [];
+  URL.revokeObjectURL = (url) => {
+    revoked.push(url);
+  };
+  try {
+    await withMockedBackgroundEnv(
+      {
+        fetchHandler: () => new Response(null, { status: 200 }),
+        onCreateTab: (_opts, cb) => cb?.({ id: 654 }),
+      },
+      async ({ calls, sendMessage }) => {
+        const res = await sendMessage(
+          {
+            type: "OPEN_PREVIEW_HTML_TAB",
+            filename: "README.md",
+            html: "<!doctype html><html><body>ok</body></html>",
+          },
+          { tab: { id: 15 } },
+        );
+        assert.equal(res.ok, true);
+        assert.equal(res.tabId, 654);
+        assert.equal(calls.createdTabs[0].active, true);
+        assert.equal(calls.createdTabs[0].openerTabId, 15);
+        assert.ok(calls.createdTabs[0].url.startsWith("blob:"));
+
+        calls.onTabRemoved?.(654);
+        assert.deepEqual(revoked, [calls.createdTabs[0].url]);
+
+        const emptyRes = await sendMessage({
+          type: "OPEN_PREVIEW_HTML_TAB",
+          filename: "empty.md",
+          html: "",
+        });
+        assert.equal(emptyRes.ok, false);
+        assert.equal(emptyRes.error, "empty_html");
+      },
+    );
+
+    URL.createObjectURL = undefined;
+    await withMockedBackgroundEnv(
+      {
+        fetchHandler: () => new Response(null, { status: 200 }),
+      },
+      async ({ sendMessage }) => {
+        const fallbackRes = await sendMessage({
+          type: "OPEN_PREVIEW_HTML_TAB",
+          filename: "notes.md",
+          html: "<!doctype html><html><body>fallback</body></html>",
+        });
+        assert.equal(fallbackRes.ok, false);
+        assert.equal(fallbackRes.reason, "blob_url_unavailable");
+      },
+    );
+  } finally {
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+  }
+});

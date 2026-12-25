@@ -22,6 +22,9 @@
       this.homeDashboard = null;
       this.reportEditorHelper = null;
       this.reportDropHelper = null;
+      this.contentNavigator = null;
+      this.materialBulkDownloader = null;
+      this.textPreviewManager = null;
       this.threadReader = null;
       this.newsReader = null;
       this.keyDownloader = null;
@@ -115,6 +118,33 @@
           : null;
         this.reportDropHelper?.init(this.currentSettings);
 
+        this.contentNavigator = root.ManabaContentNavigator
+          ? new root.ManabaContentNavigator(this.config, {
+            documentRef: this.doc,
+            uiManager: this.ui,
+          })
+          : null;
+        if (this.contentNavigator) {
+          void this.contentNavigator.init(this.currentSettings).catch((err) => {
+            console.error("[manaba-ext] Content navigator initialization failed:", err);
+          });
+        }
+
+        this.materialBulkDownloader = root.ManabaMaterialBulkDownloader
+          ? new root.ManabaMaterialBulkDownloader(this.config, this.ui, {
+            documentRef: this.doc,
+          })
+          : null;
+        this.materialBulkDownloader?.init(this.currentSettings);
+
+        this.textPreviewManager = root.ManabaTextPreviewManager
+          ? new root.ManabaTextPreviewManager(this.config, {
+            documentRef: this.doc,
+            uiManager: this.ui,
+          })
+          : null;
+        this.textPreviewManager?.init(this.currentSettings);
+
         this.threadReader = root.ManabaThreadReader
           ? new root.ManabaThreadReader(this.config, this.ui)
           : null;
@@ -148,6 +178,9 @@
           this.homeDashboard?.updateSettings(updated);
           this.reportEditorHelper?.updateSettings(updated);
           this.reportDropHelper?.updateSettings(updated);
+          this.contentNavigator?.updateSettings(updated);
+          this.materialBulkDownloader?.updateSettings(updated);
+          this.textPreviewManager?.updateSettings(updated);
           this.threadReader?.updateSettings(updated);
           this.newsReader?.updateSettings(updated);
           this.keyDownloader?.updateSettings(updated);

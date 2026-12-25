@@ -11,6 +11,9 @@
     "reportDraftAutoSaveEnabled",
     "reportCharCountEnabled",
     "reportDropRenameEnabled",
+    "contentNavEnabled",
+    "bulkMaterialDownloadEnabled",
+    "textPreviewEnabled",
   ];
 
   /**

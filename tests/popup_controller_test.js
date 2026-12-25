@@ -87,6 +87,9 @@ function createMockPopupDom() {
     "reportDraftAutoSaveEnabled",
     "reportCharCountEnabled",
     "reportDropRenameEnabled",
+    "contentNavEnabled",
+    "bulkMaterialDownloadEnabled",
+    "textPreviewEnabled",
   ];
   const checkboxes = new Map();
   for (const name of checkboxNames) {
@@ -237,7 +240,7 @@ async function withMockedPopupEnv(initialSettings, fn) {
   }
 }
 
-Deno.test("PopupController: 初期表示で全18設定・バージョンバッジ・ヒント・従属状態・エンドポイント状態を反映する", async () => {
+Deno.test("PopupController: 初期表示で全21設定・バージョンバッジ・ヒント・従属状態・エンドポイント状態を反映する", async () => {
   await withMockedPopupEnv(
     {
       renameFeatureEnabled: false,
@@ -258,6 +261,9 @@ Deno.test("PopupController: 初期表示で全18設定・バージョンバッ�
       reportDraftAutoSaveEnabled: false,
       reportCharCountEnabled: true,
       reportDropRenameEnabled: false,
+      contentNavEnabled: true,
+      bulkMaterialDownloadEnabled: false,
+      textPreviewEnabled: true,
     },
     ({ dom }) => {
       assert.equal(dom.titleEl.textContent, CONFIG.popup.title);
@@ -279,6 +285,9 @@ Deno.test("PopupController: 初期表示で全18設定・バージョンバッ�
       assert.equal(dom.checkboxes.get("reportDraftAutoSaveEnabled").checked, false);
       assert.equal(dom.checkboxes.get("reportCharCountEnabled").checked, true);
       assert.equal(dom.checkboxes.get("reportDropRenameEnabled").checked, false);
+      assert.equal(dom.checkboxes.get("contentNavEnabled").checked, true);
+      assert.equal(dom.checkboxes.get("bulkMaterialDownloadEnabled").checked, false);
+      assert.equal(dom.checkboxes.get("textPreviewEnabled").checked, true);
 
       assert.equal(dom.downloadRadios.find((r) => r.value === "silent").checked, true);
       assert.equal(dom.previewRadios.find((r) => r.value === "popup").checked, true);
@@ -394,12 +403,15 @@ Deno.test("PopupController: エンドポイント URL の保存・検証エラ�
   });
 });
 
-Deno.test("popup.html / popup.css: 全18設定の配置順序・セマンティック構造・規約遵守を維持する", () => {
+Deno.test("popup.html / popup.css: 全21設定の配置順序・セマンティック構造・規約遵守を維持する", () => {
   const requiredNames = [
     "downloadOpenMode",
     "previewOpenMode",
     "multiPreviewEnabled",
     "pdfPreviewEnabled",
+    "textPreviewEnabled",
+    "contentNavEnabled",
+    "bulkMaterialDownloadEnabled",
     "alwaysConvertKeyToPdf",
     "keepOriginalKeyOnFail",
     "converterEndpointUrl",
