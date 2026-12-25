@@ -257,6 +257,25 @@
           const tab = await this.#openBackgroundTab(blobUrl, sender);
           return { ok: true, tabId: tab?.id, filename };
         }
+        case "DOWNLOAD_BYTES": {
+          const bytes = BrowserApi.base64ToBytes(message.bytesBase64 || "");
+          if (bytes.length === 0) {
+            return { ok: false, error: "empty_bytes" };
+          }
+          const mimeType = String(
+            message.mimeType || message.contentType || "application/octet-stream",
+          );
+          const rawName = String(message.filename || "download.bin");
+          const safeFilename = FilenameUtils.sanitizeFilename(rawName, "").filename ||
+            "download.bin";
+          const downloadId = await this.#saveBytesAsDownload(
+            bytes,
+            safeFilename,
+            mimeType,
+            "",
+          );
+          return { ok: true, downloadId, filename: safeFilename };
+        }
         default:
           return { ok: false, error: `Unknown message type: ${message?.type}` };
       }
@@ -529,9 +548,10 @@
       }
     }
 
-    async #saveBytesAsDownload(bytes, filename, mimeType) {
-      const safeFilename = FilenameUtils.sanitizeFilename(filename, ".pdf").filename ||
-        "output.pdf";
+    async #saveBytesAsDownload(bytes, filename, mimeType, fallbackExt = ".pdf") {
+      const defaultName = fallbackExt === ".pdf" ? "output.pdf" : "download.bin";
+      const safeFilename = FilenameUtils.sanitizeFilename(filename, fallbackExt).filename ||
+        defaultName;
       // Firefox バックグラウンドは URL.createObjectURL を直接利用できる
       if (typeof URL.createObjectURL === "function") {
         const blob = new Blob([bytes], { type: mimeType });

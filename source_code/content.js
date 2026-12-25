@@ -19,6 +19,7 @@
       this.renamer = null;
       this.previewManager = null;
       this.noticeHider = null;
+      this.homeDashboard = null;
       this.reportEditorHelper = null;
       this.reportDropHelper = null;
       this.threadReader = null;
@@ -83,6 +84,18 @@
         this.renamer = new root.ManabaFileRenamer(this.config, this.ui);
         await this.renamer.init(this.currentSettings);
 
+        this.homeDashboard = root.ManabaHomeDashboard
+          ? new root.ManabaHomeDashboard(this.config, {
+            documentRef: this.doc,
+            uiManager: this.ui,
+          })
+          : null;
+        if (this.homeDashboard) {
+          void this.homeDashboard.init(this.currentSettings).catch((err) => {
+            console.error("[manaba-ext] Home dashboard initialization failed:", err);
+          });
+        }
+
         this.reportEditorHelper = root.ManabaReportEditorHelper
           ? new root.ManabaReportEditorHelper(this.config, {
             documentRef: this.doc,
@@ -132,6 +145,7 @@
           this.renamer?.updateSettings(updated);
           this.previewManager?.updateSettings(updated);
           this.noticeHider?.updateSettings(updated);
+          this.homeDashboard?.updateSettings(updated);
           this.reportEditorHelper?.updateSettings(updated);
           this.reportDropHelper?.updateSettings(updated);
           this.threadReader?.updateSettings(updated);

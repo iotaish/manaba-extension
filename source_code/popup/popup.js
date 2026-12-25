@@ -4,6 +4,10 @@
   const root = globalThis.ManabaExt ?? (globalThis.ManabaExt = {});
   const DOWNLOAD_MODES = ["background-tab", "silent", "default"];
   const EXTRA_TOGGLE_KEYS = [
+    "homeDeadlineWidgetEnabled",
+    "homeStatusDirectLinkEnabled",
+    "homeTimetableEnhancementEnabled",
+    "homeUnreadSummaryEnabled",
     "reportDraftAutoSaveEnabled",
     "reportCharCountEnabled",
     "reportDropRenameEnabled",

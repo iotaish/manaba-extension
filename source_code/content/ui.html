@@ -112,8 +112,6 @@
   </article>
 </template>
 
-<!-- content/fragments/report_helpers.html — レポート支援 UI の <template> 断片（Phase 2 で ui.html に取り込む想定） -->
-
 <template class="manaba-ext-draft-banner-tpl">
   <aside class="manaba-ext-draft-banner" data-manaba-ext-draft-banner data-state="visible">
     <header class="manaba-ext-draft-banner-header">
@@ -153,5 +151,110 @@
       data-manaba-ext-preset-chip
       data-state="idle"
     ></button>
+  </li>
+</template>
+
+<template class="manaba-ext-deadline-widget-tpl">
+  <section class="manaba-ext-deadline-widget" data-manaba-ext-widget="deadlines">
+    <header class="manaba-ext-widget-header">
+      <h4 class="manaba-ext-widget-title" data-manaba-ext-field="widget-title"></h4>
+      <button
+        type="button"
+        class="manaba-ext-ics-button"
+        data-manaba-ext-action="save-ics"
+      ></button>
+    </header>
+    <ul class="manaba-ext-deadline-list" data-manaba-ext-field="list"></ul>
+  </section>
+</template>
+
+<template class="manaba-ext-deadline-item-tpl">
+  <li class="manaba-ext-deadline-item">
+    <a class="manaba-ext-deadline-title" data-manaba-ext-field="title"></a>
+    <span class="manaba-ext-deadline-course" data-manaba-ext-field="course"></span>
+    <time class="manaba-ext-deadline-at" data-manaba-ext-field="deadline"></time>
+    <time
+      class="manaba-ext-deadline-badge"
+      data-manaba-ext-field="remaining"
+      data-urgency="normal"
+    ></time>
+  </li>
+</template>
+
+<template class="manaba-ext-deadline-badge-tpl">
+  <time class="manaba-ext-deadline-badge" data-urgency="normal"></time>
+</template>
+
+<template class="manaba-ext-ics-button-tpl">
+  <button
+    type="button"
+    class="manaba-ext-ics-button"
+    data-manaba-ext-action="save-ics"
+  ></button>
+</template>
+
+<template class="manaba-ext-course-search-tpl">
+  <label class="manaba-ext-course-search">
+    <span class="manaba-ext-course-search-label" data-manaba-ext-field="label"></span>
+    <input
+      type="search"
+      class="manaba-ext-course-search-input"
+      data-manaba-ext-action="course-search"
+      data-manaba-ext-field="input"
+    >
+  </label>
+</template>
+
+<template class="manaba-ext-other-courses-controls-tpl">
+  <span class="manaba-ext-other-courses-controls">
+    <button
+      type="button"
+      class="manaba-ext-collapse-button"
+      data-manaba-ext-action="toggle-collapse"
+      aria-expanded="true"
+      data-state="expanded"
+    ></button>
+    <button
+      type="button"
+      class="manaba-ext-toggle-all-button"
+      data-manaba-ext-action="toggle-all-hidden"
+      data-state="none-hidden"
+    ></button>
+    <span
+      class="manaba-ext-hidden-count"
+      data-manaba-ext-field="hidden-count"
+      data-state="empty"
+    ></span>
+  </span>
+</template>
+
+<template class="manaba-ext-course-hide-btn-tpl">
+  <button
+    type="button"
+    class="manaba-ext-course-hide-btn"
+    data-manaba-ext-action="toggle-course-hidden"
+    data-state="visible"
+  ></button>
+</template>
+
+<template class="manaba-ext-direct-link-tpl">
+  <a class="manaba-ext-direct-link" data-manaba-ext-direct-link="true"></a>
+</template>
+
+<template class="manaba-ext-unread-summary-tpl">
+  <section class="manaba-ext-unread-summary" data-manaba-ext-widget="unread-summary">
+    <header class="manaba-ext-widget-header">
+      <h4 class="manaba-ext-widget-title" data-manaba-ext-field="widget-title"></h4>
+      <span class="manaba-ext-unread-count" data-manaba-ext-field="count" data-state="empty"></span>
+    </header>
+    <ul class="manaba-ext-unread-list" data-manaba-ext-field="list"></ul>
+  </section>
+</template>
+
+<template class="manaba-ext-unread-summary-item-tpl">
+  <li class="manaba-ext-unread-item">
+    <span class="manaba-ext-unread-course" data-manaba-ext-field="course"></span>
+    <a class="manaba-ext-unread-title" data-manaba-ext-field="title"></a>
+    <time class="manaba-ext-unread-date" data-manaba-ext-field="date"></time>
   </li>
 </template>

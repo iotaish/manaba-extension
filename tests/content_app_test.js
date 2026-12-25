@@ -32,6 +32,7 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
   let storageChangedListener = null;
   let resolveUiInit;
   let latestRenamerSettings = null;
+  let latestHomeSettings = null;
   let latestThreadSettings = null;
   let latestNewsSettings = null;
 
@@ -100,6 +101,16 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
           return Promise.resolve();
         }
         updateSettings() {}
+      },
+      ManabaHomeDashboard: class {
+        init(settings) {
+          latestHomeSettings = settings;
+          events.push("homeDashboard.init");
+          return Promise.resolve();
+        }
+        updateSettings(settings) {
+          latestHomeSettings = settings;
+        }
       },
       ManabaReportEditorHelper: class {
         init() {
@@ -179,12 +190,14 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
         "keyDownloader.init",
         "downloadManager.init",
         "renamer.init",
+        "homeDashboard.init",
         "reportEditorHelper.init",
         "reportDropHelper.init",
         "threadReader.init",
         "newsReader.init",
       ]);
       assert.equal(latestRenamerSettings.noticeHideEnabled, false);
+      assert.equal(latestHomeSettings.noticeHideEnabled, false);
       assert.equal(latestThreadSettings.noticeHideEnabled, false);
       assert.equal(latestNewsSettings.noticeHideEnabled, false);
     },

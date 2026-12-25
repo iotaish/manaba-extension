@@ -11,6 +11,10 @@
     "threadBulkReadEnabled": true,
     "newsBulkReadEnabled": true,
     "converterEndpointUrl": "",
+    "homeDeadlineWidgetEnabled": true,
+    "homeStatusDirectLinkEnabled": true,
+    "homeTimetableEnhancementEnabled": true,
+    "homeUnreadSummaryEnabled": true,
     "reportDraftAutoSaveEnabled": true,
     "reportCharCountEnabled": true,
     "reportDropRenameEnabled": true
@@ -24,6 +28,7 @@
     "settings": "manabaExtSettings",
     "pendingRename": "manabaExtPendingRename",
     "hiddenNotices": "manabaExtHiddenNotices",
+    "homeUiState": "manabaExtHomeUiState",
     "reportDrafts": "manabaExtReportDrafts",
     "renamePresets": "manabaExtRenamePresets"
   },
