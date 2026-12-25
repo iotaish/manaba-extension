@@ -2,16 +2,18 @@
 
 (() => {
   const root = globalThis.ManabaExt ?? (globalThis.ManabaExt = {});
+  const DOWNLOAD_MODES = ["background-tab", "silent", "default"];
 
   /**
    * ポップアップ設定 UI の初期化と永続化を担うクラス
    */
   class PopupController {
     /**
-     * @param {{ documentRef?: Document }} [options]
+     * @param {{ documentRef?: Document, statusDurationMs?: number }} [options]
      */
     constructor(options = {}) {
       this.doc = options.documentRef || globalThis.document;
+      this.statusDurationMs = options.statusDurationMs ?? 2500;
       this.config = null;
       this.statusTimer = null;
     }
@@ -24,6 +26,7 @@
       const subtitleEl = this.doc.querySelector('[data-field="subtitle"]');
       if (titleEl) titleEl.textContent = this.config.popup.title;
       if (subtitleEl) subtitleEl.textContent = this.config.popup.subtitle;
+      this.#syncVersionBadge();
 
       const form = this.doc.querySelector('[data-form="settings"]');
       if (!form) return;
@@ -36,6 +39,8 @@
           event.target?.name === "previewOpenMode" ||
           event.target?.name === "downloadOpenMode"
         ) {
+          this.#syncModeHints(form);
+          this.#syncDependentStates(form);
           this.#saveToggles(form).catch((err) => {
             this.showStatus(err instanceof Error ? err.message : String(err), "error");
           });
@@ -61,6 +66,26 @@
       });
     }
 
+    destroy() {
+      if (this.statusTimer !== null) {
+        globalThis.clearTimeout(this.statusTimer);
+        this.statusTimer = null;
+      }
+    }
+
+    #syncVersionBadge() {
+      const badgeEl = this.doc.querySelector?.('[data-field="version"]');
+      if (!badgeEl) return;
+      const version = root.BrowserApi?.getRawApi?.()?.runtime?.getManifest?.()?.version;
+      if (version) {
+        badgeEl.textContent = `v${version}`;
+        badgeEl.dataset.state = "visible";
+      } else {
+        badgeEl.textContent = "";
+        badgeEl.dataset.state = "hidden";
+      }
+    }
+
     #applySettingsToForm(form, settings) {
       const renameInput = form.elements.namedItem("renameFeatureEnabled");
       const keyPdfInput = form.elements.namedItem("alwaysConvertKeyToPdf");
@@ -68,9 +93,7 @@
       const multiPreviewInput = form.elements.namedItem("multiPreviewEnabled");
       const previewOpenMode = settings.previewOpenMode === "popup" ? "popup" : "tab";
       const pdfPreviewInput = form.elements.namedItem("pdfPreviewEnabled");
-      const downloadOpenMode = ["background-tab", "silent", "default"].includes(
-          settings.downloadOpenMode,
-        )
+      const downloadOpenMode = DOWNLOAD_MODES.includes(settings.downloadOpenMode)
         ? settings.downloadOpenMode
         : "background-tab";
       const noticeHideInput = form.elements.namedItem("noticeHideEnabled");
@@ -104,15 +127,74 @@
       for (const input of downloadModeInputs) {
         input.checked = input.value === downloadOpenMode;
       }
-      if (endpointInput) endpointInput.value = String(settings.converterEndpointUrl || "");
+      const endpointUrl = String(settings.converterEndpointUrl || "");
+      if (endpointInput) endpointInput.value = endpointUrl;
+
+      this.#syncModeHints(form);
+      this.#syncDependentStates(form);
+      this.#syncEndpointBadge(form, endpointUrl);
+    }
+
+    #syncModeHints(form) {
+      const modeHints = this.config?.popup?.modeHints || {};
+      const groups = [
+        {
+          name: "downloadOpenMode",
+          fallback: "background-tab",
+          valid: DOWNLOAD_MODES,
+        },
+        {
+          name: "previewOpenMode",
+          fallback: "tab",
+          valid: ["tab", "popup"],
+        },
+      ];
+
+      for (const { name, fallback, valid } of groups) {
+        const hints = modeHints[name] || {};
+        const checkedInput = form.querySelector?.(`input[name="${name}"]:checked`);
+        const selectedValue = valid.includes(checkedInput?.value) ? checkedInput.value : fallback;
+
+        const hintEl = form.querySelector?.(`[data-mode-hint="${name}"]`);
+        if (hintEl) {
+          hintEl.textContent = hints[selectedValue] || "";
+        }
+
+        const inputs = form.querySelectorAll?.(`input[name="${name}"]`) || [];
+        for (const input of inputs) {
+          const optionLabel = input.closest?.("label") || input.parentElement;
+          if (optionLabel && hints[input.value]) {
+            optionLabel.title = hints[input.value];
+          }
+        }
+      }
+    }
+
+    #syncDependentStates(form) {
+      const dependents = form.querySelectorAll?.("[data-depends-on]") || [];
+      for (const el of dependents) {
+        const depName = el.dataset?.dependsOn;
+        if (!depName) continue;
+        const enabled = Boolean(form.elements.namedItem(depName)?.checked);
+        el.dataset.dependencyState = enabled ? "active" : "inactive";
+      }
+    }
+
+    #syncEndpointBadge(form, rawUrl) {
+      const badgeEl = form.querySelector?.('[data-field="endpoint-badge"]') ||
+        this.doc.querySelector?.('[data-field="endpoint-badge"]');
+      if (!badgeEl) return;
+      const configured = Boolean(String(rawUrl || "").trim());
+      badgeEl.dataset.configured = configured ? "true" : "false";
+      badgeEl.textContent = configured
+        ? (this.config?.popup?.endpointConfiguredLabel || "")
+        : (this.config?.popup?.endpointUnconfiguredLabel || "");
     }
 
     async #saveToggles(form) {
       const checkedMode = form.querySelector?.('input[name="previewOpenMode"]:checked');
       const checkedDownloadMode = form.querySelector?.('input[name="downloadOpenMode"]:checked');
-      const downloadOpenMode = ["background-tab", "silent", "default"].includes(
-          checkedDownloadMode?.value,
-        )
+      const downloadOpenMode = DOWNLOAD_MODES.includes(checkedDownloadMode?.value)
         ? checkedDownloadMode.value
         : "background-tab";
       await root.ConfigLoader.saveSettings(this.config, {
@@ -142,6 +224,7 @@
       await root.ConfigLoader.saveSettings(this.config, {
         converterEndpointUrl: rawUrl,
       });
+      this.#syncEndpointBadge(form, rawUrl);
       this.showStatus(customMessage || this.config.popup.savedStatus, "info");
     }
 
@@ -152,12 +235,16 @@
       statusEl.dataset.tone = tone;
       statusEl.dataset.state = "visible";
 
-      if (this.statusTimer) {
+      if (this.statusTimer !== null) {
         globalThis.clearTimeout(this.statusTimer);
+        this.statusTimer = null;
       }
-      this.statusTimer = globalThis.setTimeout(() => {
-        statusEl.dataset.state = "idle";
-      }, 2500);
+      if (this.statusDurationMs > 0) {
+        this.statusTimer = globalThis.setTimeout(() => {
+          this.statusTimer = null;
+          statusEl.dataset.state = "idle";
+        }, this.statusDurationMs);
+      }
     }
   }
 
