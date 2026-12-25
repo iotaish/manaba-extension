@@ -421,3 +421,320 @@ img[data-manaba-ext-ignored-assignment="true"] {
 span.my-unreadcount[data-manaba-ext-ignored-assignment="true"] {
   display: none !important;
 }
+
+/* ダッシュボード拡張（ライト／ダーク共通・CSS 変数駆動） */
+
+.manaba-ext-deadline-widget,
+.manaba-ext-unread-summary {
+  margin: 4px 0 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--manaba-ext-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.manaba-ext-widget-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 10px 4px;
+}
+
+.manaba-ext-widget-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--manaba-ext-muted);
+  letter-spacing: 0.02em;
+}
+
+.manaba-ext-deadline-list,
+.manaba-ext-unread-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: block;
+}
+
+.manaba-ext-deadline-item,
+.manaba-ext-unread-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 6px;
+  align-items: baseline;
+  padding: 7px 10px;
+  border-top: 1px solid var(--manaba-ext-border);
+}
+
+.manaba-ext-deadline-item:last-child,
+.manaba-ext-unread-item:last-child {
+  border-bottom: 1px solid var(--manaba-ext-border);
+}
+
+.manaba-ext-deadline-title,
+.manaba-ext-unread-title {
+  grid-column: 1;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--manaba-ext-accent);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.manaba-ext-deadline-title:hover,
+.manaba-ext-unread-title:hover {
+  text-decoration: underline;
+}
+
+.manaba-ext-deadline-badge {
+  grid-column: 2;
+  grid-row: 1;
+  display: inline-block;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  line-height: 1.4;
+  background: rgba(100, 116, 139, 0.14);
+  color: var(--manaba-ext-muted);
+}
+
+.manaba-ext-deadline-badge[data-urgency="overdue"],
+.manaba-ext-deadline-badge[data-urgency="urgent"] {
+  background: rgba(185, 28, 28, 0.14);
+  color: var(--manaba-ext-danger);
+}
+
+.manaba-ext-deadline-badge[data-urgency="soon"] {
+  background: rgba(180, 83, 9, 0.14);
+  color: var(--manaba-ext-warning);
+}
+
+.manaba-ext-deadline-badge[data-urgency="upcoming"] {
+  background: rgba(29, 111, 66, 0.13);
+  color: var(--manaba-ext-accent);
+}
+
+.manaba-ext-deadline-badge[data-urgency="normal"] {
+  background: rgba(100, 116, 139, 0.12);
+  color: var(--manaba-ext-muted);
+}
+
+.manaba-ext-deadline-course,
+.manaba-ext-unread-course {
+  grid-column: 1 / -1;
+  color: var(--manaba-ext-muted);
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.manaba-ext-deadline-at,
+.manaba-ext-unread-date {
+  grid-column: 1 / -1;
+  color: var(--manaba-ext-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+
+.manaba-ext-ics-button,
+.manaba-ext-collapse-button,
+.manaba-ext-toggle-all-button {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--manaba-ext-border);
+  border-radius: 4px;
+  background: var(--manaba-ext-surface);
+  color: var(--manaba-ext-text);
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.manaba-ext-ics-button:hover,
+.manaba-ext-collapse-button:hover,
+.manaba-ext-toggle-all-button:hover {
+  border-color: var(--manaba-ext-accent);
+  color: var(--manaba-ext-accent);
+}
+
+.manaba-ext-course-hide-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--manaba-ext-muted);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.4;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+tr.courselist-c:hover .manaba-ext-course-hide-btn,
+.manaba-ext-course-hide-btn:focus-visible {
+  opacity: 0.95;
+  background: rgba(100, 116, 139, 0.16);
+  color: var(--manaba-ext-text);
+}
+
+.manaba-ext-course-hide-btn[data-state="hidden"] {
+  opacity: 0.9;
+  font-size: 10.5px;
+  color: var(--manaba-ext-accent);
+}
+
+.manaba-ext-unread-count,
+.manaba-ext-hidden-count {
+  display: inline-block;
+  min-width: 1.4em;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--manaba-ext-accent);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.manaba-ext-unread-count[data-state="empty"],
+.manaba-ext-hidden-count[data-state="empty"],
+.manaba-ext-toggle-all-button[data-state="none-hidden"] {
+  display: none;
+}
+
+.manaba-ext-course-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 8px 0 0;
+  font-size: 11.5px;
+  color: var(--manaba-ext-muted);
+  vertical-align: middle;
+}
+
+.manaba-ext-course-search-label {
+  display: none;
+}
+
+.manaba-ext-course-search-input {
+  width: 155px;
+  padding: 2px 7px;
+  border: 1px solid var(--manaba-ext-border);
+  border-radius: 4px;
+  background: var(--manaba-ext-surface);
+  color: var(--manaba-ext-text);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.manaba-ext-course-search-input:focus {
+  outline: 2px solid var(--manaba-ext-accent);
+  outline-offset: -1px;
+}
+
+h3.course-type {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.manaba-ext-other-courses-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: normal;
+}
+
+.course-card-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+/* 今日の曜日列ハイライト（outline 格子を使わず上品な列ティントにする。空き時限は触らない） */
+th.top.day[data-manaba-ext-today="true"] {
+  background-color: #cde8a4 !important;
+  box-shadow: inset 0 -2px 0 #4d8c2a;
+  outline: none !important;
+}
+
+td[data-manaba-ext-today="true"] {
+  background-color: rgba(104, 168, 50, 0.08) !important;
+  outline: none !important;
+}
+
+td.course-cell[data-manaba-ext-today="true"] {
+  background-color: #eaf7d6 !important;
+  outline: none !important;
+}
+
+/* ライトテーマ時は manaba-ext の検索入力・ボタンを確実に白ベースにする（ページに旧CSSが残っても保護） */
+html:not([data-manaba-ext-theme="dark"]) .manaba-ext-course-search-input,
+html:not([data-manaba-ext-theme="dark"]) .manaba-ext-ics-button,
+html:not([data-manaba-ext-theme="dark"]) .manaba-ext-collapse-button,
+html:not([data-manaba-ext-theme="dark"]) .manaba-ext-toggle-all-button {
+  background-color: #ffffff !important;
+  color: #1e293b !important;
+  border-color: #cbd5e1 !important;
+}
+
+html:not([data-manaba-ext-theme="dark"]) .manaba-ext-course-search-input::placeholder {
+  color: #64748b !important;
+}
+
+/* 「その他の曜日」セクションの折りたたみ（週時間割テーブルには適用しない） */
+table.courselist[data-manaba-ext-collapsed="true"] {
+  display: none;
+}
+
+/* 個別コースの非表示（その他の曜日のコース行のみ） */
+tr.courselist-c[data-manaba-ext-course-hidden="true"] {
+  display: none;
+}
+
+/* クイック検索フィルタ */
+.courselistweekly-c[data-manaba-ext-filter-match="dim"],
+tr.courselist-c[data-manaba-ext-filter-match="dim"] {
+  opacity: 0.3;
+}
+
+.courselistweekly-c[data-manaba-ext-filter-match="match"],
+tr.courselist-c[data-manaba-ext-filter-match="match"] {
+  background-color: rgba(29, 111, 66, 0.12) !important;
+}
+
+/* ステータスアイコン直行リンク */
+.manaba-ext-direct-link {
+  display: inline-block;
+  line-height: 0;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.manaba-ext-direct-link:hover img {
+  opacity: 0.78;
+}

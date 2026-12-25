@@ -585,3 +585,41 @@ Deno.test("ManabaBackgroundService: OPEN_CONVERTED_PDF_TAB は拡張機能側 bl
     URL.revokeObjectURL = origRevoke;
   }
 });
+
+Deno.test("ManabaBackgroundService: DOWNLOAD_BYTES は .zip / .ics の拡張子を維持して保存し空バイトを拒否する", async () => {
+  await withMockedBackgroundEnv(
+    {
+      fetchHandler: () => new Response(null, { status: 200 }),
+    },
+    async ({ calls, sendMessage }) => {
+      const zipRes = await sendMessage({
+        type: "DOWNLOAD_BYTES",
+        filename: "materials.zip",
+        mimeType: "application/zip",
+        bytesBase64: btoa("PK\x03\x04test"),
+      });
+      assert.equal(zipRes.ok, true);
+      assert.equal(zipRes.filename, "materials.zip");
+      assert.equal(calls.downloaded[0].filename, "materials.zip");
+
+      const icsRes = await sendMessage({
+        type: "DOWNLOAD_BYTES",
+        filename: "manaba-deadlines.ics",
+        contentType: "text/calendar;charset=utf-8",
+        bytesBase64: btoa("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"),
+      });
+      assert.equal(icsRes.ok, true);
+      assert.equal(icsRes.filename, "manaba-deadlines.ics");
+      assert.equal(calls.downloaded[1].filename, "manaba-deadlines.ics");
+
+      const emptyRes = await sendMessage({
+        type: "DOWNLOAD_BYTES",
+        filename: "empty.zip",
+        bytesBase64: "",
+      });
+      assert.equal(emptyRes.ok, false);
+      assert.equal(emptyRes.error, "empty_bytes");
+      assert.equal(calls.downloaded.length, 2);
+    },
+  );
+});
