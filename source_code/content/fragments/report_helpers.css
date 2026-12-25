@@ -1,0 +1,124 @@
+/* content/fragments/report_helpers.css — レポート支援 UI（下書きバー・文字数バー・D&D ゾーン・プリセットチップ）のスタイル */
+
+.manaba-ext-draft-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--manaba-ext-border, #cbd5e1);
+  border-left: 4px solid var(--manaba-ext-accent, #1d6f42);
+  border-radius: var(--manaba-ext-radius, 6px);
+  background: var(--manaba-ext-surface, #ffffff);
+  color: var(--manaba-ext-text, #1e293b);
+  font-size: 12px;
+}
+
+.manaba-ext-draft-banner[data-state="hidden"] {
+  display: none;
+}
+
+.manaba-ext-draft-banner header,
+.manaba-ext-draft-banner p {
+  margin: 0;
+}
+
+.manaba-ext-draft-preview {
+  color: var(--manaba-ext-muted, #64748b);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.manaba-ext-draft-actions {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+}
+
+.manaba-ext-draft-actions button {
+  padding: 2px 10px;
+  border: 1px solid var(--manaba-ext-border, #cbd5e1);
+  border-radius: var(--manaba-ext-radius, 6px);
+  background: var(--manaba-ext-surface, #ffffff);
+  color: var(--manaba-ext-accent, #1d6f42);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.manaba-ext-draft-actions button:hover {
+  border-color: var(--manaba-ext-accent, #1d6f42);
+}
+
+.manaba-ext-draft-actions button[data-manaba-ext-action="discard-draft"] {
+  color: var(--manaba-ext-danger, #b91c1c);
+}
+
+.manaba-ext-metrics-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 4px 0;
+  padding: 4px 8px;
+  border: 1px solid var(--manaba-ext-border, #cbd5e1);
+  border-radius: var(--manaba-ext-radius, 6px);
+  background: var(--manaba-ext-surface, #ffffff);
+  color: var(--manaba-ext-muted, #64748b);
+  font-size: 11px;
+}
+
+.manaba-ext-metrics-bar[data-state="hidden"] {
+  display: none;
+}
+
+.manaba-ext-metric {
+  white-space: nowrap;
+}
+
+.manaba-ext-metric [data-manaba-ext-field] {
+  color: var(--manaba-ext-text, #1e293b);
+  font-weight: bold;
+}
+
+.manaba-ext-drop-zone {
+  display: block;
+  margin: 6px 0;
+  padding: 12px;
+  border: 2px dashed var(--manaba-ext-border, #cbd5e1);
+  border-radius: var(--manaba-ext-radius, 6px);
+  background: var(--manaba-ext-surface, #ffffff);
+  color: var(--manaba-ext-muted, #64748b);
+  font-size: 12px;
+  text-align: center;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.manaba-ext-drop-zone p {
+  margin: 0;
+}
+
+.manaba-ext-drop-zone[data-drop-state="active"] {
+  border-color: var(--manaba-ext-accent, #1d6f42);
+  background: var(--manaba-ext-drop-active-bg, #f0f7f2);
+  color: var(--manaba-ext-accent, #1d6f42);
+}
+
+.manaba-ext-preset-chip-item {
+  list-style: none;
+}
+
+.manaba-ext-preset-chip {
+  padding: 2px 10px;
+  border: 1px solid var(--manaba-ext-border, #cbd5e1);
+  border-radius: 999px;
+  background: var(--manaba-ext-surface, #ffffff);
+  color: var(--manaba-ext-text, #1e293b);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.manaba-ext-preset-chip:hover,
+.manaba-ext-preset-chip[data-state="active"] {
+  border-color: var(--manaba-ext-accent, #1d6f42);
+  color: var(--manaba-ext-accent, #1d6f42);
+}
