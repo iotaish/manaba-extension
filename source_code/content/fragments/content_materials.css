@@ -1,0 +1,93 @@
+/* content/fragments/content_materials.css — コンテンツ前後ナビ・一括ZIP保存・テキストプレビュー用スタイル */
+
+:root {
+  --manaba-ext-accent: #0b57d0;
+  --manaba-ext-accent-contrast: #ffffff;
+  --manaba-ext-surface: #f8f9fa;
+  --manaba-ext-border: #dadce0;
+  --manaba-ext-text: #1f1f1f;
+  --manaba-ext-radius: 6px;
+  --manaba-ext-gap: 0.5rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --manaba-ext-accent: #8ab4f8;
+    --manaba-ext-accent-contrast: #1f1f1f;
+    --manaba-ext-surface: #2d2e30;
+    --manaba-ext-border: #5f6368;
+    --manaba-ext-text: #e8eaed;
+  }
+}
+
+nav[data-manaba-ext-content-nav] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--manaba-ext-gap);
+  margin: var(--manaba-ext-gap) 0;
+  padding: var(--manaba-ext-gap);
+  background: var(--manaba-ext-surface);
+  border: 1px solid var(--manaba-ext-border);
+  border-radius: var(--manaba-ext-radius);
+  color: var(--manaba-ext-text);
+}
+
+nav[data-manaba-ext-content-nav] a {
+  color: var(--manaba-ext-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+nav[data-manaba-ext-content-nav] a:hover {
+  text-decoration: underline;
+}
+
+nav[data-manaba-ext-content-nav] a[data-state="disabled"] {
+  opacity: 0.45;
+  pointer-events: none;
+  text-decoration: none;
+}
+
+nav[data-manaba-ext-content-nav] label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--manaba-ext-gap);
+}
+
+nav[data-manaba-ext-content-nav] select {
+  max-width: 20rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--manaba-ext-border);
+  border-radius: var(--manaba-ext-radius);
+  background: inherit;
+  color: inherit;
+}
+
+button[data-manaba-ext-action="bulk-download"],
+button[data-manaba-ext-action="text-preview"] {
+  margin: 0 var(--manaba-ext-gap) var(--manaba-ext-gap) 0;
+  padding: 0.4rem 0.9rem;
+  border: 1px solid var(--manaba-ext-accent);
+  border-radius: var(--manaba-ext-radius);
+  background: var(--manaba-ext-accent);
+  color: var(--manaba-ext-accent-contrast);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button[data-manaba-ext-action="text-preview"] {
+  background: transparent;
+  color: var(--manaba-ext-accent);
+}
+
+button[data-manaba-ext-action="bulk-download"][data-state="loading"],
+button[data-manaba-ext-action="text-preview"][data-state="loading"] {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+button[data-manaba-ext-action="bulk-download"]:disabled,
+button[data-manaba-ext-action="text-preview"]:disabled {
+  cursor: progress;
+}
