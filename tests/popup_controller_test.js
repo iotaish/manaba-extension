@@ -64,7 +64,6 @@ function createMockElement(tagName, attrs = {}) {
 
 function createMockPopupDom() {
   const titleEl = createMockElement("h1");
-  const subtitleEl = createMockElement("p");
   const versionEl = createMockElement("span", { dataset: { state: "hidden" } });
   const statusEl = createMockElement("output", { dataset: { state: "idle", tone: "info" } });
   const endpointBadgeEl = createMockElement("span", { dataset: { configured: "false" } });
@@ -152,7 +151,6 @@ function createMockPopupDom() {
   const doc = {
     querySelector(selector) {
       if (selector === '[data-field="title"]') return titleEl;
-      if (selector === '[data-field="subtitle"]') return subtitleEl;
       if (selector === '[data-field="version"]') return versionEl;
       if (selector === '[data-field="status"]') return statusEl;
       if (selector === '[data-field="endpoint-badge"]') return endpointBadgeEl;
@@ -165,7 +163,6 @@ function createMockPopupDom() {
     doc,
     form,
     titleEl,
-    subtitleEl,
     versionEl,
     statusEl,
     endpointBadgeEl,
@@ -250,7 +247,6 @@ Deno.test("PopupController: 初期表示で全11設定・バージョンバッ�
     },
     ({ dom }) => {
       assert.equal(dom.titleEl.textContent, CONFIG.popup.title);
-      assert.equal(dom.subtitleEl.textContent, CONFIG.popup.subtitle);
       assert.equal(dom.versionEl.textContent, `v${MANIFEST.version}`);
       assert.equal(dom.versionEl.dataset.state, "visible");
 
@@ -407,8 +403,18 @@ Deno.test("popup.html / popup.css: 全11設定の配置順序・セマンティ�
   assert.ok(idxDownload < idxKey && idxPreview < idxKey);
   assert.ok(idxKey < idxNotice && idxNotice < idxRename);
 
-  // div 不使用
+  // div 不使用・冗長ラベル不使用
   assert.equal(/<div\b/i.test(POPUP_HTML), false, "popup.html に <div> を含めないでください");
+  assert.equal(
+    POPUP_HTML.includes('data-field="subtitle"'),
+    false,
+    "popup.html にサブタイトル要素を残さないでください",
+  );
+  assert.equal(
+    POPUP_HTML.includes("card-tag"),
+    false,
+    "popup.html に card-tag バッジを残さないでください",
+  );
 
   // CSS に #id セレクタが含まれないこと（コメントと宣言ブロック内を除外して検証）
   const cssWithoutComments = POPUP_CSS.replace(/\/\*[\s\S]*?\*\//g, "");

@@ -101,7 +101,7 @@ body {
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 9px 14px;
   background: var(--header-bg);
   border-bottom: 1px solid var(--border);
   backdrop-filter: blur(12px);
@@ -110,33 +110,19 @@ body {
 
 .popup-icon {
   display: block;
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
   box-shadow: 0 1px 2px rgba(15, 31, 22, 0.12);
 }
 
-.popup-heading {
-  display: grid;
-  gap: 1px;
-  min-width: 0;
-}
-
-.popup-heading > h1 {
+.popup-header > h1 {
   margin: 0;
+  min-width: 0;
   font-size: 14px;
   font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.popup-heading > p {
-  margin: 0;
-  font-size: 11px;
-  color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -236,17 +222,6 @@ body {
 .card-icon-submission {
   background: var(--icon-submission-bg);
   color: var(--icon-submission-fg);
-}
-
-.card-tag {
-  margin-left: auto;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 10px;
-  font-weight: 700;
-  white-space: nowrap;
 }
 
 .setting-card > :is(.choice-group, .toggle-row, .advanced-panel) + :is(.choice-group, .toggle-row, .advanced-panel) {
