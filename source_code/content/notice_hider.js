@@ -299,8 +299,21 @@
       this.totalKnownAssignments = 0;
       this.observer = null;
       this.scanTimer = null;
+      this.hasCache = false;
+      this.listEditLoaded = false;
       this.domReadyBound = false;
       this.pageshowBound = false;
+      this.boundDomReadyHandler = () => {
+        if (this.enabled) {
+          this.apply();
+          this.#startObserver();
+          this.#maybeMarkNoticeReady();
+        } else {
+          this.#setNoticeDisabled(true);
+          this.#unapplyAll();
+          this.#markNoticeReady();
+        }
+      };
     }
 
     get storageKey() {
@@ -312,16 +325,23 @@
       this.#bindLifecycleListeners();
       if (!this.enabled) {
         // content.css の FOUC 回避用非表示を必ず解除する
+        this.#setNoticeDisabled(true);
         this.#unapplyAll();
+        this.#markNoticeReady();
         return;
       }
+      this.#setNoticeDisabled(false);
       // FOUC 回避: キャッシュがあれば即座に適用し、取得完了後に再適用する
       await this.#loadLegacyCache();
+      if (!this.enabled) return;
       this.apply();
       this.#startObserver();
+      this.#maybeMarkNoticeReady();
       await this.#loadFromListEdit();
+      if (!this.enabled) return;
       this.apply();
       this.#startObserver();
+      this.#maybeMarkNoticeReady();
     }
 
     updateSettings(settings = {}) {
@@ -329,15 +349,46 @@
       this.enabled = Boolean(settings.noticeHideEnabled ?? true);
       if (!this.enabled) {
         this.#stopObserver();
+        this.#setNoticeDisabled(true);
         this.#unapplyAll();
+        this.#markNoticeReady();
       } else if (!prevEnabled) {
+        this.#setNoticeDisabled(false);
         this.#bindLifecycleListeners();
         void this.#loadFromListEdit().then(() => {
           if (this.enabled) {
             this.apply();
             this.#startObserver();
+            this.#maybeMarkNoticeReady();
           }
         });
+      }
+    }
+
+    #markNoticeReady() {
+      if (this.doc?.documentElement?.dataset) {
+        this.doc.documentElement.dataset.manabaExtNoticeReady = "true";
+      }
+    }
+
+    #setNoticeDisabled(disabled) {
+      const dataset = this.doc?.documentElement?.dataset;
+      if (!dataset) return;
+      if (disabled) {
+        dataset.manabaExtNoticeDisabled = "true";
+      } else {
+        delete dataset.manabaExtNoticeDisabled;
+      }
+    }
+
+    #maybeMarkNoticeReady() {
+      if (!this.enabled) {
+        this.#markNoticeReady();
+        return;
+      }
+      if (this.doc?.readyState === "loading") return;
+      if (this.hasCache || this.listEditLoaded) {
+        this.#markNoticeReady();
       }
     }
 
@@ -348,18 +399,7 @@
         typeof this.doc.addEventListener === "function"
       ) {
         this.domReadyBound = true;
-        this.doc.addEventListener(
-          "DOMContentLoaded",
-          () => {
-            if (this.enabled) {
-              this.apply();
-              this.#startObserver();
-            } else {
-              this.#unapplyAll();
-            }
-          },
-          { once: true },
-        );
+        this.doc.addEventListener("DOMContentLoaded", this.boundDomReadyHandler, { once: true });
       }
       if (!this.pageshowBound && typeof globalThis.addEventListener === "function") {
         this.pageshowBound = true;
@@ -375,6 +415,8 @@
 
     destroy() {
       this.#stopObserver();
+      this.doc?.removeEventListener?.("DOMContentLoaded", this.boundDomReadyHandler);
+      this.domReadyBound = false;
     }
 
     async #loadFromListEdit() {
@@ -410,6 +452,8 @@
         await this.#saveCache();
       } catch {
         await this.#loadLegacyCache();
+      } finally {
+        this.listEditLoaded = true;
       }
     }
 
@@ -417,6 +461,9 @@
       try {
         const stored = await this.storageGet(this.storageKey);
         const list = stored?.[this.storageKey];
+        if (Array.isArray(list)) {
+          this.hasCache = true;
+        }
         const items = Array.isArray(list)
           ? list.filter((item) => item && typeof item === "object")
           : [];
@@ -538,20 +585,25 @@
     }
 
     #startObserver() {
-      if (this.observer || typeof MutationObserver !== "function" || !this.doc?.body) return;
+      const target = this.doc?.documentElement || this.doc?.body;
+      if (this.observer || typeof MutationObserver !== "function" || !target) return;
       this.observer = new MutationObserver((mutations) => {
         if (!this.enabled) return;
         const hasExternal = mutations.some((m) =>
           ManabaNoticeHider.#hasExternalNodes(m.addedNodes)
         );
         if (!hasExternal) return;
+        if (this.doc?.readyState === "loading") {
+          this.apply();
+          return;
+        }
         if (this.scanTimer !== null) return;
         this.scanTimer = globalThis.setTimeout(() => {
           this.scanTimer = null;
           if (this.enabled) this.apply();
         }, 150);
       });
-      this.observer.observe(this.doc.body, { childList: true, subtree: true });
+      this.observer.observe(target, { childList: true, subtree: true });
     }
 
     #stopObserver() {

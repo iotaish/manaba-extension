@@ -415,3 +415,139 @@ Deno.test("ManabaKeyDownloader.downloadAndConvert: downloadOpenMode（background
     globalThis.chrome = origChrome;
   }
 });
+
+Deno.test("ManabaKeyDownloader: document_start の documentElement 監視と分割パースで重複注入・二重フェッチを防ぐ", async () => {
+  const origObserver = globalThis.MutationObserver;
+  const configText = await Deno.readTextFile(
+    new URL("../source_code/config.json", import.meta.url),
+  );
+  const config = JSON.parse(configText);
+  const embeddedPdf = new TextEncoder().encode("%PDF-1.6\n%%EOF");
+  const keyBytes = await buildTestZip([
+    { name: "QuickLook/Preview.pdf", data: embeddedPdf, deflate: true },
+  ]);
+
+  let observedTarget = null;
+  let observerCallback = null;
+  let disconnected = false;
+  globalThis.MutationObserver = class {
+    constructor(cb) {
+      observerCallback = cb;
+    }
+    observe(target) {
+      observedTarget = target;
+    }
+    takeRecords() {
+      return [];
+    }
+    disconnect() {
+      disconnected = true;
+    }
+  };
+
+  try {
+    const inserted = [];
+    const createdButtons = [];
+    const iconAnchor = {
+      href:
+        "https://cit.manaba.jp/ct/page_1930297c1673937_1074877316_1343291276/10.%20API.key?view=full",
+      textContent: "",
+      dataset: {},
+      getAttribute: (n) =>
+        n === "href" ? "page_1930297c1673937_1074877316_1343291276/10.%20API.key?view=full" : null,
+      insertAdjacentElement: (pos, btn) => {
+        inserted.push({ target: "icon", pos, btn });
+      },
+    };
+    const textAnchor = {
+      href:
+        "https://cit.manaba.jp/ct/page_1930297c1673937_1074877316_1343291276/10.%20API.key?view=full",
+      textContent: "10. API.key - 2026-11-27 10:43:13",
+      dataset: {},
+      getAttribute: (n) =>
+        n === "href" ? "page_1930297c1673937_1074877316_1343291276/10.%20API.key?view=full" : null,
+      insertAdjacentElement: (pos, btn) => {
+        inserted.push({ target: "text", pos, btn });
+      },
+    };
+
+    let currentAnchors = [];
+    const listeners = new Map();
+    const docEl = { dataset: {} };
+    const mockDoc = {
+      readyState: "loading",
+      body: null,
+      documentElement: docEl,
+      addEventListener(type, fn) {
+        listeners.set(type, fn);
+      },
+      removeEventListener(type, fn) {
+        if (listeners.get(type) === fn) listeners.delete(type);
+      },
+      querySelectorAll: (sel) => (sel === "a[href]" ? currentAnchors : []),
+      createElement: (tag) => {
+        if (tag === "button") {
+          const btn = {
+            type: "",
+            className: "",
+            dataset: {},
+            textContent: "",
+            title: "",
+            isConnected: true,
+            addEventListener: () => {},
+          };
+          createdButtons.push(btn);
+          return btn;
+        }
+        return { dataset: {}, click: () => {}, remove: () => {} };
+      },
+    };
+
+    let fetchCount = 0;
+    const downloader = new ManabaKeyDownloader(config, { showFormattedToast: () => {} }, {
+      documentRef: mockDoc,
+      locationRef: { href: "https://cit.manaba.jp/ct/page_1930297c1673937" },
+      fetchImpl: () => {
+        fetchCount++;
+        return Promise.resolve(new Response(keyBytes, { status: 200 }));
+      },
+    });
+
+    downloader.init({ alwaysConvertKeyToPdf: true });
+    assert.equal(observedTarget, docEl);
+    assert.equal(createdButtons.length, 0);
+
+    // 1. テキストなしアイコンリンクが先にパースされる → 即時「PDF準備中…」を注入
+    currentAnchors = [iconAnchor];
+    observerCallback([{ addedNodes: [{ nodeType: 1, dataset: {} }] }]);
+    assert.equal(createdButtons.length, 1);
+    assert.equal(createdButtons[0].dataset.state, "loading");
+    assert.equal(createdButtons[0].textContent, "PDF準備中…");
+    assert.equal(inserted.at(-1).target, "icon");
+    assert.equal(iconAnchor.dataset.manabaExtKeyPreviewBound, "true");
+
+    // 2. 次チャンクで同一 URL のテキストリンクが到着 → ボタンを増やさずテキスト横へ移動
+    currentAnchors = [iconAnchor, textAnchor];
+    observerCallback([{ addedNodes: [{ nodeType: 1, dataset: {} }] }]);
+    assert.equal(createdButtons.length, 1);
+    assert.equal(inserted.at(-1).target, "text");
+    assert.equal(inserted.at(-1).btn, createdButtons[0]);
+    assert.equal(iconAnchor.dataset.manabaExtKeyPreviewBound, undefined);
+    assert.equal(textAnchor.dataset.manabaExtKeyPreviewBound, "true");
+
+    // 3. DOMContentLoaded 最終パスでも重複注入・再フェッチしない
+    mockDoc.readyState = "interactive";
+    listeners.get("DOMContentLoaded")?.();
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(createdButtons.length, 1);
+    assert.equal(fetchCount, 1);
+    assert.equal(createdButtons[0].dataset.state, "ready");
+    assert.equal(textAnchor.dataset.manabaExtConvertedPdf, "true");
+
+    downloader.destroy();
+    assert.equal(disconnected, true);
+  } finally {
+    globalThis.MutationObserver = origObserver;
+  }
+});

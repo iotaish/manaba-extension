@@ -397,11 +397,17 @@ h1 > .manaba-ext-news-read-btn {
   transition: opacity 0.2s ease;
 }
 
-/* FOUC 回避: document_start 時点で赤い未提出アイコンを先に隠す。
-   実際に非表示対象でないコースについては、取得後に JS が
-   data-manaba-ext-ignored-assignment="false" を付けて復元する。 */
-img[src*="coursedeadline-on.png"]:not([data-manaba-ext-ignored-assignment="false"]) {
+/* FOUC 回避: document_start 時点で赤い未提出アイコンと通知バッジを先行非表示にする。
+   - 赤い未提出アイコンは非対象コースへの data-manaba-ext-ignored-assignment="false" 付与
+     または機能無効時（html[data-manaba-ext-notice-disabled="true"]）に復元する。
+   - 通知バッジ (span.my-unreadcount) は初回適用完了（html[data-manaba-ext-notice-ready="true"]）
+     または減算確定（data-manaba-ext-ignored-assignment="false"）まで先行非表示にする。 */
+html:not([data-manaba-ext-notice-disabled="true"]) img[src*="coursedeadline-on.png"]:not([data-manaba-ext-ignored-assignment="false"]) {
   display: none !important;
+}
+
+html:not([data-manaba-ext-notice-ready="true"]) span.my-unreadcount:not([data-manaba-ext-ignored-assignment="false"]) {
+  visibility: hidden !important;
 }
 
 [data-manaba-ext-ignored-assignment="true"] {

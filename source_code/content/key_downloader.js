@@ -32,15 +32,31 @@
       this.converter = new root.KeynoteConverter({ fetchImpl: this.fetchImpl });
       this.conversionCache = new Map(); // normalizedUrl -> Promise<ConversionRecord>
       this.resolvedCache = new Map(); // normalizedUrl -> ConversionRecord
+      this.previewButtonsByUrl = new Map(); // normalizedUrl -> { anchor, button, hasText }
       this.preloadQueue = Promise.resolve();
       this.observer = null;
       this.scanTimer = null;
+      this.domReadyBound = false;
       this.boundClickHandler = (event) => this.#onDocumentClick(event);
+      this.boundDomReadyHandler = () => {
+        if (this.settings.alwaysConvertKeyToPdf) {
+          this.preloadKeyLinks();
+          this.#startObserver();
+        }
+      };
     }
 
     init(settings) {
       this.settings = { ...this.config.defaults, ...settings };
       this.doc?.addEventListener("click", this.boundClickHandler, true);
+      if (
+        !this.domReadyBound &&
+        this.doc?.readyState === "loading" &&
+        typeof this.doc.addEventListener === "function"
+      ) {
+        this.domReadyBound = true;
+        this.doc.addEventListener("DOMContentLoaded", this.boundDomReadyHandler, { once: true });
+      }
       if (this.settings.alwaysConvertKeyToPdf) {
         this.preloadKeyLinks();
         this.#startObserver();
@@ -62,6 +78,8 @@
     destroy() {
       this.#stopObserver();
       this.doc?.removeEventListener("click", this.boundClickHandler, true);
+      this.doc?.removeEventListener?.("DOMContentLoaded", this.boundDomReadyHandler);
+      this.domReadyBound = false;
       this.removeInjectedPreviewButtons();
       for (const record of this.resolvedCache.values()) {
         if (record.blobUrl && typeof URL?.revokeObjectURL === "function") {
@@ -70,16 +88,22 @@
       }
       this.resolvedCache.clear();
       this.conversionCache.clear();
+      this.previewButtonsByUrl.clear();
     }
 
     #startObserver() {
-      if (this.observer || typeof MutationObserver !== "function" || !this.doc?.body) return;
+      const target = this.doc?.documentElement || this.doc?.body;
+      if (this.observer || typeof MutationObserver !== "function" || !target) return;
       this.observer = new MutationObserver((mutations) => {
         if (!this.settings.alwaysConvertKeyToPdf) return;
         const hasExternal = mutations.some((m) =>
           ManabaKeyDownloader.#hasExternalNodes(m.addedNodes)
         );
         if (!hasExternal) return;
+        if (this.doc?.readyState === "loading") {
+          this.preloadKeyLinks();
+          return;
+        }
         if (this.scanTimer !== null) return;
         this.scanTimer = globalThis.setTimeout(() => {
           this.scanTimer = null;
@@ -88,7 +112,7 @@
           }
         }, 150);
       });
-      this.observer.observe(this.doc.body, { childList: true, subtree: true });
+      this.observer.observe(target, { childList: true, subtree: true });
     }
 
     #stopObserver() {
@@ -118,6 +142,7 @@
       this.doc?.querySelectorAll?.("[data-manaba-ext-key-preview-bound]").forEach((el) => {
         delete el.dataset.manabaExtKeyPreviewBound;
       });
+      this.previewButtonsByUrl.clear();
     }
 
     /**
@@ -154,7 +179,39 @@
       }
 
       for (const [url, entry] of byUrl.entries()) {
-        const { anchor, filename } = entry;
+        const { anchor, filename, hasText } = entry;
+        const tracked = this.previewButtonsByUrl.get(url);
+        if (tracked && tracked.button?.isConnected !== false) {
+          if (tracked.anchor === anchor) {
+            if (!tracked.hasText && hasText) {
+              tracked.hasText = true;
+            }
+            continue;
+          }
+          if (!tracked.hasText && hasText) {
+            if (tracked.anchor?.dataset) {
+              delete tracked.anchor.dataset.manabaExtKeyPreviewBound;
+            }
+            if (anchor.dataset) {
+              anchor.dataset.manabaExtKeyPreviewBound = "true";
+            }
+            if (typeof anchor.insertAdjacentElement === "function") {
+              anchor.insertAdjacentElement("afterend", tracked.button);
+            }
+            if (this.resolvedCache.get(url)?.ok && anchor.dataset) {
+              anchor.dataset.manabaExtConvertedPdf = "true";
+            }
+            this.previewButtonsByUrl.set(url, {
+              anchor,
+              button: tracked.button,
+              hasText: true,
+            });
+            continue;
+          }
+          if (tracked.hasText) {
+            continue;
+          }
+        }
         if (anchor.dataset?.manabaExtKeyPreviewBound === "true") continue;
         if (anchor.dataset) anchor.dataset.manabaExtKeyPreviewBound = "true";
 
@@ -162,6 +219,7 @@
         if (typeof anchor.insertAdjacentElement === "function") {
           anchor.insertAdjacentElement("afterend", previewBtn);
         }
+        this.previewButtonsByUrl.set(url, { anchor, button: previewBtn, hasText });
 
         const conversionPromise = this.#enqueuePreload(url, filename);
         previewBtn.addEventListener("click", () => {
@@ -170,8 +228,9 @@
 
         conversionPromise.then((record) => {
           this.#syncPreviewButtonState(previewBtn, filename, record);
-          if (record.ok && anchor.dataset) {
-            anchor.dataset.manabaExtConvertedPdf = "true";
+          const currentAnchor = this.previewButtonsByUrl.get(url)?.anchor || anchor;
+          if (record.ok && currentAnchor?.dataset) {
+            currentAnchor.dataset.manabaExtConvertedPdf = "true";
           }
         });
       }
@@ -181,9 +240,13 @@
 
     #createPreviewButton() {
       if (typeof this.ui?.createPreviewButton === "function") {
-        const btn = this.ui.createPreviewButton();
-        btn.dataset.manabaExtPreviewKind = "key";
-        return btn;
+        try {
+          const btn = this.ui.createPreviewButton();
+          btn.dataset.manabaExtPreviewKind = "key";
+          return btn;
+        } catch {
+          // テンプレート未準備時はフォールバックボタン生成へ進む
+        }
       }
       const btn = this.doc.createElement("button");
       btn.type = "button";

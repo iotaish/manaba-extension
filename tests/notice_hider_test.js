@@ -349,3 +349,164 @@ Deno.test("ManabaNoticeHider: page_* 配下でもコースメニューの非表�
     assert.equal(surveyBadge.dataset.manabaExtOriginalCount, "1");
   }
 });
+
+Deno.test("ManabaNoticeHider: document_start の documentElement 監視でキャッシュ済みバッジを即時隠し DOMContentLoaded で ready 化する", async () => {
+  const origObserver = globalThis.MutationObserver;
+  const config = await loadConfig();
+
+  let observedTarget = null;
+  let observerCallback = null;
+  let disconnected = false;
+  globalThis.MutationObserver = class {
+    constructor(cb) {
+      observerCallback = cb;
+    }
+    observe(target) {
+      observedTarget = target;
+    }
+    takeRecords() {
+      return [];
+    }
+    disconnect() {
+      disconnected = true;
+    }
+  };
+
+  try {
+    const surveyAnchor = makeAnchor("course_1674060_survey", "");
+    const menuBox = makeEl({ tagName: "DIV" });
+    menuBox.querySelectorAll = (sel) => (sel.includes("a[href]") ? [surveyAnchor] : []);
+
+    const surveyBadge = makeEl({ tagName: "SPAN", textContent: "1" });
+    surveyBadge.dataset = {};
+    surveyBadge.parentElement = menuBox;
+
+    let badgePresent = false;
+    const listeners = new Map();
+    const docEl = { dataset: {} };
+    const mockDoc = {
+      readyState: "loading",
+      body: null,
+      documentElement: docEl,
+      addEventListener(type, fn) {
+        listeners.set(type, fn);
+      },
+      removeEventListener(type, fn) {
+        if (listeners.get(type) === fn) listeners.delete(type);
+      },
+      querySelectorAll: (sel) => badgePresent && sel === "span.my-unreadcount" ? [surveyBadge] : [],
+      querySelector: () => null,
+    };
+
+    let resolveFetch;
+    const fetchPromise = new Promise((resolve) => {
+      resolveFetch = resolve;
+    });
+
+    const hider = new ManabaNoticeHider(config, {
+      documentRef: mockDoc,
+      locationRef: { href: "https://cit.manaba.jp/ct/course_1674060" },
+      fetchImpl: () => fetchPromise,
+      storageGet: (key) =>
+        Promise.resolve({
+          [key]: [{
+            assignmentId: "1872371",
+            courseId: "1674060",
+            typeSegment: "course_1674060_survey",
+          }],
+        }),
+      storageSet: () => Promise.resolve(),
+    });
+
+    const initPromise = hider.init({ noticeHideEnabled: true });
+    await new Promise((r) => setTimeout(r, 10));
+
+    // body: null でも documentElement を監視開始している
+    assert.equal(observedTarget, docEl);
+    assert.equal(docEl.dataset.manabaExtNoticeReady, undefined);
+
+    // loading 中に追加されたバッジをデバウンスなしで即時非表示化する
+    badgePresent = true;
+    observerCallback([{ addedNodes: [{ nodeType: 1, dataset: {} }] }]);
+    assert.equal(surveyBadge.dataset.manabaExtIgnoredAssignment, "true");
+    assert.equal(surveyBadge.textContent, "0");
+    assert.equal(docEl.dataset.manabaExtNoticeReady, undefined);
+
+    // キャッシュありなら DOMContentLoaded 時点で listedit 完了前でも ready になる
+    mockDoc.readyState = "interactive";
+    listeners.get("DOMContentLoaded")?.();
+    assert.equal(docEl.dataset.manabaExtNoticeReady, "true");
+
+    resolveFetch({ ok: true, text: () => Promise.resolve(LISTEDIT_HTML) });
+    await initPromise;
+    hider.destroy();
+    assert.equal(disconnected, true);
+  } finally {
+    globalThis.MutationObserver = origObserver;
+  }
+});
+
+Deno.test("ManabaNoticeHider: コールドキャッシュ時は listedit 完了まで ready を待ち、無効時は loading 中に即時解除する", async () => {
+  const config = await loadConfig();
+
+  // 1. コールドキャッシュ
+  const coldListeners = new Map();
+  const coldDocEl = { dataset: {} };
+  const coldDoc = {
+    readyState: "loading",
+    body: null,
+    documentElement: coldDocEl,
+    addEventListener(type, fn) {
+      coldListeners.set(type, fn);
+    },
+    removeEventListener(type, fn) {
+      if (coldListeners.get(type) === fn) coldListeners.delete(type);
+    },
+    querySelectorAll: () => [],
+    querySelector: () => null,
+  };
+  let resolveColdFetch;
+  const coldHider = new ManabaNoticeHider(config, {
+    documentRef: coldDoc,
+    locationRef: { href: "https://cit.manaba.jp/ct/home" },
+    fetchImpl: () =>
+      new Promise((resolve) => {
+        resolveColdFetch = resolve;
+      }),
+    storageGet: () => Promise.resolve({}),
+    storageSet: () => Promise.resolve(),
+  });
+  const coldInit = coldHider.init({ noticeHideEnabled: true });
+  await new Promise((r) => setTimeout(r, 10));
+
+  coldDoc.readyState = "interactive";
+  coldListeners.get("DOMContentLoaded")?.();
+  assert.equal(coldDocEl.dataset.manabaExtNoticeReady, undefined);
+
+  resolveColdFetch({ ok: true, text: () => Promise.resolve(LISTEDIT_HTML) });
+  await coldInit;
+  assert.equal(coldDocEl.dataset.manabaExtNoticeReady, "true");
+  coldHider.destroy();
+
+  // 2. noticeHideEnabled: false は loading 中でも即座に ready / disabled を設定する
+  const disabledDocEl = { dataset: {} };
+  const disabledDoc = {
+    readyState: "loading",
+    body: null,
+    documentElement: disabledDocEl,
+    addEventListener() {},
+    removeEventListener() {},
+    querySelectorAll: () => [],
+    querySelector: () => null,
+  };
+  const disabledHider = new ManabaNoticeHider(config, {
+    documentRef: disabledDoc,
+    locationRef: { href: "https://cit.manaba.jp/ct/home" },
+    storageGet: () => Promise.resolve({}),
+    storageSet: () => Promise.resolve(),
+  });
+  await disabledHider.init({ noticeHideEnabled: false });
+  assert.equal(disabledDocEl.dataset.manabaExtNoticeReady, "true");
+  assert.equal(disabledDocEl.dataset.manabaExtNoticeDisabled, "true");
+  disabledHider.destroy();
+});

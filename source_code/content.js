@@ -7,8 +7,14 @@
    * コンテンツスクリプト全体の初期化と設定同期を管理するコントローラ
    */
   class ManabaContentApp {
-    constructor() {
+    /**
+     * @param {{ documentRef?: Document }} [options]
+     */
+    constructor(options = {}) {
+      this.doc = options.documentRef || globalThis.document;
       this.config = null;
+      this.currentSettings = null;
+      this.runtimeListenersBound = false;
       this.ui = null;
       this.renamer = null;
       this.previewManager = null;
@@ -20,59 +26,88 @@
     }
 
     async start() {
-      this.config = await root.ConfigLoader.load();
-      const settings = await root.ConfigLoader.getSettings(this.config);
+      try {
+        // Stage 1: config 読込後、UI テンプレート取得と設定取得を並列化し、
+        // noticeHider は ui.init() / DOMContentLoaded を待たずに最速起動する。
+        this.config = await root.ConfigLoader.load();
+        this.ui = new root.UiManager(this.config, { documentRef: this.doc });
+        const uiReady = this.ui.init();
+        const settings = await root.ConfigLoader.getSettings(this.config);
+        this.currentSettings = { ...this.config.defaults, ...settings };
 
-      this.ui = new root.UiManager(this.config);
-      await this.ui.init();
+        this.noticeHider = root.ManabaNoticeHider
+          ? new root.ManabaNoticeHider(this.config, {
+            documentRef: this.doc,
+            uiManager: this.ui,
+          })
+          : null;
+        if (this.noticeHider) {
+          void this.noticeHider.init(this.currentSettings).catch((err) => {
+            console.error("[manaba-ext] Notice hider initialization failed:", err);
+          });
+        }
 
-      this.noticeHider = root.ManabaNoticeHider
-        ? new root.ManabaNoticeHider(this.config, { uiManager: this.ui })
-        : null;
-      if (this.noticeHider) {
-        // document_start でも先行してキャッシュ読込・listedit 取得を開始する
-        void this.noticeHider.init(settings).catch((err) => {
-          console.error("[manaba-ext] Notice hider initialization failed:", err);
+        // Stage 2: UI テンプレート準備完了後、DOMContentLoaded を待たずに
+        // クリック横取り系と .key 先行プレビュー・事前変換を起動する。
+        await uiReady;
+
+        this.previewManager = root.ManabaPreviewManager
+          ? new root.ManabaPreviewManager(this.config, {
+            documentRef: this.doc,
+            uiManager: this.ui,
+          })
+          : null;
+        this.previewManager?.init(this.currentSettings);
+
+        this.keyDownloader = new root.ManabaKeyDownloader(this.config, this.ui, {
+          documentRef: this.doc,
+          previewManager: this.previewManager,
         });
+        this.keyDownloader.init(this.currentSettings);
+
+        this.downloadManager = root.ManabaDownloadManager
+          ? new root.ManabaDownloadManager(this.config, {
+            documentRef: this.doc,
+            uiManager: this.ui,
+          })
+          : null;
+        this.downloadManager?.init(this.currentSettings);
+
+        this.#bindRuntimeListeners();
+
+        // Stage 3: フォーム・テーブル全体を参照する機能は DOMContentLoaded 後に起動する。
+        await this.#waitForDomReady();
+
+        this.renamer = new root.ManabaFileRenamer(this.config, this.ui);
+        await this.renamer.init(this.currentSettings);
+
+        this.threadReader = root.ManabaThreadReader
+          ? new root.ManabaThreadReader(this.config, this.ui)
+          : null;
+        this.threadReader?.init(this.currentSettings);
+
+        this.newsReader = root.ManabaNewsReader
+          ? new root.ManabaNewsReader(this.config, this.ui)
+          : null;
+        this.newsReader?.init(this.currentSettings);
+      } catch (err) {
+        if (this.doc?.documentElement?.dataset) {
+          this.doc.documentElement.dataset.manabaExtNoticeReady = "true";
+        }
+        throw err;
       }
+    }
 
-      // DOM 操作と MutationObserver 登録は document.body 構築後に行う
-      await this.#waitForDomReady();
-
-      this.renamer = new root.ManabaFileRenamer(this.config, this.ui);
-      await this.renamer.init(settings);
-
-      this.previewManager = root.ManabaPreviewManager
-        ? new root.ManabaPreviewManager(this.config, { uiManager: this.ui })
-        : null;
-      this.previewManager?.init(settings);
-
-      this.threadReader = root.ManabaThreadReader
-        ? new root.ManabaThreadReader(this.config, this.ui)
-        : null;
-      this.threadReader?.init(settings);
-
-      this.newsReader = root.ManabaNewsReader
-        ? new root.ManabaNewsReader(this.config, this.ui)
-        : null;
-      this.newsReader?.init(settings);
-
-      this.keyDownloader = new root.ManabaKeyDownloader(this.config, this.ui, {
-        previewManager: this.previewManager,
-      });
-      this.keyDownloader.init(settings);
-
-      this.downloadManager = root.ManabaDownloadManager
-        ? new root.ManabaDownloadManager(this.config, { uiManager: this.ui })
-        : null;
-      this.downloadManager?.init(settings);
-
+    #bindRuntimeListeners() {
+      if (this.runtimeListenersBound) return;
+      this.runtimeListenersBound = true;
       const api = root.BrowserApi.getRawApi();
       api?.storage?.onChanged?.addListener((changes, areaName) => {
         if (areaName !== "local") return;
         const key = this.config.storageKeys.settings;
         if (changes[key]?.newValue) {
           const updated = { ...this.config.defaults, ...changes[key].newValue };
+          this.currentSettings = updated;
           this.renamer?.updateSettings(updated);
           this.previewManager?.updateSettings(updated);
           this.noticeHider?.updateSettings(updated);
@@ -91,7 +126,7 @@
     }
 
     #waitForDomReady() {
-      const doc = globalThis.document;
+      const doc = this.doc;
       if (!doc || doc.readyState !== "loading") {
         return Promise.resolve();
       }
