@@ -478,7 +478,10 @@ html[data-manaba-ext-theme="dark"] .pageheader-courseV2 {
   border-bottom: 1px solid #283548 !important;
 }
 
-html[data-manaba-ext-theme="dark"] .pageheader-course img[src*="button_"] {
+html[data-manaba-ext-theme="dark"] .pageheader-course img[src*="button_"],
+html[data-manaba-ext-theme="dark"] .info-list-addbutton img[src*="button_"],
+html[data-manaba-ext-theme="dark"] .pagecomicon img[src*="button_"],
+html[data-manaba-ext-theme="dark"] a.topagetop img[src*="contents_totop"] {
   filter: invert(0.88) hue-rotate(180deg);
   border-radius: 3px;
 }
@@ -908,6 +911,23 @@ html[data-manaba-ext-theme="dark"] .pagetitle {
   border-color: #2c3b52 !important;
 }
 
+html[data-manaba-ext-theme="dark"] .info-list-card-header h2,
+html[data-manaba-ext-theme="dark"] .top-contents-list-header h2,
+html[data-manaba-ext-theme="dark"] .contentsheader h2,
+html[data-manaba-ext-theme="dark"] .groupnews-header h2 {
+  color: #f1f5f9 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .articleauthor {
+  border-top-color: #2c3b52 !important;
+  color: #94a3b8 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .pagecomicon.bottom-button {
+  background-color: #162032 !important;
+  border-color: #2c3b52 !important;
+}
+
 html[data-manaba-ext-theme="dark"] .top-contents-list-body,
 html[data-manaba-ext-theme="dark"] .course .top-contents-list-body,
 html[data-manaba-ext-theme="dark"] .coursetop-contentsmain .top-contents-list-l .top-contents-list-body,
@@ -1178,10 +1198,14 @@ html[data-manaba-ext-theme="dark"] textarea::placeholder {
 
 html[data-manaba-ext-theme="dark"] input[type="submit"],
 html[data-manaba-ext-theme="dark"] input[type="button"],
+html[data-manaba-ext-theme="dark"] input[type="reset"],
 html[data-manaba-ext-theme="dark"] button {
   background-color: #223047 !important;
+  background-image: none !important;
   color: #e2e8f0 !important;
   border-color: #3b4d68 !important;
+  text-shadow: none !important;
+  box-shadow: none !important;
 }
 
 /* ホバー・ハイライト・フォーカス・選択状態（白／薄緑／薄青フラッシュを解消） */
