@@ -69,6 +69,7 @@ function createMockPopupDom() {
   const endpointBadgeEl = createMockElement("span", { dataset: { configured: "false" } });
   const downloadHintEl = createMockElement("p");
   const previewHintEl = createMockElement("p");
+  const themeHintEl = createMockElement("p");
   const clearBtn = createMockElement("button", { type: "button" });
 
   const checkboxNames = [
@@ -90,6 +91,7 @@ function createMockPopupDom() {
     "contentNavEnabled",
     "bulkMaterialDownloadEnabled",
     "textPreviewEnabled",
+    "autoLinkUrlsEnabled",
   ];
   const checkboxes = new Map();
   for (const name of checkboxNames) {
@@ -122,6 +124,16 @@ function createMockPopupDom() {
     });
   });
 
+  const themeRadios = ["light", "dark", "system"].map((value) => {
+    const label = createMockElement("label");
+    return createMockElement("input", {
+      type: "radio",
+      name: "themeMode",
+      value,
+      parentElement: label,
+    });
+  });
+
   const dependents = [
     createMockElement("label", {
       dataset: { dependsOn: "alwaysConvertKeyToPdf", dependencyState: "active" },
@@ -143,17 +155,22 @@ function createMockPopupDom() {
     if (selector === '[data-field="endpoint-badge"]') return endpointBadgeEl;
     if (selector === '[data-mode-hint="downloadOpenMode"]') return downloadHintEl;
     if (selector === '[data-mode-hint="previewOpenMode"]') return previewHintEl;
+    if (selector === '[data-mode-hint="themeMode"]') return themeHintEl;
     if (selector === 'input[name="downloadOpenMode"]:checked') {
       return downloadRadios.find((r) => r.checked) || null;
     }
     if (selector === 'input[name="previewOpenMode"]:checked') {
       return previewRadios.find((r) => r.checked) || null;
     }
+    if (selector === 'input[name="themeMode"]:checked') {
+      return themeRadios.find((r) => r.checked) || null;
+    }
     return null;
   };
   form.querySelectorAll = (selector) => {
     if (selector === 'input[name="downloadOpenMode"]') return downloadRadios;
     if (selector === 'input[name="previewOpenMode"]') return previewRadios;
+    if (selector === 'input[name="themeMode"]') return themeRadios;
     if (selector === "[data-depends-on]") return dependents;
     return [];
   };
@@ -178,11 +195,13 @@ function createMockPopupDom() {
     endpointBadgeEl,
     downloadHintEl,
     previewHintEl,
+    themeHintEl,
     clearBtn,
     checkboxes,
     endpointInput,
     downloadRadios,
     previewRadios,
+    themeRadios,
     dependents,
   };
 }
@@ -240,7 +259,7 @@ async function withMockedPopupEnv(initialSettings, fn) {
   }
 }
 
-Deno.test("PopupController: 初期表示で全21設定・バージョンバッジ・ヒント・従属状態・エンドポイント状態を反映する", async () => {
+Deno.test("PopupController: 初期表示で全23設定・バージョンバッジ・ヒント・従属状態・エンドポイント状態を反映する", async () => {
   await withMockedPopupEnv(
     {
       renameFeatureEnabled: false,
@@ -264,6 +283,8 @@ Deno.test("PopupController: 初期表示で全21設定・バージョンバッ�
       contentNavEnabled: true,
       bulkMaterialDownloadEnabled: false,
       textPreviewEnabled: true,
+      autoLinkUrlsEnabled: false,
+      themeMode: "system",
     },
     ({ dom }) => {
       assert.equal(dom.titleEl.textContent, CONFIG.popup.title);
@@ -288,9 +309,11 @@ Deno.test("PopupController: 初期表示で全21設定・バージョンバッ�
       assert.equal(dom.checkboxes.get("contentNavEnabled").checked, true);
       assert.equal(dom.checkboxes.get("bulkMaterialDownloadEnabled").checked, false);
       assert.equal(dom.checkboxes.get("textPreviewEnabled").checked, true);
+      assert.equal(dom.checkboxes.get("autoLinkUrlsEnabled").checked, false);
 
       assert.equal(dom.downloadRadios.find((r) => r.value === "silent").checked, true);
       assert.equal(dom.previewRadios.find((r) => r.value === "popup").checked, true);
+      assert.equal(dom.themeRadios.find((r) => r.value === "system").checked, true);
       assert.equal(dom.endpointInput.value, "http://127.0.0.1:8787/convert");
 
       assert.equal(
@@ -300,6 +323,10 @@ Deno.test("PopupController: 初期表示で全21設定・バージョンバッ�
       assert.equal(
         dom.previewHintEl.textContent,
         CONFIG.popup.modeHints.previewOpenMode.popup,
+      );
+      assert.equal(
+        dom.themeHintEl.textContent,
+        CONFIG.popup.modeHints.themeMode.system,
       );
       for (const radio of dom.downloadRadios) {
         assert.equal(
@@ -352,6 +379,19 @@ Deno.test("PopupController: モード切替と親トグル変更でヒント・�
     );
     assert.equal(savedSnapshots.at(-1).previewOpenMode, "popup");
 
+    // themeMode を dark へ切替
+    for (const r of dom.themeRadios) {
+      r.checked = r.value === "dark";
+    }
+    dom.form.dispatch("change", { target: dom.themeRadios[1] });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.equal(
+      dom.themeHintEl.textContent,
+      CONFIG.popup.modeHints.themeMode.dark,
+    );
+    assert.equal(savedSnapshots.at(-1).themeMode, "dark");
+
     // alwaysConvertKeyToPdf を OFF にすると従属要素が inactive になる
     const keyPdf = dom.checkboxes.get("alwaysConvertKeyToPdf");
     keyPdf.checked = false;
@@ -403,7 +443,7 @@ Deno.test("PopupController: エンドポイント URL の保存・検証エラ�
   });
 });
 
-Deno.test("popup.html / popup.css: 全21設定の配置順序・セマンティック構造・規約遵守を維持する", () => {
+Deno.test("popup.html / popup.css: 全23設定の配置順序・セマンティック構造・規約遵守を維持する", () => {
   const requiredNames = [
     "downloadOpenMode",
     "previewOpenMode",
@@ -412,6 +452,7 @@ Deno.test("popup.html / popup.css: 全21設定の配置順序・セマンティ�
     "textPreviewEnabled",
     "contentNavEnabled",
     "bulkMaterialDownloadEnabled",
+    "autoLinkUrlsEnabled",
     "alwaysConvertKeyToPdf",
     "keepOriginalKeyOnFail",
     "converterEndpointUrl",
@@ -426,6 +467,7 @@ Deno.test("popup.html / popup.css: 全21設定の配置順序・セマンティ�
     "reportDraftAutoSaveEnabled",
     "reportCharCountEnabled",
     "reportDropRenameEnabled",
+    "themeMode",
   ];
   for (const name of requiredNames) {
     assert.ok(

@@ -19,12 +19,14 @@
       this.renamer = null;
       this.previewManager = null;
       this.noticeHider = null;
+      this.themeManager = null;
       this.homeDashboard = null;
       this.reportEditorHelper = null;
       this.reportDropHelper = null;
       this.contentNavigator = null;
       this.materialBulkDownloader = null;
       this.textPreviewManager = null;
+      this.autoLinker = null;
       this.threadReader = null;
       this.newsReader = null;
       this.keyDownloader = null;
@@ -33,13 +35,24 @@
 
     async start() {
       try {
+        // Stage 0: localStorage キャッシュからテーマを同期適用し白チラつき (FOUC) を防ぐ。
+        this.themeManager = root.ManabaThemeManager
+          ? new root.ManabaThemeManager(null, { documentRef: this.doc })
+          : null;
+        this.themeManager?.applyCachedSync?.();
+
         // Stage 1: config 読込後、UI テンプレート取得と設定取得を並列化し、
-        // noticeHider は ui.init() / DOMContentLoaded を待たずに最速起動する。
+        // themeManager と noticeHider は ui.init() / DOMContentLoaded を待たずに最速起動する。
         this.config = await root.ConfigLoader.load();
         this.ui = new root.UiManager(this.config, { documentRef: this.doc });
         const uiReady = this.ui.init();
         const settings = await root.ConfigLoader.getSettings(this.config);
         this.currentSettings = { ...this.config.defaults, ...settings };
+
+        if (this.themeManager) {
+          this.themeManager.config = this.config;
+          this.themeManager.init(this.currentSettings);
+        }
 
         this.noticeHider = root.ManabaNoticeHider
           ? new root.ManabaNoticeHider(this.config, {
@@ -143,7 +156,12 @@
             uiManager: this.ui,
           })
           : null;
-        this.textPreviewManager?.init(this.currentSettings);
+        this.textPreviewManager?.init(this.#settingsWithResolvedTheme(this.currentSettings));
+
+        this.autoLinker = root.ManabaAutoLinker
+          ? new root.ManabaAutoLinker(this.config, { documentRef: this.doc })
+          : null;
+        this.autoLinker?.init(this.currentSettings);
 
         this.threadReader = root.ManabaThreadReader
           ? new root.ManabaThreadReader(this.config, this.ui)
@@ -162,6 +180,13 @@
       }
     }
 
+    #settingsWithResolvedTheme(settings) {
+      return {
+        ...settings,
+        textPreviewTheme: this.themeManager?.getResolvedTheme?.() || "light",
+      };
+    }
+
     #bindRuntimeListeners() {
       if (this.runtimeListenersBound) return;
       this.runtimeListenersBound = true;
@@ -172,6 +197,8 @@
         if (changes[key]?.newValue) {
           const updated = { ...this.config.defaults, ...changes[key].newValue };
           this.currentSettings = updated;
+          this.themeManager?.updateSettings(updated);
+          const themed = this.#settingsWithResolvedTheme(updated);
           this.renamer?.updateSettings(updated);
           this.previewManager?.updateSettings(updated);
           this.noticeHider?.updateSettings(updated);
@@ -180,7 +207,8 @@
           this.reportDropHelper?.updateSettings(updated);
           this.contentNavigator?.updateSettings(updated);
           this.materialBulkDownloader?.updateSettings(updated);
-          this.textPreviewManager?.updateSettings(updated);
+          this.textPreviewManager?.updateSettings(themed);
+          this.autoLinker?.updateSettings(updated);
           this.threadReader?.updateSettings(updated);
           this.newsReader?.updateSettings(updated);
           this.keyDownloader?.updateSettings(updated);

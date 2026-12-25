@@ -32,9 +32,12 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
   let storageChangedListener = null;
   let resolveUiInit;
   let latestRenamerSettings = null;
-  let latestHomeSettings = null;
   let latestThreadSettings = null;
   let latestNewsSettings = null;
+  let latestTextPreviewSettings = null;
+  let latestHomeSettings = null;
+  let latestAutoLinkerSettings = null;
+  let resolvedThemeValue = "light";
 
   const mockDoc = {
     readyState: "loading",
@@ -52,11 +55,11 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
       ConfigLoader: {
         load: () =>
           Promise.resolve({
-            defaults: { noticeHideEnabled: true, alwaysConvertKeyToPdf: true },
+            defaults: { noticeHideEnabled: true, alwaysConvertKeyToPdf: true, themeMode: "light" },
             storageKeys: { settings: "manabaExtSettings" },
             ui: {},
           }),
-        getSettings: () => Promise.resolve({ noticeHideEnabled: true }),
+        getSettings: () => Promise.resolve({ noticeHideEnabled: true, themeMode: "dark" }),
       },
       UiManager: class {
         init() {
@@ -67,6 +70,21 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
               resolve();
             };
           });
+        }
+      },
+      ManabaThemeManager: class {
+        applyCachedSync() {
+          events.push("themeManager.applyCachedSync");
+        }
+        init(settings) {
+          resolvedThemeValue = settings.themeMode === "dark" ? "dark" : "light";
+          events.push("themeManager.init");
+        }
+        updateSettings(settings) {
+          resolvedThemeValue = settings.themeMode === "dark" ? "dark" : "light";
+        }
+        getResolvedTheme() {
+          return resolvedThemeValue;
         }
       },
       ManabaNoticeHider: class {
@@ -139,10 +157,22 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
         updateSettings() {}
       },
       ManabaTextPreviewManager: class {
-        init() {
+        init(settings) {
+          latestTextPreviewSettings = settings;
           events.push("textPreviewManager.init");
         }
-        updateSettings() {}
+        updateSettings(settings) {
+          latestTextPreviewSettings = settings;
+        }
+      },
+      ManabaAutoLinker: class {
+        init(settings) {
+          latestAutoLinkerSettings = settings;
+          events.push("autoLinker.init");
+        }
+        updateSettings(settings) {
+          latestAutoLinkerSettings = settings;
+        }
       },
       ManabaThreadReader: class {
         init(settings) {
@@ -176,14 +206,21 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
       const startPromise = app.start();
       await new Promise((r) => setTimeout(r, 10));
 
-      // Stage 1: ui.init() 完了前に noticeHider.init() が開始される
-      assert.deepEqual(events, ["ui.init.start", "noticeHider.init"]);
+      // Stage 0 & 1: ui.init() 完了前にテーマ同期適用・themeManager.init・noticeHider.init が開始される
+      assert.deepEqual(events, [
+        "themeManager.applyCachedSync",
+        "ui.init.start",
+        "themeManager.init",
+        "noticeHider.init",
+      ]);
 
       // Stage 2: ui.init() 完了後、DOMContentLoaded 前に preview / key / download が開始される
       resolveUiInit();
       await new Promise((r) => setTimeout(r, 10));
       assert.deepEqual(events, [
+        "themeManager.applyCachedSync",
         "ui.init.start",
+        "themeManager.init",
         "noticeHider.init",
         "ui.init.done",
         "previewManager.init",
@@ -193,7 +230,7 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
 
       // Stage 3 開始前の設定変更も最新値として Stage 3 モジュールへ渡される
       storageChangedListener?.(
-        { manabaExtSettings: { newValue: { noticeHideEnabled: false } } },
+        { manabaExtSettings: { newValue: { noticeHideEnabled: false, themeMode: "light" } } },
         "local",
       );
 
@@ -202,7 +239,9 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
       await startPromise;
 
       assert.deepEqual(events, [
+        "themeManager.applyCachedSync",
         "ui.init.start",
+        "themeManager.init",
         "noticeHider.init",
         "ui.init.done",
         "previewManager.init",
@@ -215,13 +254,23 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
         "contentNavigator.init",
         "materialBulkDownloader.init",
         "textPreviewManager.init",
+        "autoLinker.init",
         "threadReader.init",
         "newsReader.init",
       ]);
       assert.equal(latestRenamerSettings.noticeHideEnabled, false);
       assert.equal(latestHomeSettings.noticeHideEnabled, false);
+      assert.equal(latestTextPreviewSettings.textPreviewTheme, "light");
+      assert.equal(latestAutoLinkerSettings.noticeHideEnabled, false);
       assert.equal(latestThreadSettings.noticeHideEnabled, false);
       assert.equal(latestNewsSettings.noticeHideEnabled, false);
+
+      // 起動後のテーマ変更が textPreviewManager へ解決済みテーマとして伝播する
+      storageChangedListener?.(
+        { manabaExtSettings: { newValue: { themeMode: "dark" } } },
+        "local",
+      );
+      assert.equal(latestTextPreviewSettings.textPreviewTheme, "dark");
     },
   );
 });

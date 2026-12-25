@@ -20,7 +20,9 @@
     "reportDropRenameEnabled": true,
     "contentNavEnabled": true,
     "bulkMaterialDownloadEnabled": true,
-    "textPreviewEnabled": true
+    "textPreviewEnabled": true,
+    "autoLinkUrlsEnabled": true,
+    "themeMode": "light"
   },
   "deadlineGuard": {
     "uploadFirstMarginMs": 30000,
@@ -33,7 +35,8 @@
     "hiddenNotices": "manabaExtHiddenNotices",
     "homeUiState": "manabaExtHomeUiState",
     "reportDrafts": "manabaExtReportDrafts",
-    "renamePresets": "manabaExtRenamePresets"
+    "renamePresets": "manabaExtRenamePresets",
+    "themeCache": "manabaExtThemeCache"
   },
   "manaba": {
     "hostPattern": "\\.manaba\\.jp$",
@@ -171,6 +174,11 @@
       "previewOpenMode": {
         "tab": "どの画面サイズでも新しいタブでプレビューを開きます",
         "popup": "従来の固定サイズの別ウィンドウでプレビューを開きます"
+      },
+      "themeMode": {
+        "light": "manaba 標準のライト配色で表示します",
+        "dark": "夜間でも見やすいダーク配色で表示します",
+        "system": "OS の外観設定（ライト／ダーク）に自動連動します"
       }
     }
   }

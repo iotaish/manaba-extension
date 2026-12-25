@@ -422,243 +422,6 @@ span.my-unreadcount[data-manaba-ext-ignored-assignment="true"] {
   display: none !important;
 }
 
-/* コンテンツ前後ナビ・一括ZIP保存・テキストプレビュー（既存コンパクトボタンと統一） */
-
-nav[data-manaba-ext-content-nav] {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 12px;
-  margin: 8px 0;
-  padding: 5px 10px;
-  background: var(--manaba-ext-surface);
-  border: 1px solid var(--manaba-ext-border);
-  border-radius: 4px;
-  color: var(--manaba-ext-text);
-  font-size: 12px;
-}
-
-nav[data-manaba-ext-content-nav] a {
-  color: var(--manaba-ext-accent);
-  font-weight: 600;
-  text-decoration: none;
-}
-
-nav[data-manaba-ext-content-nav] a:hover {
-  text-decoration: underline;
-}
-
-nav[data-manaba-ext-content-nav] a[data-state="disabled"] {
-  opacity: 0.4;
-  pointer-events: none;
-  text-decoration: none;
-}
-
-nav[data-manaba-ext-content-nav] label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--manaba-ext-muted);
-}
-
-nav[data-manaba-ext-content-nav] select {
-  max-width: 18rem;
-  padding: 2px 6px;
-  border: 1px solid var(--manaba-ext-border);
-  border-radius: 4px;
-  background: var(--manaba-ext-surface);
-  color: var(--manaba-ext-text);
-  font-size: 11.5px;
-}
-
-button[data-manaba-ext-action="bulk-download"],
-button[data-manaba-ext-action="text-preview"] {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  margin-left: 6px;
-  padding: 2px 8px;
-  border: 1px solid #b5c0d2;
-  border-bottom-color: #8f9fba;
-  border-radius: 4px;
-  background: linear-gradient(to bottom, #ffffff 0%, #f6f8fc 40%, #e0e6f2 92%, #eff2f9 100%);
-  color: #2449a8;
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: normal;
-  line-height: 1.45;
-  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.9);
-  cursor: pointer;
-  vertical-align: middle;
-  position: relative;
-  top: -1px;
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.65);
-}
-
-button[data-manaba-ext-action="bulk-download"] {
-  border-color: #b4c3b9;
-  border-bottom-color: #8ea395;
-  background: linear-gradient(to bottom, #ffffff 0%, #f6f9f7 40%, #dfeae3 92%, #eff5f1 100%);
-  color: #1f4d2f;
-}
-
-button[data-manaba-ext-action="bulk-download"]:hover:not(:disabled),
-button[data-manaba-ext-action="text-preview"]:hover:not(:disabled) {
-  opacity: 0.9;
-}
-
-button[data-manaba-ext-action="bulk-download"][data-state="loading"],
-button[data-manaba-ext-action="text-preview"][data-state="loading"],
-button[data-manaba-ext-action="bulk-download"]:disabled,
-button[data-manaba-ext-action="text-preview"]:disabled {
-  opacity: 0.7;
-  cursor: wait;
-}
-
-/* レポート支援 UI（下書きバー・文字数バー・D&D ゾーン・プリセットチップ） */
-
-.manaba-ext-draft-banner {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 6px 0;
-  padding: 8px 10px;
-  border: 1px solid var(--manaba-ext-border);
-  border-left: 3px solid var(--manaba-ext-accent);
-  border-radius: var(--manaba-ext-radius);
-  background: var(--manaba-ext-surface);
-  color: var(--manaba-ext-text);
-  font-size: 12px;
-}
-
-.manaba-ext-draft-banner[data-state="hidden"] {
-  display: none;
-}
-
-.manaba-ext-draft-banner header,
-.manaba-ext-draft-banner p {
-  margin: 0;
-}
-
-.manaba-ext-draft-preview {
-  color: var(--manaba-ext-muted);
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.manaba-ext-draft-actions {
-  display: flex;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-}
-
-.manaba-ext-draft-actions button {
-  padding: 2px 9px;
-  border: 1px solid var(--manaba-ext-border);
-  border-radius: 4px;
-  background: var(--manaba-ext-surface);
-  color: var(--manaba-ext-accent);
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.manaba-ext-draft-actions button:hover {
-  border-color: var(--manaba-ext-accent);
-}
-
-.manaba-ext-draft-actions button[data-manaba-ext-action="discard-draft"] {
-  color: var(--manaba-ext-danger);
-}
-
-.manaba-ext-metrics-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  margin: 4px 0;
-  padding: 4px 8px;
-  border: 1px solid var(--manaba-ext-border);
-  border-radius: 4px;
-  background: var(--manaba-ext-surface);
-  color: var(--manaba-ext-muted);
-  font-size: 11px;
-}
-
-.manaba-ext-metrics-bar[data-state="hidden"] {
-  display: none;
-}
-
-.manaba-ext-metric {
-  white-space: nowrap;
-}
-
-.manaba-ext-metric [data-manaba-ext-field] {
-  color: var(--manaba-ext-text);
-  font-weight: 600;
-}
-
-.manaba-ext-drop-zone {
-  display: block;
-  max-width: 320px;
-  margin: 6px 0;
-  padding: 8px 12px;
-  border: 1.5px dashed var(--manaba-ext-border);
-  border-radius: var(--manaba-ext-radius);
-  background: var(--manaba-ext-surface);
-  color: var(--manaba-ext-muted);
-  font-size: 11.5px;
-  text-align: center;
-  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
-}
-
-.manaba-ext-drop-zone p {
-  margin: 0;
-}
-
-.manaba-ext-drop-zone[data-drop-state="active"] {
-  border-color: var(--manaba-ext-accent);
-  background: rgba(29, 111, 66, 0.08);
-  color: var(--manaba-ext-accent);
-}
-
-.manaba-ext-preset-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.manaba-ext-preset-chips[data-state="hidden"] {
-  display: none;
-}
-
-.manaba-ext-preset-chip-item {
-  list-style: none;
-}
-
-.manaba-ext-preset-chip {
-  padding: 2px 9px;
-  border: 1px solid var(--manaba-ext-border);
-  border-radius: 999px;
-  background: var(--manaba-ext-surface);
-  color: var(--manaba-ext-text);
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.manaba-ext-preset-chip:hover,
-.manaba-ext-preset-chip[data-state="active"] {
-  border-color: var(--manaba-ext-accent);
-  color: var(--manaba-ext-accent);
-}
-
 /* ダッシュボード拡張（ライト／ダーク共通・CSS 変数駆動） */
 
 .manaba-ext-deadline-widget,
@@ -974,4 +737,1348 @@ tr.courselist-c[data-manaba-ext-filter-match="match"] {
 
 .manaba-ext-direct-link:hover img {
   opacity: 0.78;
+}
+
+/* レポート支援 UI（下書きバー・文字数バー・D&D ゾーン・プリセットチップ） */
+
+.manaba-ext-draft-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--manaba-ext-border);
+  border-left: 3px solid var(--manaba-ext-accent);
+  border-radius: var(--manaba-ext-radius);
+  background: var(--manaba-ext-surface);
+  color: var(--manaba-ext-text);
+  font-size: 12px;
+}
+
+.manaba-ext-draft-banner[data-state="hidden"] {
+  display: none;
+}
+
+.manaba-ext-draft-banner header,
+.manaba-ext-draft-banner p {
+  margin: 0;
+}
+
+.manaba-ext-draft-preview {
+  color: var(--manaba-ext-muted);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.manaba-ext-draft-actions {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+}
+
+.manaba-ext-draft-actions button {
+  padding: 2px 9px;
+  border: 1px solid var(--manaba-ext-border);
+  border-radius: 4px;
+  background: var(--manaba-ext-surface);
+  color: var(--manaba-ext-accent);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.manaba-ext-draft-actions button:hover {
+  border-color: var(--manaba-ext-accent);
+}
+
+.manaba-ext-draft-actions button[data-manaba-ext-action="discard-draft"] {
+  color: var(--manaba-ext-danger);
+}
+
+.manaba-ext-metrics-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 4px 0;
+  padding: 4px 8px;
+  border: 1px solid var(--manaba-ext-border);
+  border-radius: 4px;
+  background: var(--manaba-ext-surface);
+  color: var(--manaba-ext-muted);
+  font-size: 11px;
+}
+
+.manaba-ext-metrics-bar[data-state="hidden"] {
+  display: none;
+}
+
+.manaba-ext-metric {
+  white-space: nowrap;
+}
+
+.manaba-ext-metric [data-manaba-ext-field] {
+  color: var(--manaba-ext-text);
+  font-weight: 600;
+}
+
+.manaba-ext-drop-zone {
+  display: block;
+  max-width: 320px;
+  margin: 6px 0;
+  padding: 8px 12px;
+  border: 1.5px dashed var(--manaba-ext-border);
+  border-radius: var(--manaba-ext-radius);
+  background: var(--manaba-ext-surface);
+  color: var(--manaba-ext-muted);
+  font-size: 11.5px;
+  text-align: center;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.manaba-ext-drop-zone p {
+  margin: 0;
+}
+
+.manaba-ext-drop-zone[data-drop-state="active"] {
+  border-color: var(--manaba-ext-accent);
+  background: rgba(29, 111, 66, 0.08);
+  color: var(--manaba-ext-accent);
+}
+
+.manaba-ext-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.manaba-ext-preset-chips[data-state="hidden"] {
+  display: none;
+}
+
+.manaba-ext-preset-chip-item {
+  list-style: none;
+}
+
+.manaba-ext-preset-chip {
+  padding: 2px 9px;
+  border: 1px solid var(--manaba-ext-border);
+  border-radius: 999px;
+  background: var(--manaba-ext-surface);
+  color: var(--manaba-ext-text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.manaba-ext-preset-chip:hover,
+.manaba-ext-preset-chip[data-state="active"] {
+  border-color: var(--manaba-ext-accent);
+  color: var(--manaba-ext-accent);
+}
+
+/* コンテンツ前後ナビ・一括ZIP保存・テキストプレビュー（既存コンパクトボタンと統一） */
+
+nav[data-manaba-ext-content-nav] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin: 8px 0;
+  padding: 5px 10px;
+  background: var(--manaba-ext-surface);
+  border: 1px solid var(--manaba-ext-border);
+  border-radius: 4px;
+  color: var(--manaba-ext-text);
+  font-size: 12px;
+}
+
+nav[data-manaba-ext-content-nav] a {
+  color: var(--manaba-ext-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+nav[data-manaba-ext-content-nav] a:hover {
+  text-decoration: underline;
+}
+
+nav[data-manaba-ext-content-nav] a[data-state="disabled"] {
+  opacity: 0.4;
+  pointer-events: none;
+  text-decoration: none;
+}
+
+nav[data-manaba-ext-content-nav] label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--manaba-ext-muted);
+}
+
+nav[data-manaba-ext-content-nav] select {
+  max-width: 18rem;
+  padding: 2px 6px;
+  border: 1px solid var(--manaba-ext-border);
+  border-radius: 4px;
+  background: var(--manaba-ext-surface);
+  color: var(--manaba-ext-text);
+  font-size: 11.5px;
+}
+
+button[data-manaba-ext-action="bulk-download"],
+button[data-manaba-ext-action="text-preview"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border: 1px solid #b5c0d2;
+  border-bottom-color: #8f9fba;
+  border-radius: 4px;
+  background: linear-gradient(to bottom, #ffffff 0%, #f6f8fc 40%, #e0e6f2 92%, #eff2f9 100%);
+  color: #2449a8;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: normal;
+  line-height: 1.45;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.9);
+  cursor: pointer;
+  vertical-align: middle;
+  position: relative;
+  top: -1px;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.65);
+}
+
+button[data-manaba-ext-action="bulk-download"] {
+  border-color: #b4c3b9;
+  border-bottom-color: #8ea395;
+  background: linear-gradient(to bottom, #ffffff 0%, #f6f9f7 40%, #dfeae3 92%, #eff5f1 100%);
+  color: #1f4d2f;
+}
+
+button[data-manaba-ext-action="bulk-download"]:hover:not(:disabled),
+button[data-manaba-ext-action="text-preview"]:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+button[data-manaba-ext-action="bulk-download"][data-state="loading"],
+button[data-manaba-ext-action="text-preview"][data-state="loading"],
+button[data-manaba-ext-action="bulk-download"]:disabled,
+button[data-manaba-ext-action="text-preview"]:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+/* プレーン URL 自動リンク化（ライトテーマ） */
+.manaba-ext-autolink {
+  color: #1d6f42;
+  text-decoration: underline;
+  text-decoration-color: rgba(29, 111, 66, 0.45);
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
+.manaba-ext-autolink:hover {
+  color: #155532;
+  text-decoration-color: currentColor;
+}
+
+.manaba-ext-autolink:focus-visible {
+  outline: 2px solid #1d6f42;
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+
+/* ---------------------------------------------------------------------------
+ * ダークテーマ（html[data-manaba-ext-theme="dark"] のみで発動）
+ * 規約により #id セレクタは使用しない（[id="..."] / クラス / タグ / 属性セレクタのみ）。
+ * ------------------------------------------------------------------------- */
+html[data-manaba-ext-theme="dark"] {
+  color-scheme: dark;
+  --manaba-ext-accent: #4ade80;
+  --manaba-ext-accent-hover: #86efac;
+  --manaba-ext-surface: #162032;
+  --manaba-ext-border: #2c3b52;
+  --manaba-ext-text: #e2e8f0;
+  --manaba-ext-muted: #94a3b8;
+  --manaba-ext-danger: #f87171;
+  --manaba-ext-warning: #fbbf24;
+}
+
+/* トップヘッダ・グローバルナビ・フッター（白地 GIF/PNG 群を自然に暗色化） */
+html[data-manaba-ext-theme="dark"] [id="orgheader"],
+html[data-manaba-ext-theme="dark"] [id="mynavi"],
+html[data-manaba-ext-theme="dark"] .pagefooter {
+  filter: invert(0.9) hue-rotate(180deg);
+}
+
+html[data-manaba-ext-theme="dark"] [id="orgheader"] img[src*="profileimage"],
+html[data-manaba-ext-theme="dark"] [id="mynavi"] .my-unreadcount {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+html[data-manaba-ext-theme="dark"] .pageheader-course,
+html[data-manaba-ext-theme="dark"] .pageheader-courseV2 {
+  background-image: none !important;
+  background-color: #162032 !important;
+  color: #e2e8f0 !important;
+  border-bottom: 1px solid #283548 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .pageheader-course img[src*="button_"],
+html[data-manaba-ext-theme="dark"] .info-list-addbutton img[src*="button_"],
+html[data-manaba-ext-theme="dark"] .pagecomicon img[src*="button_"],
+html[data-manaba-ext-theme="dark"] a.topagetop img[src*="contents_totop"] {
+  filter: invert(0.88) hue-rotate(180deg);
+  border-radius: 3px;
+}
+
+/* ページ骨格 */
+html[data-manaba-ext-theme="dark"] body,
+html[data-manaba-ext-theme="dark"] .pagebody,
+html[data-manaba-ext-theme="dark"] .group-top,
+html[data-manaba-ext-theme="dark"] .contentbody-l,
+html[data-manaba-ext-theme="dark"] .contentbody-s,
+html[data-manaba-ext-theme="dark"] .content-body {
+  background-color: #0e1624 !important;
+  color: #e2e8f0 !important;
+  border-color: #243247 !important;
+}
+
+/* 見出し・引用・本文内見出し（明るい黄緑の境界線・背景画像を統一） */
+html[data-manaba-ext-theme="dark"] h1,
+html[data-manaba-ext-theme="dark"] .homecollection h2,
+html[data-manaba-ext-theme="dark"] .contents h1.pagetitle,
+html[data-manaba-ext-theme="dark"] .coursecollection h1.pagetitle,
+html[data-manaba-ext-theme="dark"] .homecollection h1.pagetitle,
+html[data-manaba-ext-theme="dark"] .project h1.pagetitle {
+  border-color: #34d399 !important;
+  color: #f1f5f9 !important;
+  background-image: none !important;
+  background-color: transparent !important;
+}
+
+html[data-manaba-ext-theme="dark"] .msg-text h1,
+html[data-manaba-ext-theme="dark"] .articlebody h1,
+html[data-manaba-ext-theme="dark"] .articletext h1 {
+  background-image: none !important;
+  background-color: #1e2d42 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .msg-text blockquote,
+html[data-manaba-ext-theme="dark"] .articlebody blockquote,
+html[data-manaba-ext-theme="dark"] .articletext blockquote {
+  background-color: #162032 !important;
+  color: #cbd5e1 !important;
+  border-color: #3b4d68 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .responsive-header-menu,
+html[data-manaba-ext-theme="dark"] .responsive-header-menu li,
+html[data-manaba-ext-theme="dark"] .userballoonframe {
+  background-color: #162032 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+/* カード・見出し（黄緑ヘッダ GIF を完全にフラット暗色化） */
+html[data-manaba-ext-theme="dark"] .my-infolist,
+html[data-manaba-ext-theme="dark"] .my-infolist-body,
+html[data-manaba-ext-theme="dark"] .eventlist,
+html[data-manaba-ext-theme="dark"] .showmore {
+  background-color: #162032 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .my-infolist-header {
+  background-image: none !important;
+  background-color: #1e2d42 !important;
+  color: #e2e8f0 !important;
+  border-bottom: 1px solid #2c3b52 !important;
+  height: auto !important;
+  padding: 7px 12px !important;
+}
+
+html[data-manaba-ext-theme="dark"] .my-infolist-header h2 {
+  color: #e2e8f0 !important;
+  padding-left: 0 !important;
+  background-image: none !important;
+}
+
+html[data-manaba-ext-theme="dark"] .my-infolist-submitlog h3 {
+  color: #cbd5e1 !important;
+  background-image: none !important;
+  padding: 6px 10px 4px !important;
+  border-bottom: 1px solid #263449 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .eventlist-day {
+  color: #86efac !important;
+}
+
+html[data-manaba-ext-theme="dark"] .course-type {
+  background-color: #1e2d42 !important;
+  color: #cbd5e1 !important;
+  border-color: #2c3b52 !important;
+  padding: 4px 10px !important;
+}
+
+/* タブ（サムネイル / リスト / 曜日） */
+html[data-manaba-ext-theme="dark"] ul.infolist-tab li,
+html[data-manaba-ext-theme="dark"] ul.infolist-tab li a {
+  background-color: #151f30 !important;
+  background-image: none !important;
+  border-color: #2c3b52 !important;
+  color: #cbd5e1 !important;
+}
+
+html[data-manaba-ext-theme="dark"] ul.infolist-tab li.current,
+html[data-manaba-ext-theme="dark"] ul.infolist-tab li.current a {
+  background-color: #24354e !important;
+  background-image: none !important;
+  border-color: #4ade80 !important;
+  color: #f1f5f9 !important;
+}
+
+/* ポートフォリオ・ユーザーページ・コレクション詳細・課題提出結果 */
+html[data-manaba-ext-theme="dark"] .userpage-top,
+html[data-manaba-ext-theme="dark"] .userpage-top-tgl {
+  background-image: none !important;
+  background-color: #162032 !important;
+  color: #e2e8f0 !important;
+  border: 1px solid #2c3b52 !important;
+  border-radius: 6px;
+  box-sizing: border-box;
+  width: 700px;
+  height: auto !important;
+  min-height: 90px;
+  padding: 12px 16px !important;
+}
+
+html[data-manaba-ext-theme="dark"] .userpage-top .usericon {
+  border: 1px solid #2c3b52;
+  border-radius: 4px;
+}
+
+html[data-manaba-ext-theme="dark"] .userpage-top .username,
+html[data-manaba-ext-theme="dark"] .userpage-top .username h3,
+html[data-manaba-ext-theme="dark"] .userpage-top .management-link,
+html[data-manaba-ext-theme="dark"] .userpage-top .userinfo {
+  color: #cbd5e1 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .portfolio-user-record {
+  background-color: #1e2d42 !important;
+  color: #cbd5e1 !important;
+  border: 1px solid #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .portfolio-record-count {
+  background-color: #0e1624 !important;
+  color: #93c5fd !important;
+}
+
+html[data-manaba-ext-theme="dark"] .collist .collist-year,
+html[data-manaba-ext-theme="dark"] .collist .collist-other {
+  background-image: none !important;
+  background-color: #1e2d42 !important;
+  color: #f1f5f9 !important;
+  border: 1px solid #2c3b52 !important;
+  border-radius: 6px 6px 0 0;
+  box-sizing: border-box;
+}
+
+html[data-manaba-ext-theme="dark"] .collist .collist-year h2 {
+  color: #f1f5f9 !important;
+}
+
+html[data-manaba-ext-theme="dark"] span.collyear-open,
+html[data-manaba-ext-theme="dark"] span.collyear-close {
+  background-image: none !important;
+  background-color: #253650 !important;
+  border: 1px solid #3b4d68 !important;
+  border-radius: 4px;
+  text-indent: 0 !important;
+  font-size: 0 !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+}
+
+html[data-manaba-ext-theme="dark"] span.collyear-open:hover,
+html[data-manaba-ext-theme="dark"] span.collyear-close:hover {
+  background-image: none !important;
+  background-color: #314666 !important;
+  border-color: #64748b !important;
+}
+
+html[data-manaba-ext-theme="dark"] span.collyear-open::after {
+  content: "▲";
+  font-size: 10px;
+  line-height: 1;
+  color: #cbd5e1;
+}
+
+html[data-manaba-ext-theme="dark"] span.collyear-close::after,
+html[data-manaba-ext-theme="dark"] span.collyear-open.collyear-close::after {
+  content: "▼";
+  font-size: 10px;
+  line-height: 1;
+  color: #cbd5e1;
+}
+
+html[data-manaba-ext-theme="dark"] .collist .collist-year-box {
+  background-color: #111927 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .collist-course .collist-courseinfo,
+html[data-manaba-ext-theme="dark"] .collist-course .collist-courseinfoV2 {
+  background-color: #1a273b !important;
+  color: #cbd5e1 !important;
+  border-top-color: #2c3b52 !important;
+  border-bottom-color: #334866 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .collist .collist-course-deactive .collist-courseinfo {
+  background-color: #151e2e !important;
+  color: #94a3b8 !important;
+  border-color: #263449 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .collist-course .collist-course-teacher,
+html[data-manaba-ext-theme="dark"] .collist-course .collist-course-term {
+  color: #94a3b8 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .collist-course .collist-course-sum {
+  background-color: #141e2f !important;
+  border-color: #263449 !important;
+  color: #cbd5e1 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .collist-course .collist-course-sum div.collist-course-sum-detail {
+  background-color: #1e2d42 !important;
+  color: #cbd5e1 !important;
+}
+
+html[data-manaba-ext-theme="dark"] table.collldatalist,
+html[data-manaba-ext-theme="dark"] .user .collist-course-disable .collldatalist tr,
+html[data-manaba-ext-theme="dark"] .user .collist-course-disable .collist-course-sum {
+  background-color: #111927 !important;
+  color: #e2e8f0 !important;
+}
+
+html[data-manaba-ext-theme="dark"] table.collldatalist td {
+  background-color: transparent !important;
+  color: #cbd5e1 !important;
+  border-bottom-color: #263449 !important;
+}
+
+html[data-manaba-ext-theme="dark"] table.collldatalist td.colldate {
+  color: #94a3b8 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .homecollection .coursecomment-container {
+  background-color: #162032 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .homecollection .coursecomment-header,
+html[data-manaba-ext-theme="dark"] .homecollection .coursecomment-deleated .coursecomment-header {
+  background-color: #1e2d42 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .homecollection .coursecomment-header .commtype span {
+  background-color: #0e1624 !important;
+  color: #86efac !important;
+}
+
+html[data-manaba-ext-theme="dark"] .coursecollection .pagecomseqno,
+html[data-manaba-ext-theme="dark"] .homecollection .pagecomseqno,
+html[data-manaba-ext-theme="dark"] .contents .pagecomseqno,
+html[data-manaba-ext-theme="dark"] .previewpanel .pagecomseqno {
+  background-color: #24354e !important;
+  color: #93c5fd !important;
+}
+
+html[data-manaba-ext-theme="dark"] .collectioncontainer h1,
+html[data-manaba-ext-theme="dark"] .collectioncontainer h1.collection {
+  border-color: #34d399 !important;
+  color: #f1f5f9 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .collectionauthor {
+  border-color: #2c3b52 !important;
+  color: #94a3b8 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .tpanel_frame .profile,
+html[data-manaba-ext-theme="dark"] .tpanel_frame .profileedit,
+html[data-manaba-ext-theme="dark"] .pagebody div.profile,
+html[data-manaba-ext-theme="dark"] .tpanel_frame .msg,
+html[data-manaba-ext-theme="dark"] .pagebody .msg,
+html[data-manaba-ext-theme="dark"] [id="panel_frame"] {
+  background-color: #1a273b !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .profile .prof-panel,
+html[data-manaba-ext-theme="dark"] .profileedit .prof-panel,
+html[data-manaba-ext-theme="dark"] .tpanel_frame .msg-body,
+html[data-manaba-ext-theme="dark"] .pagebody .msg-body,
+html[data-manaba-ext-theme="dark"] [id="panel_frame"] .reminderpanel,
+html[data-manaba-ext-theme="dark"] .tpanel_frame .dm-panel,
+html[data-manaba-ext-theme="dark"] .pagebody .dm-panel {
+  background-color: #111927 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .tpanel_frame .msg-body .msg-info .msg-info-caption,
+html[data-manaba-ext-theme="dark"] .pagebody .msg-body .msg-info .msg-info-caption {
+  background-color: #1e2d42 !important;
+  color: #cbd5e1 !important;
+}
+
+html[data-manaba-ext-theme="dark"] h3.querysubmitter,
+html[data-manaba-ext-theme="dark"] h3.reportauthor,
+html[data-manaba-ext-theme="dark"] .report-submit-list h3,
+html[data-manaba-ext-theme="dark"] .reporttext-title {
+  background-color: #1e2d42 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] table.query,
+html[data-manaba-ext-theme="dark"] table.queryframe,
+html[data-manaba-ext-theme="dark"] table.query td,
+html[data-manaba-ext-theme="dark"] table.queryframe td.querybody,
+html[data-manaba-ext-theme="dark"] table.query td.querystatus,
+html[data-manaba-ext-theme="dark"] table.queryframe td.querystatus,
+html[data-manaba-ext-theme="dark"] body.queryformV2 table.query table td,
+html[data-manaba-ext-theme="dark"] body.queryformV2 table.queryframe table.uploaded-query-files td,
+html[data-manaba-ext-theme="dark"] .querypaper,
+html[data-manaba-ext-theme="dark"] .query-score,
+html[data-manaba-ext-theme="dark"] .queryanswerspan,
+html[data-manaba-ext-theme="dark"] .querystatus span,
+html[data-manaba-ext-theme="dark"] .reporttext,
+html[data-manaba-ext-theme="dark"] .query-drill .reporttext-body {
+  background-color: #162032 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] table.query tr.title th,
+html[data-manaba-ext-theme="dark"] table.queryframe tr.title th,
+html[data-manaba-ext-theme="dark"] table.querysubmitted tr.title,
+html[data-manaba-ext-theme="dark"] table.queryframe.tabular-table th.tabular-corner,
+html[data-manaba-ext-theme="dark"] table.queryframe.tabular-table th.tabular-choice,
+html[data-manaba-ext-theme="dark"] table.queryframe.tabular-table th.tabular-question {
+  background-color: #1e2d42 !important;
+  color: #cbd5e1 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] table.query tr.row0,
+html[data-manaba-ext-theme="dark"] table.query tr.row1,
+html[data-manaba-ext-theme="dark"] table.queryframe tr.row0,
+html[data-manaba-ext-theme="dark"] table.queryframe tr.row1 {
+  background-color: #111927 !important;
+  color: #e2e8f0 !important;
+}
+
+/* コースカード（サムネイル表示）・コース TOP・コンテンツ・フォーム・ニュース・バルーン */
+html[data-manaba-ext-theme="dark"] .section .coursecard,
+html[data-manaba-ext-theme="dark"] div.coursecardV2 {
+  background-color: #162032 !important;
+  border-color: #2c3b52 !important;
+  border-left-color: #3b5984 !important;
+  color: #e2e8f0 !important;
+}
+
+html[data-manaba-ext-theme="dark"] div.coursecardV2 .course-card-titleV2 a,
+html[data-manaba-ext-theme="dark"] div.coursecardV2 .course-card-titleV2 .course-title-span {
+  background-color: transparent !important;
+}
+
+html[data-manaba-ext-theme="dark"] .section .coursecard .course-card-right,
+html[data-manaba-ext-theme="dark"] .section .coursecard .course-card-right ul li {
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .studentstatus-c {
+  background-color: #162032 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .description {
+  background-color: #162032 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .info-list-card,
+html[data-manaba-ext-theme="dark"] .info-list-card-body,
+html[data-manaba-ext-theme="dark"] .contents-card,
+html[data-manaba-ext-theme="dark"] .groupnewslist,
+html[data-manaba-ext-theme="dark"] .about-contents,
+html[data-manaba-ext-theme="dark"] .info-contents {
+  background-color: #162032 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .info-list-card-header,
+html[data-manaba-ext-theme="dark"] .group-top .info-list-cardl .info-list-card-header,
+html[data-manaba-ext-theme="dark"] .group-top .info-list-cardr .info-list-card-header,
+html[data-manaba-ext-theme="dark"] .coursetop-contentsmain .info-list-card-header,
+html[data-manaba-ext-theme="dark"] .top-contents-list-header,
+html[data-manaba-ext-theme="dark"] .group-top .top-contents-list .top-contents-list-header,
+html[data-manaba-ext-theme="dark"] .coursetop-contentsmain .top-contents-list-l .top-contents-list-header,
+html[data-manaba-ext-theme="dark"] .contentsheader,
+html[data-manaba-ext-theme="dark"] .contents .contentsheader,
+html[data-manaba-ext-theme="dark"] .contents .contentsheader .contentsheader-about-contents,
+html[data-manaba-ext-theme="dark"] .contents .contentsheader .contentsheader-about-contents-2,
+html[data-manaba-ext-theme="dark"] .contents .contentsheader .contentsheader-about-group,
+html[data-manaba-ext-theme="dark"] .contents .contentsheader .contentsheader-about-groupV2,
+html[data-manaba-ext-theme="dark"] .contents .articleauthorV2 .contentpage-navi,
+html[data-manaba-ext-theme="dark"] .articleindex .contentspagelist th,
+html[data-manaba-ext-theme="dark"] .contents .articleindex .contentspagelist th,
+html[data-manaba-ext-theme="dark"] .pagetitle {
+  background-image: none !important;
+  background-color: #1e2d42 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .info-list-card-header h2,
+html[data-manaba-ext-theme="dark"] .top-contents-list-header h2,
+html[data-manaba-ext-theme="dark"] .contentsheader h2,
+html[data-manaba-ext-theme="dark"] .groupnews-header h2 {
+  color: #f1f5f9 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .articleauthor {
+  border-top-color: #2c3b52 !important;
+  color: #94a3b8 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .pagecomicon.bottom-button {
+  background-color: #162032 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .top-contents-list-body,
+html[data-manaba-ext-theme="dark"] .course .top-contents-list-body,
+html[data-manaba-ext-theme="dark"] .coursetop-contentsmain .top-contents-list-l .top-contents-list-body,
+html[data-manaba-ext-theme="dark"] .top-contents-list-footer,
+html[data-manaba-ext-theme="dark"] .course .group-top .top-contents-list-footer {
+  background-image: none !important;
+  background-color: #141e2f !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] table.contentslist .info-contents,
+html[data-manaba-ext-theme="dark"] div.opencontentslist,
+html[data-manaba-ext-theme="dark"] div.opencontentslist .contentslist-box,
+html[data-manaba-ext-theme="dark"] .opencontents-menu {
+  background-color: #162032 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] div.form,
+html[data-manaba-ext-theme="dark"] table.form tr,
+html[data-manaba-ext-theme="dark"] .form .reportsubmit-form,
+html[data-manaba-ext-theme="dark"] .form .reportweb,
+html[data-manaba-ext-theme="dark"] .form .reportweb .reportwebinner,
+html[data-manaba-ext-theme="dark"] .course div.reportsubmit-preview {
+  background-color: #162032 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] table.form th.left,
+html[data-manaba-ext-theme="dark"] .formtitle,
+html[data-manaba-ext-theme="dark"] table.edit th,
+html[data-manaba-ext-theme="dark"] table.edit th.title,
+html[data-manaba-ext-theme="dark"] table.remindersetting th,
+html[data-manaba-ext-theme="dark"] .my-infolist-deactivecourse h3.course-type,
+html[data-manaba-ext-theme="dark"] .inactivecourselist table.stdlist tr.title th,
+html[data-manaba-ext-theme="dark"] .upcomingcourselist table.stdlist tr.title th,
+html[data-manaba-ext-theme="dark"] .pastcourselist table.stdlist tr.title th {
+  background-color: #1e2d42 !important;
+  color: #cbd5e1 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] table.edit,
+html[data-manaba-ext-theme="dark"] table.edit td,
+html[data-manaba-ext-theme="dark"] table.remindersetting,
+html[data-manaba-ext-theme="dark"] table.remindersetting td {
+  background-color: #111927 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .articleheader,
+html[data-manaba-ext-theme="dark"] .thread-tree .msgcontainer .articleheader,
+html[data-manaba-ext-theme="dark"] .thread-tree .msgcontainer .articlecontainerV2 .articleheader,
+html[data-manaba-ext-theme="dark"] .thread-tree .msgcontainer .articlecontainerV2 .articleheader-havemsgbody,
+html[data-manaba-ext-theme="dark"] .threadchildlist .articlecontainer .articleheader,
+html[data-manaba-ext-theme="dark"] .thread-tree .msgcontainerbody .articleheader,
+html[data-manaba-ext-theme="dark"] .thread-tree .msgcontainerbody .articlecontainer .articleheader {
+  background-color: #1a273b !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] h3.articlenumber,
+html[data-manaba-ext-theme="dark"] .threadchildlist h3.articlenumber {
+  background-color: #24354e !important;
+  color: #93c5fd !important;
+}
+
+html[data-manaba-ext-theme="dark"] .news-list,
+html[data-manaba-ext-theme="dark"] .news-listV3 .row1,
+html[data-manaba-ext-theme="dark"] .pagebody .board-box-s-body,
+html[data-manaba-ext-theme="dark"] .pagebody .board-box-s-body .news-list,
+html[data-manaba-ext-theme="dark"] .pagebody .board-box-l-body,
+html[data-manaba-ext-theme="dark"] .pagebody .board-box-l-body .news-box,
+html[data-manaba-ext-theme="dark"] .pagebody .board-boxV2-body,
+html[data-manaba-ext-theme="dark"] .news-edit .news-about-box,
+html[data-manaba-ext-theme="dark"] .group .news-about-box {
+  background-color: #162032 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] body .contentsballoonframe,
+html[data-manaba-ext-theme="dark"] .extlinkballoon .balloonframe,
+html[data-manaba-ext-theme="dark"] .reactionballoon .balloonframe,
+html[data-manaba-ext-theme="dark"] .linkballoon,
+html[data-manaba-ext-theme="dark"] .bbsballoon,
+html[data-manaba-ext-theme="dark"] .bbsballoon .articlesubject,
+html[data-manaba-ext-theme="dark"] .bbsballoon .articleheader,
+html[data-manaba-ext-theme="dark"] body .managememberballoon,
+html[data-manaba-ext-theme="dark"] .userballoon .userballoonfooter,
+html[data-manaba-ext-theme="dark"] .contentsballoon .contentsballoonfooter,
+html[data-manaba-ext-theme="dark"] .contentsballoon .contentsballoon-header {
+  background-color: #162032 !important;
+  color: #e2e8f0 !important;
+  border-color: #3b4d68 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .pulldown-menu ul a,
+html[data-manaba-ext-theme="dark"] .pulldown-menu ul ul a,
+html[data-manaba-ext-theme="dark"] .pulldown-menu ul ul div,
+html[data-manaba-ext-theme="dark"] div.setting-menu-link,
+html[data-manaba-ext-theme="dark"] .memobody,
+html[data-manaba-ext-theme="dark"] .memo-search,
+html[data-manaba-ext-theme="dark"] .courseheadermemo,
+html[data-manaba-ext-theme="dark"] span.coursenews-category,
+html[data-manaba-ext-theme="dark"] span.exam-category,
+html[data-manaba-ext-theme="dark"] span.coll-category,
+html[data-manaba-ext-theme="dark"] table.stdlist div.buttons a,
+html[data-manaba-ext-theme="dark"] table.stdlist ul.buttons li {
+  background-color: #162032 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+/* テーブル（黄緑ヘッダ・白い時限列・セル内の白い段差を完全解消） */
+html[data-manaba-ext-theme="dark"] table.stdlist,
+html[data-manaba-ext-theme="dark"] table.contentslist,
+html[data-manaba-ext-theme="dark"] table.stdlist-report {
+  background-color: #111927 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] tr.title,
+html[data-manaba-ext-theme="dark"] table.stdlist tr.title th,
+html[data-manaba-ext-theme="dark"] table.stdlist th.top,
+html[data-manaba-ext-theme="dark"] table.stdlist th,
+html[data-manaba-ext-theme="dark"] table.courselist th,
+html[data-manaba-ext-theme="dark"] table.contentslist th,
+html[data-manaba-ext-theme="dark"] table.stdlist-report th {
+  background-color: #1e2d42 !important;
+  background-image: none !important;
+  color: #cbd5e1 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] table.stdlist td,
+html[data-manaba-ext-theme="dark"] table.contentslist td,
+html[data-manaba-ext-theme="dark"] table.stdlist-report td {
+  background-color: #111927 !important;
+  color: #e2e8f0 !important;
+  border-color: #263449 !important;
+}
+
+html[data-manaba-ext-theme="dark"] table.stdlist td.period {
+  background-color: #162032 !important;
+  color: #94a3b8 !important;
+  font-weight: 600;
+}
+
+html[data-manaba-ext-theme="dark"] table.stdlist td.course,
+html[data-manaba-ext-theme="dark"] table.stdlist td.course-cell,
+html[data-manaba-ext-theme="dark"] .course-cellcolor table.stdlist td.course-cell,
+html[data-manaba-ext-theme="dark"] .course-cellcolor .upcomingcourselist table.stdlist td.course-cell,
+html[data-manaba-ext-theme="dark"] .course-cellcolor .pastcourselist table.stdlist td.course-cell {
+  background-color: #172336 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .courselistweekly-c,
+html[data-manaba-ext-theme="dark"] .courselistweekly-nonborder {
+  background-color: transparent !important;
+  color: #e2e8f0 !important;
+  border-color: transparent !important;
+}
+
+html[data-manaba-ext-theme="dark"] tr.row0,
+html[data-manaba-ext-theme="dark"] tr.row0 td,
+html[data-manaba-ext-theme="dark"] table.stdlist tr.row,
+html[data-manaba-ext-theme="dark"] table.stdlist tr.row0,
+html[data-manaba-ext-theme="dark"] table.stdlist-reportV2 tr.row0,
+html[data-manaba-ext-theme="dark"] table.stdlist-reportV2 tr.row,
+html[data-manaba-ext-theme="dark"] table.stdlist-reportV2 tr.row1,
+html[data-manaba-ext-theme="dark"] table.stdlist tr.title-sub td,
+html[data-manaba-ext-theme="dark"] table.stdlist tr.title-sub th {
+  background-color: #111927 !important;
+  color: #e2e8f0 !important;
+}
+
+html[data-manaba-ext-theme="dark"] tr.row1,
+html[data-manaba-ext-theme="dark"] tr.row1 td,
+html[data-manaba-ext-theme="dark"] table.stdlist tr.row1 {
+  background-color: #162032 !important;
+}
+
+/* 今日の曜日列ハイライト（ダークテーマ・上品なティント） */
+html[data-manaba-ext-theme="dark"] th.top.day[data-manaba-ext-today="true"] {
+  background-color: #1c352d !important;
+  color: #86efac !important;
+  box-shadow: inset 0 -2px 0 #4ade80;
+  outline: none !important;
+}
+
+html[data-manaba-ext-theme="dark"] td[data-manaba-ext-today="true"] {
+  background-color: #132522 !important;
+  outline: none !important;
+}
+
+html[data-manaba-ext-theme="dark"] td.course-cell[data-manaba-ext-today="true"] {
+  background-color: #1a332d !important;
+  outline: none !important;
+}
+
+/* オフ状態のステータスアイコンを暗色背景で判別しやすくする */
+html[data-manaba-ext-theme="dark"] img[src*="-off.png"],
+html[data-manaba-ext-theme="dark"] img[src*="_off.png"] {
+  opacity: 0.55;
+  filter: brightness(1.6);
+}
+
+/* 本文・掲示板・ニュース */
+html[data-manaba-ext-theme="dark"] .articlebody,
+html[data-manaba-ext-theme="dark"] .articletext,
+html[data-manaba-ext-theme="dark"] .msg-text,
+html[data-manaba-ext-theme="dark"] .thread-body,
+html[data-manaba-ext-theme="dark"] .news-body {
+  background-color: #0e1624 !important;
+  color: #e2e8f0 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .inlineattachment,
+html[data-manaba-ext-theme="dark"] .iadroppedfiles {
+  background-color: #162032 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+/* レポート / 課題 */
+html[data-manaba-ext-theme="dark"] .report-form,
+html[data-manaba-ext-theme="dark"] .report-formV2 {
+  background-color: #0e1624 !important;
+  color: #e2e8f0 !important;
+  border-color: #2c3b52 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .myassignments-title,
+html[data-manaba-ext-theme="dark"] .mycourse-title {
+  color: #e2e8f0 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .deadline {
+  color: #fbbf24 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .dropzone {
+  background-color: #162032 !important;
+  color: #e2e8f0 !important;
+  border-color: #3b4d68 !important;
+}
+
+/* フォーム部品 */
+html[data-manaba-ext-theme="dark"] input,
+html[data-manaba-ext-theme="dark"] textarea,
+html[data-manaba-ext-theme="dark"] select {
+  background-color: #162032 !important;
+  color: #e2e8f0 !important;
+  border-color: #3b4d68 !important;
+}
+
+html[data-manaba-ext-theme="dark"] input::placeholder,
+html[data-manaba-ext-theme="dark"] textarea::placeholder {
+  color: #94a3b8 !important;
+}
+
+html[data-manaba-ext-theme="dark"] input[type="submit"],
+html[data-manaba-ext-theme="dark"] input[type="button"],
+html[data-manaba-ext-theme="dark"] input[type="reset"],
+html[data-manaba-ext-theme="dark"] button {
+  background-color: #223047 !important;
+  background-image: none !important;
+  color: #e2e8f0 !important;
+  border-color: #3b4d68 !important;
+  text-shadow: none !important;
+  box-shadow: none !important;
+}
+
+/* ホバー・ハイライト・フォーカス・選択状態（白／薄緑／薄青フラッシュを解消） */
+html[data-manaba-ext-theme="dark"] .section .coursecard:hover,
+html[data-manaba-ext-theme="dark"] .coursecard-focus,
+html[data-manaba-ext-theme="dark"] .coursestatus-c .coursecard-focus,
+html[data-manaba-ext-theme="dark"] .communitycard-focus,
+html[data-manaba-ext-theme="dark"] .studentstatus-c-focus,
+html[data-manaba-ext-theme="dark"] .groupcard:hover,
+html[data-manaba-ext-theme="dark"] .groupcard-h:hover {
+  background-color: #1e2f47 !important;
+  border-color: #4b6b94 !important;
+  border-left-color: #4ade80 !important;
+}
+
+html[data-manaba-ext-theme="dark"] div.coursecardV2:hover .course-card-titleV2 a,
+html[data-manaba-ext-theme="dark"] div.coursecardV2:hover .course-card-titleV2 .course-title-span {
+  background-color: transparent !important;
+  border-color: transparent !important;
+}
+
+html[data-manaba-ext-theme="dark"] body .hilitecolor,
+html[data-manaba-ext-theme="dark"] body tr.hilitecolor,
+html[data-manaba-ext-theme="dark"] body tr.hilitecolor td,
+html[data-manaba-ext-theme="dark"] body tr.hilitecolor th,
+html[data-manaba-ext-theme="dark"] body .hilitemblsit,
+html[data-manaba-ext-theme="dark"] body tr.hilitemblsit td,
+html[data-manaba-ext-theme="dark"] body tr.hiliterow td,
+html[data-manaba-ext-theme="dark"] .stdlist tr.attend-hiliterow td,
+html[data-manaba-ext-theme="dark"] tr.hilite2,
+html[data-manaba-ext-theme="dark"] tr.hilite2 td,
+html[data-manaba-ext-theme="dark"] .hiliteaslink,
+html[data-manaba-ext-theme="dark"] body table.stdlist tr.row:hover,
+html[data-manaba-ext-theme="dark"] body table.stdlist tr.row0:hover,
+html[data-manaba-ext-theme="dark"] body table.stdlist tr.row1:hover,
+html[data-manaba-ext-theme="dark"] body table.stdlist tr.row:hover td,
+html[data-manaba-ext-theme="dark"] body table.stdlist tr.row0:hover td,
+html[data-manaba-ext-theme="dark"] body table.stdlist tr.row1:hover td,
+html[data-manaba-ext-theme="dark"] body table.stdlist-reportV2 tr.row:hover,
+html[data-manaba-ext-theme="dark"] body table.stdlist-reportV2 tr.row0:hover,
+html[data-manaba-ext-theme="dark"] body table.stdlist-reportV2 tr.row1:hover,
+html[data-manaba-ext-theme="dark"] body table.stdlist-reportV2 tr.row:hover td,
+html[data-manaba-ext-theme="dark"] body table.stdlist-reportV2 tr.row0:hover td,
+html[data-manaba-ext-theme="dark"] body table.stdlist-reportV2 tr.row1:hover td,
+html[data-manaba-ext-theme="dark"] body table.collldatalist tr:hover,
+html[data-manaba-ext-theme="dark"] body table.collldatalist tr:hover td,
+html[data-manaba-ext-theme="dark"] body table.contentslist tr:hover,
+html[data-manaba-ext-theme="dark"] body table.contentslist tr:hover td,
+html[data-manaba-ext-theme="dark"] body table.contentslist .hilitecolor .info-contents,
+html[data-manaba-ext-theme="dark"] body table.mblist tr:hover,
+html[data-manaba-ext-theme="dark"] body table.mblist tr:hover td,
+html[data-manaba-ext-theme="dark"] body table.stdlist-news tr:hover,
+html[data-manaba-ext-theme="dark"] body table.stdlist-news tr:hover td,
+html[data-manaba-ext-theme="dark"] body .news-listV3 tr:hover,
+html[data-manaba-ext-theme="dark"] body .news-listV3 tr:hover td,
+html[data-manaba-ext-theme="dark"] body .course-tasklist tr:hover,
+html[data-manaba-ext-theme="dark"] body .course-tasklist tr:hover td,
+html[data-manaba-ext-theme="dark"] body .pagebody .board-box-s-body .news-list tr:hover,
+html[data-manaba-ext-theme="dark"] body .pagebody .board-box-l-body .news-box:hover,
+html[data-manaba-ext-theme="dark"] body .pagebody .more-list:hover,
+html[data-manaba-ext-theme="dark"] body div.opencontentslist .contentslist-box:hover,
+html[data-manaba-ext-theme="dark"] body .pulldown-menu ul ul a:hover,
+html[data-manaba-ext-theme="dark"] body .pulldown-menu ul ul div:hover {
+  background-color: #1e2f47 !important;
+}
+
+/* 週間時間割・table-nohover のセル単位ホバー */
+html[data-manaba-ext-theme="dark"] body table.table-nohover tr.row:hover,
+html[data-manaba-ext-theme="dark"] body table.table-nohover tr.row0:hover,
+html[data-manaba-ext-theme="dark"] body table.table-nohover tr.row1:hover,
+html[data-manaba-ext-theme="dark"] body [id="courselistweekly"] table.stdlist tr.row0:hover td,
+html[data-manaba-ext-theme="dark"] body [id="courselistweekly"] table.stdlist tr.row1:hover td {
+  background-color: #111927 !important;
+}
+
+html[data-manaba-ext-theme="dark"] body [id="courselistweekly"] table.stdlist tr:hover td.period {
+  background-color: #162032 !important;
+}
+
+html[data-manaba-ext-theme="dark"] body [id="courselistweekly"] table.stdlist tr:hover td.course-cell {
+  background-color: #172336 !important;
+}
+
+html[data-manaba-ext-theme="dark"] body [id="courselistweekly"] table.stdlist tr:hover td.course-cell:hover {
+  background-color: #213450 !important;
+}
+
+html[data-manaba-ext-theme="dark"] body [id="courselistweekly"] table.stdlist tr:hover td[data-manaba-ext-today="true"] {
+  background-color: #132522 !important;
+}
+
+html[data-manaba-ext-theme="dark"] body [id="courselistweekly"] table.stdlist tr:hover td.course-cell[data-manaba-ext-today="true"] {
+  background-color: #1a332d !important;
+}
+
+html[data-manaba-ext-theme="dark"] body [id="courselistweekly"] table.stdlist tr:hover td.course-cell[data-manaba-ext-today="true"]:hover {
+  background-color: #214038 !important;
+}
+
+html[data-manaba-ext-theme="dark"] input[type="submit"]:hover,
+html[data-manaba-ext-theme="dark"] input[type="button"]:hover,
+html[data-manaba-ext-theme="dark"] input[type="reset"]:hover,
+html[data-manaba-ext-theme="dark"] button:hover {
+  background-color: #2c3e5a !important;
+  background-image: none !important;
+  color: #f1f5f9 !important;
+  border-color: #4f6688 !important;
+}
+
+html[data-manaba-ext-theme="dark"] input[type="submit"][disabled],
+html[data-manaba-ext-theme="dark"] input[type="button"][disabled],
+html[data-manaba-ext-theme="dark"] input[type="reset"][disabled],
+html[data-manaba-ext-theme="dark"] input[type="submit"][disabled]:hover,
+html[data-manaba-ext-theme="dark"] input[type="button"][disabled]:hover,
+html[data-manaba-ext-theme="dark"] input[type="reset"][disabled]:hover,
+html[data-manaba-ext-theme="dark"] button:disabled:hover {
+  background-color: #172233 !important;
+  color: #64748b !important;
+  border-color: #263449 !important;
+}
+
+html[data-manaba-ext-theme="dark"] ul.infolist-tab li input {
+  background-color: #151f30 !important;
+  background-image: none !important;
+  border-color: #2c3b52 !important;
+  color: #cbd5e1 !important;
+}
+
+html[data-manaba-ext-theme="dark"] ul.infolist-tab li:hover,
+html[data-manaba-ext-theme="dark"] ul.infolist-tab li:hover a,
+html[data-manaba-ext-theme="dark"] ul.infolist-tab li:hover input {
+  background-color: #1e2d42 !important;
+  background-image: none !important;
+  color: #f1f5f9 !important;
+  border-color: #3b4d68 !important;
+}
+
+html[data-manaba-ext-theme="dark"] ul.infolist-tab li.current input,
+html[data-manaba-ext-theme="dark"] .simpletab.active,
+html[data-manaba-ext-theme="dark"] .detailtab.active {
+  background-color: #24354e !important;
+  background-image: none !important;
+  border-color: #4ade80 !important;
+  color: #f1f5f9 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .pageheader .pageheader-name a:hover,
+html[data-manaba-ext-theme="dark"] .user .pageheader .pageheader-name a:hover {
+  background-color: #1e2f47 !important;
+  color: #bfdbfe !important;
+  border-bottom-color: #4b6b94 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .menufocus,
+html[data-manaba-ext-theme="dark"] .menubarfocus,
+html[data-manaba-ext-theme="dark"] .submenu-active {
+  background-color: #1e2f47 !important;
+  border-color: #3b4d68 !important;
+  color: #f1f5f9 !important;
+}
+
+html[data-manaba-ext-theme="dark"] input.inputfocus,
+html[data-manaba-ext-theme="dark"] textarea.inputfocus,
+html[data-manaba-ext-theme="dark"] div.texthilite,
+html[data-manaba-ext-theme="dark"] div.textfocus {
+  background-color: #1b2a41 !important;
+  color: #f1f5f9 !important;
+  border-color: #60a5fa !important;
+}
+
+html[data-manaba-ext-theme="dark"] ul.collectionlist li.current,
+html[data-manaba-ext-theme="dark"] ul.contentslist li.current,
+html[data-manaba-ext-theme="dark"] ul.straight li.selected,
+html[data-manaba-ext-theme="dark"] ul.view-menu li .selected,
+html[data-manaba-ext-theme="dark"] div.navi-library ul li.current,
+html[data-manaba-ext-theme="dark"] .my-infolist-mymenu .my-infolist-body ul li.current,
+html[data-manaba-ext-theme="dark"] .switch-list a.switch-off:hover,
+html[data-manaba-ext-theme="dark"] .tree-leaf label:hover,
+html[data-manaba-ext-theme="dark"] .reaction-button-disable:hover,
+html[data-manaba-ext-theme="dark"] .edit-list-order a.selected,
+html[data-manaba-ext-theme="dark"] .collectionlist-order a.selected,
+html[data-manaba-ext-theme="dark"] .attend-card-closed .attend-card-edit-order a:hover,
+html[data-manaba-ext-theme="dark"] .attend-card-closed .attend-card-edit-order a.selected,
+html[data-manaba-ext-theme="dark"] .matrix_selector th:hover,
+html[data-manaba-ext-theme="dark"] .matrix_selector td:hover,
+html[data-manaba-ext-theme="dark"] .matrix_selector .selected,
+html[data-manaba-ext-theme="dark"] .panel_timetablev2 table.matrix_selector__table tr td:hover,
+html[data-manaba-ext-theme="dark"] .panel_timetablev2 table.matrix_selector__table tr th:hover,
+html[data-manaba-ext-theme="dark"] .panel_timetablev2 .matrix_selector .selected,
+html[data-manaba-ext-theme="dark"] .maskreminder-course [id="target_courses"] li:hover,
+html[data-manaba-ext-theme="dark"] .queryv4 ol.horizontal li:hover,
+html[data-manaba-ext-theme="dark"] .queryv4 ol.queryselection li:hover,
+html[data-manaba-ext-theme="dark"] .queryv4 ol.multiselection li:hover,
+html[data-manaba-ext-theme="dark"] .queryv4 ol.permutation li:hover,
+html[data-manaba-ext-theme="dark"] .queryv4 ol.powerselection li:hover {
+  background-color: #1e2f47 !important;
+  color: #f1f5f9 !important;
+}
+
+/* スレッド・掲示板のハイライト／ホバー記事 */
+html[data-manaba-ext-theme="dark"] div.hilitearticle,
+html[data-manaba-ext-theme="dark"] div.hilitearticle div.articleheader,
+html[data-manaba-ext-theme="dark"] div.hilitearticle div.articleheader .articlesubject,
+html[data-manaba-ext-theme="dark"] div.hilitearticle div.articlebody,
+html[data-manaba-ext-theme="dark"] .threadchildlist div.hilitearticle div.articleheader,
+html[data-manaba-ext-theme="dark"] .threadchildlist div.hilitearticle div.articleheader .articlesubject,
+html[data-manaba-ext-theme="dark"] .threadchildlist div.hilitearticle div.articleheader-havemsgbody,
+html[data-manaba-ext-theme="dark"] .threadchildlist div.hilitearticle div.articleheader-havemsgbody .articlesubject,
+html[data-manaba-ext-theme="dark"] .bbsballoon div.hilitearticle,
+html[data-manaba-ext-theme="dark"] .thread-tree .msgcontainer .articlecontainerV2 .articleheader:hover,
+html[data-manaba-ext-theme="dark"] .thread-tree .msgcontainer .articlecontainerV2 .articleheader-havemsgbody:hover,
+html[data-manaba-ext-theme="dark"] .thread-tree .msgcontainer .hilitearticle .articleheader-havemsgbody,
+html[data-manaba-ext-theme="dark"] .thread-tree .msgcontainer .hilitearticle .articleheader-havemsgbody:hover,
+html[data-manaba-ext-theme="dark"] .thread-tree .threadchildlist .articlecontainerV2 .articleheader,
+html[data-manaba-ext-theme="dark"] .thread-tree .threadchildlist .articlecontainerV2 .articleheader:hover,
+html[data-manaba-ext-theme="dark"] .thread-tree .threadchildlist .articlecontainerV2 .articleheader-havemsgbody,
+html[data-manaba-ext-theme="dark"] .thread-tree .threadchildlist .articlecontainerV2 .articleheader-havemsgbody:hover {
+  background-color: #1e2f47 !important;
+  border-color: #3b5984 !important;
+  color: #e2e8f0 !important;
+}
+
+html[data-manaba-ext-theme="dark"] div.hilitearticle h3.articlenumber,
+html[data-manaba-ext-theme="dark"] .threadchildlist div.hilitearticle h3.articlenumber,
+html[data-manaba-ext-theme="dark"] .threadchildlist div.hilitearticle .articleheader-havemsgbody h3.articlenumber {
+  background-color: #294163 !important;
+  color: #bfdbfe !important;
+}
+
+html[data-manaba-ext-theme="dark"] .manaba-ext-course-hide-btn {
+  background: transparent !important;
+  border: 0 !important;
+  color: #94a3b8 !important;
+}
+
+html[data-manaba-ext-theme="dark"] tr.courselist-c:hover .manaba-ext-course-hide-btn,
+html[data-manaba-ext-theme="dark"] .manaba-ext-course-hide-btn:focus-visible {
+  background: rgba(148, 163, 184, 0.18) !important;
+  color: #e2e8f0 !important;
+}
+
+/* リンク色 */
+html[data-manaba-ext-theme="dark"] a {
+  color: #93c5fd !important;
+}
+
+html[data-manaba-ext-theme="dark"] a:visited {
+  color: #c4b5fd !important;
+}
+
+html[data-manaba-ext-theme="dark"] a:hover {
+  color: #bfdbfe !important;
+}
+
+/* 拡張機能 UI（ボタン・ダイアログ・トースト） */
+html[data-manaba-ext-theme="dark"] .manaba-ext-rename-btn,
+html[data-manaba-ext-theme="dark"] .manaba-ext-preview-btn,
+html[data-manaba-ext-theme="dark"] .manaba-ext-thread-read-btn,
+html[data-manaba-ext-theme="dark"] .manaba-ext-news-read-btn,
+html[data-manaba-ext-theme="dark"] button[data-manaba-ext-action="bulk-download"],
+html[data-manaba-ext-theme="dark"] button[data-manaba-ext-action="text-preview"] {
+  background: #1e293b !important;
+  border-color: #475569 !important;
+  color: #e2e8f0 !important;
+  text-shadow: none !important;
+  box-shadow: none !important;
+}
+
+html[data-manaba-ext-theme="dark"] .manaba-ext-rename-btn:hover:not(:disabled),
+html[data-manaba-ext-theme="dark"] .manaba-ext-preview-btn:hover:not(:disabled),
+html[data-manaba-ext-theme="dark"] .manaba-ext-thread-read-btn:hover:not(:disabled),
+html[data-manaba-ext-theme="dark"] .manaba-ext-news-read-btn:hover:not(:disabled),
+html[data-manaba-ext-theme="dark"] button[data-manaba-ext-action="bulk-download"]:hover:not(:disabled),
+html[data-manaba-ext-theme="dark"] button[data-manaba-ext-action="text-preview"]:hover:not(:disabled) {
+  background: #273449 !important;
+  border-color: #64748b !important;
+  color: #f1f5f9 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .manaba-ext-dialog {
+  background-color: #162032 !important;
+  color: #e2e8f0 !important;
+  border-color: #3b4d68 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .manaba-ext-toast {
+  background-color: #1e2d42 !important;
+  color: #e2e8f0 !important;
+  border-color: #3b4d68 !important;
+}
+
+html[data-manaba-ext-theme="dark"] .manaba-ext-deadline-badge[data-urgency="overdue"],
+html[data-manaba-ext-theme="dark"] .manaba-ext-deadline-badge[data-urgency="urgent"] {
+  background: rgba(248, 113, 113, 0.16);
+}
+
+html[data-manaba-ext-theme="dark"] .manaba-ext-deadline-badge[data-urgency="soon"] {
+  background: rgba(251, 191, 36, 0.16);
+}
+
+html[data-manaba-ext-theme="dark"] .manaba-ext-deadline-badge[data-urgency="upcoming"] {
+  background: rgba(74, 222, 128, 0.16);
+}
+
+html[data-manaba-ext-theme="dark"] .manaba-ext-deadline-badge[data-urgency="normal"] {
+  background: rgba(148, 163, 184, 0.15);
+}
+
+/* 自動リンク（ダークテーマ） */
+html[data-manaba-ext-theme="dark"] .manaba-ext-autolink {
+  color: #86efac !important;
+  text-decoration-color: rgba(134, 239, 172, 0.45);
+}
+
+html[data-manaba-ext-theme="dark"] .manaba-ext-autolink:hover {
+  color: #bbf7d0 !important;
+  text-decoration-color: currentColor;
+}
+
+html[data-manaba-ext-theme="dark"] .manaba-ext-autolink:focus-visible {
+  outline-color: #86efac;
 }

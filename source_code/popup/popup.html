@@ -95,6 +95,12 @@
             <small>各ページ・一覧から資料を ZIP で一括ダウンロードします</small>
             <input type="checkbox" role="switch" name="bulkMaterialDownloadEnabled">
           </label>
+
+          <label class="toggle-row">
+            <strong>本文中の URL を自動リンク化</strong>
+            <small>課題文や掲示板のプレーン URL をクリック可能にします</small>
+            <input type="checkbox" role="switch" name="autoLinkUrlsEnabled">
+          </label>
         </section>
 
         <section class="setting-card" aria-labelledby="group-keynote">
@@ -240,6 +246,39 @@
             <small>提出枠へのドロップでリネームダイアログを開きます</small>
             <input type="checkbox" role="switch" name="reportDropRenameEnabled">
           </label>
+        </section>
+
+        <section class="setting-card" aria-labelledby="group-appearance">
+          <header class="card-header">
+            <span class="card-icon card-icon-appearance" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+              </svg>
+            </span>
+            <h2 id="group-appearance">外観・テーマ</h2>
+          </header>
+
+          <fieldset class="choice-group">
+            <legend>表示テーマ</legend>
+            <span class="segmented-control">
+              <label class="segmented-option">
+                <input type="radio" name="themeMode" value="light">
+                <span>ライト</span>
+              </label>
+              <label class="segmented-option">
+                <input type="radio" name="themeMode" value="dark">
+                <span>ダーク</span>
+              </label>
+              <label class="segmented-option">
+                <input type="radio" name="themeMode" value="system">
+                <span>自動</span>
+              </label>
+            </span>
+            <p class="mode-hint" data-mode-hint="themeMode">
+              manaba 標準のライト配色で表示します
+            </p>
+          </fieldset>
         </section>
       </form>
     </main>
