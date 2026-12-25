@@ -610,9 +610,9 @@ Deno.test("ManabaAutoLinker: observerEnabled: false では MutationObserver を�
  * CSS の静的検証
  * ------------------------------------------------------------------------- */
 
-Deno.test("theme_and_links.css: #id セレクタを含まない（静的検証）", async () => {
+Deno.test("content.css: #id セレクタを含まない（静的検証）", async () => {
   const css = await Deno.readTextFile(
-    new URL("../source_code/content/fragments/theme_and_links.css", import.meta.url),
+    new URL("../source_code/content/content.css", import.meta.url),
   );
   const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
   // ルールのセレクタ部分（{ の直前）だけを検査する（宣言内の十六進カラーは対象外）

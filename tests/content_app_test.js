@@ -32,6 +32,7 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
   let storageChangedListener = null;
   let resolveUiInit;
   let latestRenamerSettings = null;
+  let latestAutoLinkerSettings = null;
   let latestThreadSettings = null;
   let latestNewsSettings = null;
 
@@ -68,6 +69,15 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
           });
         }
       },
+      ManabaThemeManager: class {
+        applyCachedSync() {
+          events.push("themeManager.applyCachedSync");
+        }
+        init() {
+          events.push("themeManager.init");
+        }
+        updateSettings() {}
+      },
       ManabaNoticeHider: class {
         init() {
           events.push("noticeHider.init");
@@ -101,6 +111,15 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
         }
         updateSettings() {}
       },
+      ManabaAutoLinker: class {
+        init(settings) {
+          latestAutoLinkerSettings = settings;
+          events.push("autoLinker.init");
+        }
+        updateSettings(settings) {
+          latestAutoLinkerSettings = settings;
+        }
+      },
       ManabaThreadReader: class {
         init(settings) {
           latestThreadSettings = settings;
@@ -133,14 +152,21 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
       const startPromise = app.start();
       await new Promise((r) => setTimeout(r, 10));
 
-      // Stage 1: ui.init() 完了前に noticeHider.init() が開始される
-      assert.deepEqual(events, ["ui.init.start", "noticeHider.init"]);
+      // Stage 0 & 1: ui.init() 完了前にテーマ同期適用・themeManager.init・noticeHider.init が開始される
+      assert.deepEqual(events, [
+        "themeManager.applyCachedSync",
+        "ui.init.start",
+        "themeManager.init",
+        "noticeHider.init",
+      ]);
 
       // Stage 2: ui.init() 完了後、DOMContentLoaded 前に preview / key / download が開始される
       resolveUiInit();
       await new Promise((r) => setTimeout(r, 10));
       assert.deepEqual(events, [
+        "themeManager.applyCachedSync",
         "ui.init.start",
+        "themeManager.init",
         "noticeHider.init",
         "ui.init.done",
         "previewManager.init",
@@ -159,17 +185,21 @@ Deno.test("ManabaContentApp.start: 3段階並列パイプラインで noticeHide
       await startPromise;
 
       assert.deepEqual(events, [
+        "themeManager.applyCachedSync",
         "ui.init.start",
+        "themeManager.init",
         "noticeHider.init",
         "ui.init.done",
         "previewManager.init",
         "keyDownloader.init",
         "downloadManager.init",
         "renamer.init",
+        "autoLinker.init",
         "threadReader.init",
         "newsReader.init",
       ]);
       assert.equal(latestRenamerSettings.noticeHideEnabled, false);
+      assert.equal(latestAutoLinkerSettings.noticeHideEnabled, false);
       assert.equal(latestThreadSettings.noticeHideEnabled, false);
       assert.equal(latestNewsSettings.noticeHideEnabled, false);
     },

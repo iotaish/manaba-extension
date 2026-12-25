@@ -3,6 +3,8 @@
 (() => {
   const root = globalThis.ManabaExt ?? (globalThis.ManabaExt = {});
   const DOWNLOAD_MODES = ["background-tab", "silent", "default"];
+  const THEME_MODES = ["light", "dark", "system"];
+  const EXTRA_TOGGLE_KEYS = ["autoLinkUrlsEnabled"];
 
   /**
    * ポップアップ設定 UI の初期化と永続化を担うクラス
@@ -35,7 +37,8 @@
         if (
           event.target?.type === "checkbox" ||
           event.target?.name === "previewOpenMode" ||
-          event.target?.name === "downloadOpenMode"
+          event.target?.name === "downloadOpenMode" ||
+          event.target?.name === "themeMode"
         ) {
           this.#syncModeHints(form);
           this.#syncDependentStates(form);
@@ -98,6 +101,7 @@
       const threadBulkReadInput = form.elements.namedItem("threadBulkReadEnabled");
       const newsBulkReadInput = form.elements.namedItem("newsBulkReadEnabled");
       const endpointInput = form.elements.namedItem("converterEndpointUrl");
+      const themeMode = THEME_MODES.includes(settings.themeMode) ? settings.themeMode : "light";
 
       if (renameInput) renameInput.checked = Boolean(settings.renameFeatureEnabled);
       if (keyPdfInput) keyPdfInput.checked = Boolean(settings.alwaysConvertKeyToPdf);
@@ -116,6 +120,16 @@
       }
       if (newsBulkReadInput) {
         newsBulkReadInput.checked = Boolean(settings.newsBulkReadEnabled ?? true);
+      }
+      for (const key of EXTRA_TOGGLE_KEYS) {
+        const input = form.elements.namedItem(key);
+        if (input) {
+          input.checked = Boolean(settings[key] ?? true);
+        }
+      }
+      const themeModeInputs = form.querySelectorAll?.('input[name="themeMode"]') || [];
+      for (const input of themeModeInputs) {
+        input.checked = input.value === themeMode;
       }
       const previewModeInputs = form.querySelectorAll?.('input[name="previewOpenMode"]') || [];
       for (const input of previewModeInputs) {
@@ -145,6 +159,11 @@
           name: "previewOpenMode",
           fallback: "tab",
           valid: ["tab", "popup"],
+        },
+        {
+          name: "themeMode",
+          fallback: "light",
+          valid: THEME_MODES,
         },
       ];
 
@@ -195,6 +214,14 @@
       const downloadOpenMode = DOWNLOAD_MODES.includes(checkedDownloadMode?.value)
         ? checkedDownloadMode.value
         : "background-tab";
+      const checkedThemeMode = form.querySelector?.('input[name="themeMode"]:checked');
+      const themeMode = THEME_MODES.includes(checkedThemeMode?.value)
+        ? checkedThemeMode.value
+        : "light";
+      const extraToggles = {};
+      for (const key of EXTRA_TOGGLE_KEYS) {
+        extraToggles[key] = Boolean(form.elements.namedItem(key)?.checked);
+      }
       await root.ConfigLoader.saveSettings(this.config, {
         renameFeatureEnabled: Boolean(form.elements.namedItem("renameFeatureEnabled")?.checked),
         alwaysConvertKeyToPdf: Boolean(form.elements.namedItem("alwaysConvertKeyToPdf")?.checked),
@@ -206,6 +233,8 @@
         noticeHideEnabled: Boolean(form.elements.namedItem("noticeHideEnabled")?.checked),
         threadBulkReadEnabled: Boolean(form.elements.namedItem("threadBulkReadEnabled")?.checked),
         newsBulkReadEnabled: Boolean(form.elements.namedItem("newsBulkReadEnabled")?.checked),
+        themeMode,
+        ...extraToggles,
       });
       this.showStatus(this.config.popup.savedStatus, "info");
     }

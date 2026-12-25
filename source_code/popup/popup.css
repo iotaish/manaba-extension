@@ -29,6 +29,8 @@
   --icon-notifications-fg: #4f2d7f;
   --icon-submission-bg: #e6f2eb;
   --icon-submission-fg: #1d6f42;
+  --icon-appearance-bg: #eef2ff;
+  --icon-appearance-fg: #3730a3;
 
   --shadow-card: 0 1px 2px rgba(15, 31, 22, 0.04), 0 4px 12px rgba(15, 31, 22, 0.03);
   --shadow-segment: 0 1px 2px rgba(15, 31, 22, 0.08), 0 0 0 1px rgba(15, 31, 22, 0.04);
@@ -68,6 +70,8 @@
     --icon-notifications-fg: #c2a2f0;
     --icon-submission-bg: #1b3526;
     --icon-submission-fg: #6fd39b;
+    --icon-appearance-bg: #1f2447;
+    --icon-appearance-fg: #a5b4fc;
 
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 6px 16px rgba(0, 0, 0, 0.18);
     --shadow-segment: 0 1px 3px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.06);
@@ -222,6 +226,11 @@ body {
 .card-icon-submission {
   background: var(--icon-submission-bg);
   color: var(--icon-submission-fg);
+}
+
+.card-icon-appearance {
+  background: var(--icon-appearance-bg);
+  color: var(--icon-appearance-fg);
 }
 
 .setting-card > :is(.choice-group, .toggle-row, .advanced-panel) + :is(.choice-group, .toggle-row, .advanced-panel) {

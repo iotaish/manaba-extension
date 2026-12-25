@@ -62,6 +62,8 @@
         "content/file_renamer.js",
         "content/preview_manager.js",
         "content/notice_hider.js",
+        "content/theme_manager.js",
+        "content/auto_linker.js",
         "content/thread_reader.js",
         "content/news_reader.js",
         "content/key_downloader.js",
