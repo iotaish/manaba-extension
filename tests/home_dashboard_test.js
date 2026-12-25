@@ -1293,6 +1293,22 @@ Deno.test("F3 その他の曜日: 個別コースの非表示・件数バッジ�
   assert.equal(countBadge.textContent, "1");
   assert.deepEqual(storage.store.manabaExtHomeUiState.hiddenCourses, ["1857339"]);
   assert.equal(hideButton.getAttribute("data-state"), "hidden");
+  assert.equal(hideButton.textContent, "戻す");
+
+  // クリック伝播が止められ、親 tr[onclick] への誤発火が起きないこと
+  let propagated = false;
+  const mockEvent = {
+    preventDefault() {},
+    stopPropagation() {
+      propagated = true;
+    },
+  };
+  hideButton.dispatchEvent({ type: "click", ...mockEvent });
+  await tick();
+  assert.equal(propagated, true, "非表示ボタンクリックで stopPropagation されること");
+  assert.equal(hideButton.textContent, "×");
+  hideButton.click();
+  await tick();
 
   // 新しいインスタンスで非表示状態が復元される
   const second = buildHomeDoc();

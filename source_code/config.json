@@ -10,7 +10,11 @@
     "noticeHideEnabled": true,
     "threadBulkReadEnabled": true,
     "newsBulkReadEnabled": true,
-    "converterEndpointUrl": ""
+    "converterEndpointUrl": "",
+    "homeDeadlineWidgetEnabled": true,
+    "homeStatusDirectLinkEnabled": true,
+    "homeTimetableEnhancementEnabled": true,
+    "homeUnreadSummaryEnabled": true
   },
   "deadlineGuard": {
     "uploadFirstMarginMs": 30000,
@@ -20,7 +24,8 @@
   "storageKeys": {
     "settings": "manabaExtSettings",
     "pendingRename": "manabaExtPendingRename",
-    "hiddenNotices": "manabaExtHiddenNotices"
+    "hiddenNotices": "manabaExtHiddenNotices",
+    "homeUiState": "manabaExtHomeUiState"
   },
   "manaba": {
     "hostPattern": "\\.manaba\\.jp$",

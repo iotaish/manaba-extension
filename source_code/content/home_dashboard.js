@@ -595,7 +595,7 @@
       if (!widget) return;
       const titleEl = widget.querySelector?.('[data-manaba-ext-field="widget-title"]');
       if (titleEl) {
-        titleEl.textContent = this.#uiText("homeDeadlineWidgetTitle", "未提出課題（締切順）");
+        titleEl.textContent = this.#uiText("homeDeadlineWidgetTitle", "締切順");
       }
       const listEl = widget.querySelector?.('[data-manaba-ext-field="list"]');
       for (const assignment of assignments) {
@@ -604,7 +604,8 @@
       }
       const icsButton = widget.querySelector?.('[data-manaba-ext-action="save-ics"]');
       if (icsButton) {
-        icsButton.textContent = this.#uiText("homeIcsButtonLabel", "カレンダー(.ics)保存");
+        icsButton.textContent = this.#uiText("homeIcsButtonLabel", "iCal保存");
+        icsButton.title = this.#uiText("homeIcsButtonTitle", "締切をカレンダー(.ics)形式で保存");
         this.#listen(icsButton, "click", () => {
           void this.#downloadIcs(assignments);
         });
@@ -677,7 +678,11 @@
         if (enhanced && !icsButtonPlaced) {
           const icsButton = this.#cloneTemplate("template.manaba-ext-ics-button-tpl");
           if (icsButton) {
-            icsButton.textContent = this.#uiText("homeIcsButtonLabel", "カレンダー(.ics)保存");
+            icsButton.textContent = this.#uiText("homeIcsButtonLabel", "iCal保存");
+            icsButton.title = this.#uiText(
+              "homeIcsButtonTitle",
+              "締切をカレンダー(.ics)形式で保存",
+            );
             const assignments = this.pendingAssignments.filter((assignment) =>
               Number.isFinite(assignment.deadlineMs)
             );
@@ -965,7 +970,7 @@
             toggleAllButton.dataset.state = hiddenCount > 0 ? "has-hidden" : "none-hidden";
           }
           toggleAllButton.textContent = hiddenCount > 0
-            ? this.#uiText("homeShowAllCoursesLabel", "すべて再表示")
+            ? this.#uiText("homeShowAllCoursesLabel", "非表示を戻す")
             : this.#uiText("homeHideAllCoursesLabel", "すべて非表示");
         }
       };
@@ -1020,11 +1025,15 @@
           const hidden = row.dataset?.manabaExtCourseHidden === "true";
           if (button.dataset) button.dataset.state = hidden ? "hidden" : "visible";
           button.textContent = hidden
-            ? this.#uiText("homeShowCourseLabel", "再表示")
-            : this.#uiText("homeHideCourseLabel", "非表示");
+            ? this.#uiText("homeShowCourseLabel", "戻す")
+            : this.#uiText("homeHideCourseLabel", "×");
+          button.setAttribute?.("aria-label", hidden ? "再表示" : "非表示");
+          button.title = hidden ? "このコースを再表示" : "このコースを非表示";
         };
         refreshButton();
-        this.#listen(button, "click", () => {
+        this.#listen(button, "click", (event) => {
+          event?.preventDefault?.();
+          event?.stopPropagation?.();
           const hidden = row.dataset?.manabaExtCourseHidden === "true";
           if (row.dataset) {
             if (hidden) {
@@ -1063,15 +1072,23 @@
         const hidden = row.dataset?.manabaExtCourseHidden === "true";
         if (button.dataset) button.dataset.state = hidden ? "hidden" : "visible";
         button.textContent = hidden
-          ? this.#uiText("homeShowCourseLabel", "再表示")
-          : this.#uiText("homeHideCourseLabel", "非表示");
+          ? this.#uiText("homeShowCourseLabel", "戻す")
+          : this.#uiText("homeHideCourseLabel", "×");
+        button.setAttribute?.("aria-label", hidden ? "再表示" : "非表示");
+        button.title = hidden ? "このコースを再表示" : "このコースを非表示";
       }
     }
 
     #installCourseSearch() {
+      const showmore = this.doc?.querySelector?.(".my-infolist-mycourses .showmore");
       const firstTable = this.doc?.querySelector?.("table.stdlist");
-      const parent = firstTable?.parentElement;
-      if (!firstTable || !parent || typeof parent.insertBefore !== "function") return;
+      const fallbackParent = firstTable?.parentElement;
+      if (
+        !showmore &&
+        (!firstTable || !fallbackParent || typeof fallbackParent.insertBefore !== "function")
+      ) {
+        return;
+      }
       const searchElement = this.#cloneTemplate("template.manaba-ext-course-search-tpl");
       if (!searchElement) return;
       const labelEl = searchElement.querySelector?.('[data-manaba-ext-field="label"]');
@@ -1081,13 +1098,17 @@
       if (!input) return;
       input.setAttribute?.(
         "placeholder",
-        this.#uiText("homeSearchPlaceholder", "コース名で絞り込み"),
+        this.#uiText("homeSearchPlaceholder", "コースを検索 (/)"),
       );
       this.searchInput = input;
       this.#listen(input, "input", () => {
         this.#applyCourseFilter(input.value || "");
       });
-      parent.insertBefore(searchElement, firstTable);
+      if (showmore && typeof showmore.insertBefore === "function") {
+        showmore.insertBefore(searchElement, showmore.firstChild || null);
+      } else {
+        fallbackParent.insertBefore(searchElement, firstTable);
+      }
       this.#trackInjected(searchElement);
       this.#listen(this.doc, "keydown", (event) => this.#handleSearchShortcut(event));
     }
