@@ -8,6 +8,9 @@
     "homeStatusDirectLinkEnabled",
     "homeTimetableEnhancementEnabled",
     "homeUnreadSummaryEnabled",
+    "reportDraftAutoSaveEnabled",
+    "reportCharCountEnabled",
+    "reportDropRenameEnabled",
   ];
 
   /**

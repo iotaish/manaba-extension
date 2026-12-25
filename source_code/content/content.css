@@ -422,6 +422,145 @@ span.my-unreadcount[data-manaba-ext-ignored-assignment="true"] {
   display: none !important;
 }
 
+/* レポート支援 UI（下書きバー・文字数バー・D&D ゾーン・プリセットチップ） */
+
+.manaba-ext-draft-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--manaba-ext-border);
+  border-left: 3px solid var(--manaba-ext-accent);
+  border-radius: var(--manaba-ext-radius);
+  background: var(--manaba-ext-surface);
+  color: var(--manaba-ext-text);
+  font-size: 12px;
+}
+
+.manaba-ext-draft-banner[data-state="hidden"] {
+  display: none;
+}
+
+.manaba-ext-draft-banner header,
+.manaba-ext-draft-banner p {
+  margin: 0;
+}
+
+.manaba-ext-draft-preview {
+  color: var(--manaba-ext-muted);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.manaba-ext-draft-actions {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+}
+
+.manaba-ext-draft-actions button {
+  padding: 2px 9px;
+  border: 1px solid var(--manaba-ext-border);
+  border-radius: 4px;
+  background: var(--manaba-ext-surface);
+  color: var(--manaba-ext-accent);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.manaba-ext-draft-actions button:hover {
+  border-color: var(--manaba-ext-accent);
+}
+
+.manaba-ext-draft-actions button[data-manaba-ext-action="discard-draft"] {
+  color: var(--manaba-ext-danger);
+}
+
+.manaba-ext-metrics-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 4px 0;
+  padding: 4px 8px;
+  border: 1px solid var(--manaba-ext-border);
+  border-radius: 4px;
+  background: var(--manaba-ext-surface);
+  color: var(--manaba-ext-muted);
+  font-size: 11px;
+}
+
+.manaba-ext-metrics-bar[data-state="hidden"] {
+  display: none;
+}
+
+.manaba-ext-metric {
+  white-space: nowrap;
+}
+
+.manaba-ext-metric [data-manaba-ext-field] {
+  color: var(--manaba-ext-text);
+  font-weight: 600;
+}
+
+.manaba-ext-drop-zone {
+  display: block;
+  max-width: 320px;
+  margin: 6px 0;
+  padding: 8px 12px;
+  border: 1.5px dashed var(--manaba-ext-border);
+  border-radius: var(--manaba-ext-radius);
+  background: var(--manaba-ext-surface);
+  color: var(--manaba-ext-muted);
+  font-size: 11.5px;
+  text-align: center;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.manaba-ext-drop-zone p {
+  margin: 0;
+}
+
+.manaba-ext-drop-zone[data-drop-state="active"] {
+  border-color: var(--manaba-ext-accent);
+  background: rgba(29, 111, 66, 0.08);
+  color: var(--manaba-ext-accent);
+}
+
+.manaba-ext-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.manaba-ext-preset-chips[data-state="hidden"] {
+  display: none;
+}
+
+.manaba-ext-preset-chip-item {
+  list-style: none;
+}
+
+.manaba-ext-preset-chip {
+  padding: 2px 9px;
+  border: 1px solid var(--manaba-ext-border);
+  border-radius: 999px;
+  background: var(--manaba-ext-surface);
+  color: var(--manaba-ext-text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.manaba-ext-preset-chip:hover,
+.manaba-ext-preset-chip[data-state="active"] {
+  border-color: var(--manaba-ext-accent);
+  color: var(--manaba-ext-accent);
+}
+
 /* ダッシュボード拡張（ライト／ダーク共通・CSS 変数駆動） */
 
 .manaba-ext-deadline-widget,
