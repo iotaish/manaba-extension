@@ -623,7 +623,6 @@ Deno.test("ManabaBackgroundService: DOWNLOAD_BYTES は .zip / .ics の拡張子�
     },
   );
 });
-
 Deno.test("ManabaBackgroundService: OPEN_PREVIEW_HTML_TAB は blob URL タブを開き閉鎖時に解放し非対応環境ではフォールバック応答を返す", async () => {
   const origCreate = URL.createObjectURL;
   const origRevoke = URL.revokeObjectURL;

@@ -19,6 +19,9 @@
       this.renamer = null;
       this.previewManager = null;
       this.noticeHider = null;
+      this.homeDashboard = null;
+      this.reportEditorHelper = null;
+      this.reportDropHelper = null;
       this.contentNavigator = null;
       this.materialBulkDownloader = null;
       this.textPreviewManager = null;
@@ -84,6 +87,37 @@
         this.renamer = new root.ManabaFileRenamer(this.config, this.ui);
         await this.renamer.init(this.currentSettings);
 
+        this.homeDashboard = root.ManabaHomeDashboard
+          ? new root.ManabaHomeDashboard(this.config, {
+            documentRef: this.doc,
+            uiManager: this.ui,
+          })
+          : null;
+        if (this.homeDashboard) {
+          void this.homeDashboard.init(this.currentSettings).catch((err) => {
+            console.error("[manaba-ext] Home dashboard initialization failed:", err);
+          });
+        }
+
+        this.reportEditorHelper = root.ManabaReportEditorHelper
+          ? new root.ManabaReportEditorHelper(this.config, {
+            documentRef: this.doc,
+            uiManager: this.ui,
+          })
+          : null;
+        if (this.reportEditorHelper) {
+          void this.reportEditorHelper.init(this.currentSettings).catch((err) => {
+            console.error("[manaba-ext] Report editor helper initialization failed:", err);
+          });
+        }
+
+        this.reportDropHelper = root.ManabaReportDropHelper
+          ? new root.ManabaReportDropHelper(this.config, this.ui, {
+            documentRef: this.doc,
+          })
+          : null;
+        this.reportDropHelper?.init(this.currentSettings);
+
         this.contentNavigator = root.ManabaContentNavigator
           ? new root.ManabaContentNavigator(this.config, {
             documentRef: this.doc,
@@ -141,6 +175,9 @@
           this.renamer?.updateSettings(updated);
           this.previewManager?.updateSettings(updated);
           this.noticeHider?.updateSettings(updated);
+          this.homeDashboard?.updateSettings(updated);
+          this.reportEditorHelper?.updateSettings(updated);
+          this.reportDropHelper?.updateSettings(updated);
           this.contentNavigator?.updateSettings(updated);
           this.materialBulkDownloader?.updateSettings(updated);
           this.textPreviewManager?.updateSettings(updated);

@@ -179,6 +179,30 @@
             <small>ニュース一覧・コース画面・ホームに「すべて既読」を表示します</small>
             <input type="checkbox" role="switch" name="newsBulkReadEnabled">
           </label>
+
+          <label class="toggle-row">
+            <strong>ホームに未提出課題と残り時間を表示</strong>
+            <small>締切順リスト・緊急度色分け・.ics 保存を追加します</small>
+            <input type="checkbox" role="switch" name="homeDeadlineWidgetEnabled">
+          </label>
+
+          <label class="toggle-row">
+            <strong>ステータスアイコンから該当ページへ直行</strong>
+            <small>時間割セルのアイコン押下で一覧ページへ直接移動します</small>
+            <input type="checkbox" role="switch" name="homeStatusDirectLinkEnabled">
+          </label>
+
+          <label class="toggle-row">
+            <strong>今日の曜日ハイライト・検索・その他折りたたみ</strong>
+            <small>時間割の空き時限は標準のまま維持します</small>
+            <input type="checkbox" role="switch" name="homeTimetableEnhancementEnabled">
+          </label>
+
+          <label class="toggle-row">
+            <strong>ホームに未読ニュースまとめを表示</strong>
+            <small>既読にせず一覧から未読ニュースだけ集約表示します</small>
+            <input type="checkbox" role="switch" name="homeUnreadSummaryEnabled">
+          </label>
         </section>
 
         <section class="setting-card" aria-labelledby="group-submission">
@@ -197,6 +221,24 @@
             <strong>提出ファイルのリネームボタン</strong>
             <small>選択欄や提出済み一覧の横に「リネーム」を表示します</small>
             <input type="checkbox" role="switch" name="renameFeatureEnabled">
+          </label>
+
+          <label class="toggle-row">
+            <strong>テキスト課題の自動下書き保存と復元</strong>
+            <small>入力内容を端末内に自動バックアップし復元バーを表示します</small>
+            <input type="checkbox" role="switch" name="reportDraftAutoSaveEnabled">
+          </label>
+
+          <label class="toggle-row">
+            <strong>文字数・英単語数・文数カウンター</strong>
+            <small>テキスト入力欄の直下にリアルタイム集計を表示します</small>
+            <input type="checkbox" role="switch" name="reportCharCountEnabled">
+          </label>
+
+          <label class="toggle-row">
+            <strong>ドロップでリネーム提出・命名プリセット</strong>
+            <small>提出枠へのドロップでリネームダイアログを開きます</small>
+            <input type="checkbox" role="switch" name="reportDropRenameEnabled">
           </label>
         </section>
       </form>
