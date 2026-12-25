@@ -16,6 +16,7 @@
       this.threadReader = null;
       this.newsReader = null;
       this.keyDownloader = null;
+      this.downloadManager = null;
     }
 
     async start() {
@@ -61,6 +62,11 @@
       });
       this.keyDownloader.init(settings);
 
+      this.downloadManager = root.ManabaDownloadManager
+        ? new root.ManabaDownloadManager(this.config, { uiManager: this.ui })
+        : null;
+      this.downloadManager?.init(settings);
+
       const api = root.BrowserApi.getRawApi();
       api?.storage?.onChanged?.addListener((changes, areaName) => {
         if (areaName !== "local") return;
@@ -73,6 +79,7 @@
           this.threadReader?.updateSettings(updated);
           this.newsReader?.updateSettings(updated);
           this.keyDownloader?.updateSettings(updated);
+          this.downloadManager?.updateSettings(updated);
         }
       });
 

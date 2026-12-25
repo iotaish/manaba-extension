@@ -65,6 +65,7 @@
         "content/thread_reader.js",
         "content/news_reader.js",
         "content/key_downloader.js",
+        "content/download_manager.js",
         "content.js"
       ]
     }
