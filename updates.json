@@ -69,6 +69,10 @@
         {
           "version": "1.4.0",
           "update_link": "https://github.com/iotaish/manaba-extension/releases/download/v1.4.0/v1_4_0.xpi"
+        },
+        {
+          "version": "1.5.0",
+          "update_link": "https://github.com/iotaish/manaba-extension/releases/download/v1.5.0/v1_5_0.xpi"
         }
       ]
     }
