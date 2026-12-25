@@ -32,7 +32,14 @@
       this.windowSeq = 0;
       this.observer = null;
       this.scanTimer = null;
+      this.domReadyBound = false;
       this.boundClickHandler = (event) => this.#onDocumentClick(event);
+      this.boundDomReadyHandler = () => {
+        if (this.pdfPreviewEnabled) {
+          this.injectPdfPreviewButtons();
+          this.#startObserver();
+        }
+      };
     }
 
     init(settings = {}) {
@@ -43,8 +50,20 @@
       this.pdfPreviewEnabled = Boolean(settings.pdfPreviewEnabled ?? true);
       this.doc?.addEventListener?.("click", this.boundClickHandler, true);
       if (this.pdfPreviewEnabled) {
-        this.injectPdfPreviewButtons();
-        this.#startObserver();
+        if (
+          this.doc?.readyState === "loading" &&
+          typeof this.doc.addEventListener === "function"
+        ) {
+          if (!this.domReadyBound) {
+            this.domReadyBound = true;
+            this.doc.addEventListener("DOMContentLoaded", this.boundDomReadyHandler, {
+              once: true,
+            });
+          }
+        } else {
+          this.injectPdfPreviewButtons();
+          this.#startObserver();
+        }
       }
     }
 
@@ -67,11 +86,14 @@
     destroy() {
       this.#stopObserver();
       this.doc?.removeEventListener?.("click", this.boundClickHandler, true);
+      this.doc?.removeEventListener?.("DOMContentLoaded", this.boundDomReadyHandler);
+      this.domReadyBound = false;
       this.removeInjectedPdfPreviewButtons();
     }
 
     #startObserver() {
-      if (this.observer || typeof MutationObserver !== "function" || !this.doc?.body) return;
+      const target = this.doc?.body || this.doc?.documentElement;
+      if (this.observer || typeof MutationObserver !== "function" || !target) return;
       this.observer = new MutationObserver((mutations) => {
         if (!this.pdfPreviewEnabled) return;
         const hasExternal = mutations.some((m) =>
@@ -86,7 +108,7 @@
           }
         }, 150);
       });
-      this.observer.observe(this.doc.body, { childList: true, subtree: true });
+      this.observer.observe(target, { childList: true, subtree: true });
     }
 
     #stopObserver() {
