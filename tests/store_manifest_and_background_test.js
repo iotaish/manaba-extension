@@ -130,6 +130,7 @@ async function withMockedBackgroundEnv(options, fn) {
     downloaded: [],
     fetched: [],
     tabMessages: [],
+    createdTabs: [],
   };
   let downloadCreatedListener = null;
   let messageListener = null;
@@ -161,6 +162,14 @@ async function withMockedBackgroundEnv(options, fn) {
       sendMessage: (tabId, payload) => {
         calls.tabMessages.push({ tabId, payload });
         return Promise.resolve();
+      },
+      create: (opts, cb) => {
+        calls.createdTabs.push(opts);
+        if (options.onCreateTab) {
+          options.onCreateTab(opts, cb);
+          return;
+        }
+        cb?.({ id: 100 + calls.createdTabs.length });
       },
     },
     downloads: {
@@ -202,9 +211,9 @@ async function withMockedBackgroundEnv(options, fn) {
       downloadCreatedListener(item);
       await new Promise((resolve) => setTimeout(resolve, 20));
     };
-    const sendMessage = (msg) =>
+    const sendMessage = (msg, sender = {}) =>
       new Promise((resolve) => {
-        messageListener(msg, {}, resolve);
+        messageListener(msg, sender, resolve);
       });
     await fn({ calls, fireDownloadCreated, sendMessage });
   } finally {
@@ -369,6 +378,146 @@ Deno.test("ManabaBackgroundService: 通常のバイナリ .key ダウンロー�
       assert.equal(calls.downloaded.length, 1);
       assert.equal(calls.downloaded[0].url, keyUrl);
       assert.equal(calls.tabMessages[0].payload.ok, false);
+    },
+  );
+});
+
+Deno.test("ManabaBackgroundService: DOWNLOAD_FILE は manaba 添付を別タブ無しで保存し、HTML応答と非manabaホストを拒否する", async () => {
+  await withMockedBackgroundEnv(
+    {
+      fetchHandler: (url) => {
+        if (url.includes("login_redirect")) {
+          return new Response(null, {
+            status: 200,
+            headers: { "content-type": "text/html; charset=UTF-8" },
+          });
+        }
+        if (url.includes("head_not_allowed")) {
+          return new Response(null, { status: 405 });
+        }
+        if (url.includes("attachment_html")) {
+          return new Response(null, {
+            status: 200,
+            headers: {
+              "content-type": "text/html; charset=UTF-8",
+              "content-disposition": 'attachment; filename="page.html"',
+            },
+          });
+        }
+        return new Response(null, {
+          status: 200,
+          headers: { "content-type": "application/pdf" },
+        });
+      },
+    },
+    async ({ calls, sendMessage }) => {
+      // 通常の PDF ダウンロード
+      const okRes = await sendMessage({
+        type: "DOWNLOAD_FILE",
+        url: "https://cit.manaba.jp/ct/page_1_2_3/handout.pdf?view=full",
+      });
+      assert.equal(okRes.ok, true);
+      assert.equal(calls.downloaded.length, 1);
+      assert.equal(
+        calls.downloaded[0].url,
+        "https://cit.manaba.jp/ct/page_1_2_3/handout.pdf?view=full",
+      );
+      assert.equal(calls.downloaded[0].filename, undefined);
+
+      // HTML ページ応答（ログインリダイレクト等）は保存を中止
+      const htmlRes = await sendMessage({
+        type: "DOWNLOAD_FILE",
+        url: "https://cit.manaba.jp/ct/page_1_2_3/login_redirect.pdf?view=full",
+      });
+      assert.equal(htmlRes.ok, false);
+      assert.equal(htmlRes.reason, "html_response");
+      assert.equal(calls.downloaded.length, 1);
+
+      // Content-Disposition: attachment の HTML ファイルは保存を許可
+      const attachHtmlRes = await sendMessage({
+        type: "DOWNLOAD_FILE",
+        url: "https://cit.manaba.jp/ct/page_1_2_3/attachment_html.html?view=full",
+      });
+      assert.equal(attachHtmlRes.ok, true);
+      assert.equal(calls.downloaded.length, 2);
+
+      // HEAD 405 非対応時はそのまま downloads API へ委ねる
+      const head405Res = await sendMessage({
+        type: "DOWNLOAD_FILE",
+        url: "https://cit.manaba.jp/ct/page_1_2_3/head_not_allowed.zip?view=full",
+      });
+      assert.equal(head405Res.ok, true);
+      assert.equal(calls.downloaded.length, 3);
+
+      // 非 manaba ホストは拒否
+      const extRes = await sendMessage({
+        type: "DOWNLOAD_FILE",
+        url: "https://example.com/evil.pdf",
+      });
+      assert.equal(extRes.ok, false);
+      assert.equal(extRes.error, "unsupported_host");
+      assert.equal(calls.downloaded.length, 3);
+    },
+  );
+});
+
+Deno.test("ManabaBackgroundService: OPEN_BACKGROUND_TAB は active: false で別タブを開き、openerTabId 失敗時は無しで再試行する", async () => {
+  await withMockedBackgroundEnv(
+    {
+      fetchHandler: () => new Response(null, { status: 200 }),
+      onCreateTab: (opts, cb) => {
+        if (opts.openerTabId === 999) {
+          globalThis.chrome.runtime.lastError = { message: "No tab with id: 999" };
+          cb?.(undefined);
+          delete globalThis.chrome.runtime.lastError;
+          return;
+        }
+        cb?.({ id: 200 });
+      },
+    },
+    async ({ calls, sendMessage }) => {
+      // 通常の背面タブ起動（openerTabId 引き継ぎ）
+      const okRes = await sendMessage(
+        {
+          type: "OPEN_BACKGROUND_TAB",
+          url: "https://cit.manaba.jp/ct/page_1_2_3/handout.pdf?view=full",
+        },
+        { tab: { id: 42 } },
+      );
+      assert.equal(okRes.ok, true);
+      assert.deepEqual(calls.createdTabs[0], {
+        url: "https://cit.manaba.jp/ct/page_1_2_3/handout.pdf?view=full",
+        active: false,
+        openerTabId: 42,
+      });
+
+      // openerTabId が無効な場合は openerTabId なしで再試行
+      const retryRes = await sendMessage(
+        {
+          type: "OPEN_BACKGROUND_TAB",
+          url: "https://cit.manaba.jp/ct/page_1_2_3/handout2.pdf?view=full",
+        },
+        { tab: { id: 999 } },
+      );
+      assert.equal(retryRes.ok, true);
+      assert.deepEqual(calls.createdTabs[1], {
+        url: "https://cit.manaba.jp/ct/page_1_2_3/handout2.pdf?view=full",
+        active: false,
+        openerTabId: 999,
+      });
+      assert.deepEqual(calls.createdTabs[2], {
+        url: "https://cit.manaba.jp/ct/page_1_2_3/handout2.pdf?view=full",
+        active: false,
+      });
+
+      // 非 manaba ホストは拒否
+      const extRes = await sendMessage({
+        type: "OPEN_BACKGROUND_TAB",
+        url: "https://example.com/other.pdf",
+      });
+      assert.equal(extRes.ok, false);
+      assert.equal(extRes.error, "unsupported_host");
+      assert.equal(calls.createdTabs.length, 3);
     },
   );
 });

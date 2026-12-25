@@ -188,6 +188,50 @@
           });
           return { ok: true, downloadId, tabId: sender?.tab?.id };
         }
+        case "DOWNLOAD_FILE": {
+          const url = String(message.url || "");
+          if (!url) return { ok: false, error: "missing_url" };
+          const hostPattern = new RegExp(config.manaba.hostPattern, "i");
+          if (!this.#isManabaUrl(url, hostPattern)) {
+            return { ok: false, error: "unsupported_host" };
+          }
+          const headCheck = await this.#probeDownloadResponse(url);
+          if (headCheck.isHtml) {
+            return { ok: false, reason: "html_response" };
+          }
+          this.#markBypassUrl(url, headCheck.finalUrl);
+          const requestedFilename = message.filename
+            ? FilenameUtils.sanitizeFilename(message.filename).filename || undefined
+            : undefined;
+          const downloadId = await BrowserApi.download({
+            url,
+            filename: requestedFilename,
+            conflictAction: "uniquify",
+          });
+          return { ok: true, downloadId, tabId: sender?.tab?.id };
+        }
+        case "OPEN_BACKGROUND_TAB": {
+          const url = String(message.url || "");
+          if (!url) return { ok: false, error: "missing_url" };
+          const hostPattern = new RegExp(config.manaba.hostPattern, "i");
+          if (!this.#isManabaUrl(url, hostPattern)) {
+            return { ok: false, error: "unsupported_host" };
+          }
+          const createOptions = { url, active: false };
+          if (typeof sender?.tab?.id === "number" && sender.tab.id >= 0) {
+            createOptions.openerTabId = sender.tab.id;
+          }
+          try {
+            const tab = await BrowserApi.createTab(createOptions);
+            return { ok: true, tabId: tab?.id };
+          } catch (err) {
+            if ("openerTabId" in createOptions) {
+              const tab = await BrowserApi.createTab({ url, active: false });
+              return { ok: true, tabId: tab?.id };
+            }
+            throw err;
+          }
+        }
         default:
           return { ok: false, error: `Unknown message type: ${message?.type}` };
       }
@@ -375,6 +419,36 @@
           this.#markBypassUrl(rawUrl, finalUrl);
           await BrowserApi.download({ url, conflictAction: "uniquify" });
         }
+      }
+    }
+
+    #isManabaUrl(url, hostPattern) {
+      try {
+        const parsed = new URL(url);
+        return /^https?:$/i.test(parsed.protocol) && hostPattern.test(parsed.hostname);
+      } catch {
+        return false;
+      }
+    }
+
+    async #probeDownloadResponse(url) {
+      try {
+        const response = await fetch(url, { method: "HEAD", credentials: "include" });
+        const contentType = response.headers?.get?.("content-type") || "";
+        const contentDisposition = response.headers?.get?.("content-disposition") || "";
+        const isAttachment = /^\s*attachment\b/i.test(contentDisposition);
+        const isHtml = Boolean(
+          response.ok &&
+            !isAttachment &&
+            ManabaBackgroundService.#isHtmlContentType(contentType),
+        );
+        return {
+          isHtml,
+          finalUrl: response.url || "",
+        };
+      } catch {
+        // HEAD 非対応・一時的なネットワークエラー時は downloads API 側へ委ねる
+        return { isHtml: false, finalUrl: "" };
       }
     }
 

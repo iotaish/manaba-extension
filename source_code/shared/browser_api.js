@@ -106,6 +106,11 @@
       return await BrowserApi.callApi(api?.downloads, "erase", query);
     }
 
+    static async createTab(options) {
+      const api = BrowserApi.getRawApi();
+      return await BrowserApi.callApi(api?.tabs, "create", options);
+    }
+
     static bytesToBase64(bytes) {
       const chunkSize = 0x8000;
       let binary = "";
