@@ -9,7 +9,7 @@
   const ATTACHMENT_SEGMENT_RE = /\/ct\/[^/]+_\d+\/[^/]+$/i;
   const REPORT_FILE_PATH_RE = /\/ct\/[^/]+_report_\d+_\d+(?:\/|$)/i;
   const MANABA_PAGE_PATH_RE =
-    /^\/ct\/(?:home|login|logout|course_\d+(?:_(?:news|topics|report|query|survey|page)(?:_\d+)?)?|page_[a-z0-9]+)$/i;
+    /^\/ct\/(?:home(?:_(?:course)?(?:_(?:past|upcoming|all)?(?:_y\d+)?)?)?|login|logout|course_\d+(?:_(?:news|topics|report|query|survey|page)(?:_\d+)?)?|page_[a-z0-9]+)$/i;
   const PREVIEW_ONCLICK_RE =
     /openpreviewwindow\s*\(|window\.open\s*\([^)]*\?view=(?:browser|html)preview/i;
   const REPORT_CONTAINER_SELECTOR =
