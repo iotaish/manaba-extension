@@ -84,6 +84,7 @@ Deno.test("ManabaKeyDownloader.downloadAndConvert: ローカル変換成功時�
     documentRef: mockDoc,
     fetchImpl: () => Promise.resolve(new Response(keyBytes, { status: 200 })),
   });
+  downloader.settings.downloadOpenMode = "default";
 
   const res = await downloader.downloadAndConvert(
     "https://cit.manaba.jp/ct/download?file=1",
@@ -306,4 +307,111 @@ Deno.test("ManabaKeyDownloader.removeInjectedPreviewButtons: PDF プレビュー
 
   assert.equal(keyBtnRemoved, true);
   assert.equal(queriedSelector.includes(':not([data-manaba-ext-preview-kind="pdf"])'), true);
+});
+
+Deno.test("ManabaKeyDownloader.downloadAndConvert: downloadOpenMode（background-tab / silent / default）に連動する", async () => {
+  const configText = await Deno.readTextFile(
+    new URL("../source_code/config.json", import.meta.url),
+  );
+  const config = JSON.parse(configText);
+  const embeddedPdf = new TextEncoder().encode("%PDF-1.6\n%%EOF");
+  const keyBytes = await buildTestZip([
+    { name: "QuickLook/Preview.pdf", data: embeddedPdf, deflate: true },
+  ]);
+
+  const origChrome = globalThis.chrome;
+  const sent = [];
+  const clickedDownloads = [];
+  const mockDoc = {
+    body: { appendChild: () => {} },
+    createElement: () => {
+      const node = {
+        href: "",
+        download: "",
+        dataset: {},
+        click: () => clickedDownloads.push({ href: node.href, download: node.download }),
+        remove: () => {},
+      };
+      return node;
+    },
+  };
+
+  try {
+    // 1. Chromium の background-tab: OPEN_BACKGROUND_TAB を blob: URL で呼ぶ
+    globalThis.chrome = {
+      runtime: {
+        getURL: (p) => `chrome-extension://test-ext/${p}`,
+        sendMessage: (msg, cb) => {
+          sent.push(msg);
+          cb?.({ ok: true });
+        },
+        lastError: null,
+      },
+    };
+    const chromeDl = new ManabaKeyDownloader(config, { showFormattedToast: () => {} }, {
+      documentRef: mockDoc,
+      fetchImpl: () => Promise.resolve(new Response(keyBytes, { status: 200 })),
+    });
+    chromeDl.settings.downloadOpenMode = "background-tab";
+    const r1 = await chromeDl.downloadAndConvert("https://cit.manaba.jp/ct/p1/a.key", "a.key");
+    assert.equal(r1.mode, "background-tab");
+    assert.equal(
+      sent.some((m) => m.type === "OPEN_BACKGROUND_TAB" && m.url.startsWith("blob:")),
+      true,
+    );
+    assert.equal(clickedDownloads.length, 0);
+
+    // 2. Firefox の background-tab: OPEN_CONVERTED_PDF_TAB を pdfBase64 付きで呼ぶ
+    sent.length = 0;
+    globalThis.chrome = {
+      runtime: {
+        getURL: (p) => `moz-extension://test-ext/${p}`,
+        sendMessage: (msg, cb) => {
+          sent.push(msg);
+          cb?.({ ok: true });
+        },
+        lastError: null,
+      },
+    };
+    const ffDl = new ManabaKeyDownloader(config, { showFormattedToast: () => {} }, {
+      documentRef: mockDoc,
+      fetchImpl: () => Promise.resolve(new Response(keyBytes, { status: 200 })),
+    });
+    ffDl.settings.downloadOpenMode = "background-tab";
+    const r2 = await ffDl.downloadAndConvert("https://cit.manaba.jp/ct/p1/b.key", "b.key");
+    assert.equal(r2.mode, "background-tab");
+    const ffMsg = sent.find((m) => m.type === "OPEN_CONVERTED_PDF_TAB");
+    assert.ok(ffMsg);
+    assert.equal(ffMsg.filename, "b.pdf");
+    assert.ok(ffMsg.pdfBase64);
+    assert.equal(clickedDownloads.length, 0);
+
+    // 3. silent モード: DOWNLOAD_CONVERTED_PDF を呼ぶ
+    sent.length = 0;
+    const silentDl = new ManabaKeyDownloader(config, { showFormattedToast: () => {} }, {
+      documentRef: mockDoc,
+      fetchImpl: () => Promise.resolve(new Response(keyBytes, { status: 200 })),
+    });
+    silentDl.settings.downloadOpenMode = "silent";
+    const r3 = await silentDl.downloadAndConvert("https://cit.manaba.jp/ct/p1/c.key", "c.key");
+    assert.equal(r3.mode, "silent");
+    const silentMsg = sent.find((m) => m.type === "DOWNLOAD_CONVERTED_PDF");
+    assert.ok(silentMsg);
+    assert.equal(silentMsg.filename, "c.pdf");
+    assert.equal(clickedDownloads.length, 0);
+
+    // 4. default モード: <a download> で保存する
+    sent.length = 0;
+    const defaultDl = new ManabaKeyDownloader(config, { showFormattedToast: () => {} }, {
+      documentRef: mockDoc,
+      fetchImpl: () => Promise.resolve(new Response(keyBytes, { status: 200 })),
+    });
+    defaultDl.settings.downloadOpenMode = "default";
+    const r4 = await defaultDl.downloadAndConvert("https://cit.manaba.jp/ct/p1/d.key", "d.key");
+    assert.equal(r4.mode, "default");
+    assert.equal(clickedDownloads.length, 1);
+    assert.equal(clickedDownloads[0].download, "d.pdf");
+  } finally {
+    globalThis.chrome = origChrome;
+  }
 });
