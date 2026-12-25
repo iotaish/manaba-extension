@@ -5,8 +5,11 @@
 (() => {
   const root = globalThis.ManabaExt ?? (globalThis.ManabaExt = {});
 
-  const HOME_PATH_RE = /\/ct\/home\/?$/;
+  // /ct/home およびステータス・年度フィルタ付き（home_, home__past, home___y2026, home_course* 等）
+  const HOME_PATH_RE = /^\/ct\/home(?:_(?:course)?(?:_(?:past|upcoming|all)?(?:_y\d+)?)?)?\/?$/;
   const LIBRARY_QUERY_PATH_RE = /\/ct\/home_library_query\/?$/;
+  const COURSE_LIST_ROW_SELECTOR = "tr.courselist-c, tr.courselist-r";
+  const COURSE_WEEKLY_CELL_SELECTOR = ".courselistweekly-c, .courselistweekly-r";
   const COURSE_LINK_RE = /^course_(\d+)$/;
   const ASSIGNMENT_LINK_RE = /^course_\d+_(?:query|survey|report|project|drill)_\d+$/;
   const NEWS_ITEM_SEGMENT_RE = /^course_(\d+)_news_(\d+)$/;
@@ -916,7 +919,7 @@
     }
 
     #applyHiddenCoursesToTable(table) {
-      for (const row of [...(table.querySelectorAll?.("tr.courselist-c") || [])]) {
+      for (const row of [...(table.querySelectorAll?.(COURSE_LIST_ROW_SELECTOR) || [])]) {
         const courseId = this.#courseIdFromRow(row);
         if (!courseId || !row.dataset) continue;
         if (this.uiState.hiddenCourses.includes(courseId)) {
@@ -956,7 +959,7 @@
           : this.#uiText("homeCollapseLabel", "折りたたむ");
       };
       const refreshHiddenControls = () => {
-        const rows = [...(table.querySelectorAll?.("tr.courselist-c") || [])];
+        const rows = [...(table.querySelectorAll?.(COURSE_LIST_ROW_SELECTOR) || [])];
         const hiddenCount =
           rows.filter((row) => row.dataset?.manabaExtCourseHidden === "true").length;
         if (countBadge) {
@@ -989,7 +992,7 @@
       }
       if (toggleAllButton) {
         this.#listen(toggleAllButton, "click", () => {
-          const rows = [...(table.querySelectorAll?.("tr.courselist-c") || [])];
+          const rows = [...(table.querySelectorAll?.(COURSE_LIST_ROW_SELECTOR) || [])];
           const anyHidden = rows.some((row) => row.dataset?.manabaExtCourseHidden === "true");
           for (const row of rows) {
             const courseId = this.#courseIdFromRow(row);
@@ -1016,7 +1019,7 @@
     }
 
     #installCourseHideButtons(table, onHiddenChange = () => {}) {
-      for (const row of [...(table.querySelectorAll?.("tr.courselist-c") || [])]) {
+      for (const row of [...(table.querySelectorAll?.(COURSE_LIST_ROW_SELECTOR) || [])]) {
         const courseId = this.#courseIdFromRow(row);
         if (!courseId) continue;
         const button = this.#cloneTemplate("template.manaba-ext-course-hide-btn-tpl");
@@ -1116,8 +1119,8 @@
     #applyCourseFilter(rawQuery) {
       const query = normalizeText(rawQuery).toLowerCase();
       const targets = [
-        ...(this.doc?.querySelectorAll?.(".courselistweekly-c") || []),
-        ...(this.doc?.querySelectorAll?.("tr.courselist-c") || []),
+        ...(this.doc?.querySelectorAll?.(COURSE_WEEKLY_CELL_SELECTOR) || []),
+        ...(this.doc?.querySelectorAll?.(COURSE_LIST_ROW_SELECTOR) || []),
       ];
       for (const element of targets) {
         if (!element.dataset) continue;
@@ -1152,6 +1155,13 @@
     // ---- F10b: 未読ニュースまとめ ----------------------------------------------
 
     async #applyUnreadSummary() {
+      // home_course* など右ペイン（未提出課題欄）が無い画面では取得をスキップする
+      if (
+        !this.doc?.querySelector?.('[data-manaba-ext-widget="deadlines"]') &&
+        !this.doc?.querySelector?.(".my-infolist-submitlog .my-infolist-body")
+      ) {
+        return;
+      }
       const images = [...(this.doc?.querySelectorAll?.("img") || [])].filter((img) =>
         NEWS_ON_ICON_SRC_RE.test(img.getAttribute?.("src") || img.src || "")
       );

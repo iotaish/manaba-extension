@@ -591,6 +591,7 @@ span.my-unreadcount[data-manaba-ext-ignored-assignment="true"] {
 }
 
 tr.courselist-c:hover .manaba-ext-course-hide-btn,
+tr.courselist-r:hover .manaba-ext-course-hide-btn,
 .manaba-ext-course-hide-btn:focus-visible {
   opacity: 0.95;
   background: rgba(100, 116, 139, 0.16);
@@ -712,18 +713,23 @@ table.courselist[data-manaba-ext-collapsed="true"] {
 }
 
 /* 個別コースの非表示（その他の曜日のコース行のみ） */
-tr.courselist-c[data-manaba-ext-course-hidden="true"] {
+tr.courselist-c[data-manaba-ext-course-hidden="true"],
+tr.courselist-r[data-manaba-ext-course-hidden="true"] {
   display: none;
 }
 
 /* クイック検索フィルタ */
 .courselistweekly-c[data-manaba-ext-filter-match="dim"],
-tr.courselist-c[data-manaba-ext-filter-match="dim"] {
+.courselistweekly-r[data-manaba-ext-filter-match="dim"],
+tr.courselist-c[data-manaba-ext-filter-match="dim"],
+tr.courselist-r[data-manaba-ext-filter-match="dim"] {
   opacity: 0.3;
 }
 
 .courselistweekly-c[data-manaba-ext-filter-match="match"],
-tr.courselist-c[data-manaba-ext-filter-match="match"] {
+.courselistweekly-r[data-manaba-ext-filter-match="match"],
+tr.courselist-c[data-manaba-ext-filter-match="match"],
+tr.courselist-r[data-manaba-ext-filter-match="match"] {
   background-color: rgba(29, 111, 66, 0.12) !important;
 }
 
@@ -1996,6 +2002,7 @@ html[data-manaba-ext-theme="dark"] .manaba-ext-course-hide-btn {
 }
 
 html[data-manaba-ext-theme="dark"] tr.courselist-c:hover .manaba-ext-course-hide-btn,
+html[data-manaba-ext-theme="dark"] tr.courselist-r:hover .manaba-ext-course-hide-btn,
 html[data-manaba-ext-theme="dark"] .manaba-ext-course-hide-btn:focus-visible {
   background: rgba(148, 163, 184, 0.18) !important;
   color: #e2e8f0 !important;
