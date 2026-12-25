@@ -142,10 +142,23 @@
     "newsBulkReadErrorNotice": "一部のニュースを既読にできませんでした（{succeeded}/{total} 件完了）。"
   },
   "popup": {
-    "title": "manaba Extension 設定",
-    "subtitle": "提出ファイルリネーム & .key 自動 PDF 変換",
+    "title": "manaba Extension",
+    "subtitle": "よく使う開き方と機能ごとの設定",
     "savedStatus": "設定を保存しました",
     "invalidUrlStatus": "URL は http:// または https:// で始めてください",
-    "clearedStatus": "変換サーバーURLをクリアしました"
+    "clearedStatus": "変換サーバーURLをクリアしました",
+    "endpointConfiguredLabel": "設定済み",
+    "endpointUnconfiguredLabel": "未設定",
+    "modeHints": {
+      "downloadOpenMode": {
+        "background-tab": "フォーカスを移さず背面タブで開きます（Cmd/Ctrl+クリックは標準）",
+        "silent": "タブを開かず直接ダウンロード保存します（Cmd/Ctrl+クリックは標準）",
+        "default": "manaba 標準の動作（別タブへ移動）で開きます"
+      },
+      "previewOpenMode": {
+        "tab": "どの画面サイズでも新しいタブでプレビューを開きます",
+        "popup": "従来の固定サイズの別ウィンドウでプレビューを開きます"
+      }
+    }
   }
 }

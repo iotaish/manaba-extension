@@ -7,78 +7,33 @@
     <link rel="stylesheet" href="popup.css">
   </head>
   <body>
-    <main class="popup-root">
-      <header class="popup-header">
+    <header class="popup-header">
+      <img class="popup-icon" src="../icons/icon48.png" alt="" width="28" height="28">
+      <hgroup class="popup-heading">
         <h1 data-field="title">manaba Extension</h1>
-        <p data-field="subtitle">提出ファイルリネーム &amp; .key 自動 PDF 変換</p>
-      </header>
+        <p data-field="subtitle">よく使う開き方と機能ごとの設定</p>
+      </hgroup>
+      <span class="version-badge" data-field="version" data-state="hidden"></span>
+    </header>
 
+    <main class="popup-main">
       <form class="settings-form" data-form="settings">
-        <fieldset class="setting-group">
-          <legend>機能トグル</legend>
-
-          <label class="toggle-row">
-            <input type="checkbox" name="renameFeatureEnabled">
-            <span>
-              <strong>提出ファイルのリネームボタン</strong>
-              <small>ファイル選択欄およびアップロード済み一覧の横に「リネーム」ボタンを表示します</small>
+        <section class="setting-card setting-card-priority" aria-labelledby="group-browsing">
+          <header class="card-header">
+            <span class="card-icon card-icon-browsing" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3v12"></path>
+                <path d="m7 10 5 5 5-5"></path>
+                <path d="M5 20h14"></path>
+              </svg>
             </span>
-          </label>
+            <h2 id="group-browsing">閲覧・ダウンロード</h2>
+            <span class="card-tag">よく使う</span>
+          </header>
 
-          <label class="toggle-row">
-            <input type="checkbox" name="alwaysConvertKeyToPdf">
-            <span>
-              <strong>常に .key を .pdf に変換して保存</strong>
-              <small>サーバー不要で拡張機能内（Windows/Mac対応）にて .key を PDF 化して保存します</small>
-            </span>
-          </label>
-
-          <label class="toggle-row">
-            <input type="checkbox" name="keepOriginalKeyOnFail">
-            <span>
-              <strong>PDF 変換できない場合は元の .key を保存</strong>
-              <small>万一解析に失敗した場合に元の .key ファイルをフォールバック保存します</small>
-            </span>
-          </label>
-
-          <label class="toggle-row">
-            <input type="checkbox" name="multiPreviewEnabled">
-            <span>
-              <strong>manaba プレビューの複数同時表示</strong>
-              <small>「表示」ボタンを毎回新しいタブ／ウィンドウで開き、複数資料や事前変換済み .key を並べて見られるようにします（OFF の場合は同じタブ／ウィンドウを再利用します）</small>
-            </span>
-          </label>
-
-          <fieldset class="choice-row">
-            <legend class="choice-legend">プレビューの開き方</legend>
-            <small class="choice-description">
-              「新規タブ」はどの画面サイズでも新しいタブで開きます。「ポップアップ」は従来の固定サイズの別ウィンドウで開きます
-            </small>
-            <span class="segmented-control">
-              <label class="segmented-option">
-                <input type="radio" name="previewOpenMode" value="tab">
-                <span>新規タブ</span>
-              </label>
-              <label class="segmented-option">
-                <input type="radio" name="previewOpenMode" value="popup">
-                <span>ポップアップ</span>
-              </label>
-            </span>
-          </fieldset>
-
-          <label class="toggle-row">
-            <input type="checkbox" name="pdfPreviewEnabled">
-            <span>
-              <strong>コースニュース等の PDF プレビュー表示</strong>
-              <small>プレビューボタンがない manaba の PDF 添付リンク横に「PDF表示」ボタンを追加します</small>
-            </span>
-          </label>
-
-          <fieldset class="choice-row">
-            <legend class="choice-legend">ダウンロード時の開き方</legend>
-            <small class="choice-description">
-              「背面タブ」はフォーカスを移さず別タブで開きます。「直接保存」はタブを開かず保存します。「標準」は従来通り別タブへ移動します（Cmd/Ctrl+クリックは常に標準動作）
-            </small>
+          <fieldset class="choice-group">
+            <legend>ダウンロード時の開き方</legend>
             <span class="segmented-control">
               <label class="segmented-option">
                 <input type="radio" name="downloadOpenMode" value="background-tab">
@@ -93,59 +48,148 @@
                 <span>標準</span>
               </label>
             </span>
+            <p class="mode-hint" data-mode-hint="downloadOpenMode">
+              フォーカスを移さず背面タブで開きます（Cmd/Ctrl+クリックは標準）
+            </p>
+          </fieldset>
+
+          <fieldset class="choice-group">
+            <legend>プレビューの開き方</legend>
+            <span class="segmented-control">
+              <label class="segmented-option">
+                <input type="radio" name="previewOpenMode" value="tab">
+                <span>新規タブ</span>
+              </label>
+              <label class="segmented-option">
+                <input type="radio" name="previewOpenMode" value="popup">
+                <span>ポップアップ</span>
+              </label>
+            </span>
+            <p class="mode-hint" data-mode-hint="previewOpenMode">
+              どの画面サイズでも新しいタブでプレビューを開きます
+            </p>
           </fieldset>
 
           <label class="toggle-row">
-            <input type="checkbox" name="noticeHideEnabled">
-            <span>
-              <strong>manaba標準の非表示設定を通知にも反映する</strong>
-              <small>「非表示にする課題を選択する」でチェックした課題について、ホームの赤い未提出マークやバッジも消します</small>
-            </span>
+            <strong>プレビューの複数同時表示</strong>
+            <small>「表示」を毎回新しいタブ／ウィンドウで開きます</small>
+            <input type="checkbox" role="switch" name="multiPreviewEnabled">
           </label>
 
           <label class="toggle-row">
-            <input type="checkbox" name="threadBulkReadEnabled">
-            <span>
-              <strong>掲示板の未読スレッド一括既読ボタン</strong>
-              <small>コース掲示板・コース画面・ホームに「すべて既読」ボタンを表示し、巡回せずに未読通知をまとめて消せます</small>
+            <strong>PDF 添付に「PDF表示」を追加</strong>
+            <small>プレビューがない PDF 添付リンク横に追加します</small>
+            <input type="checkbox" role="switch" name="pdfPreviewEnabled">
+          </label>
+        </section>
+
+        <section class="setting-card" aria-labelledby="group-keynote">
+          <header class="card-header">
+            <span class="card-icon card-icon-keynote" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="m12 3 9 5-9 5-9-5 9-5Z"></path>
+                <path d="m3 12 9 5 9-5"></path>
+                <path d="m3 16 9 5 9-5"></path>
+              </svg>
             </span>
+            <h2 id="group-keynote">Keynote (.key) 変換</h2>
+          </header>
+
+          <label class="toggle-row">
+            <strong>常に .key を .pdf に変換して保存</strong>
+            <small>サーバー不要で拡張機能内にて .key を PDF 化します</small>
+            <input type="checkbox" role="switch" name="alwaysConvertKeyToPdf">
+          </label>
+
+          <label class="toggle-row sub-setting" data-depends-on="alwaysConvertKeyToPdf"
+            data-dependency-state="active">
+            <strong>変換できない場合は元の .key を保存</strong>
+            <small>解析失敗時に元の .key をフォールバック保存します</small>
+            <input type="checkbox" role="switch" name="keepOriginalKeyOnFail">
+          </label>
+
+          <details class="advanced-panel" data-depends-on="alwaysConvertKeyToPdf"
+            data-dependency-state="active">
+            <summary>
+              <span class="panel-title">外部 / ローカル変換サーバー</span>
+              <span class="panel-badge" data-field="endpoint-badge"
+                data-configured="false">未設定</span>
+            </summary>
+            <label class="url-field">
+              <span>変換エンドポイント URL</span>
+              <input
+                type="url"
+                name="converterEndpointUrl"
+                placeholder="http://127.0.0.1:8787/convert"
+                autocomplete="off"
+                spellcheck="false"
+              >
+              <small>
+                未入力でも拡張機能単体で変換されます。Apple Keynote 実機の再現を優先する場合のみ設定してください。
+              </small>
+            </label>
+            <menu class="form-actions">
+              <button type="button" data-action="clear-url">クリア</button>
+              <button type="submit">保存</button>
+            </menu>
+          </details>
+        </section>
+
+        <section class="setting-card" aria-labelledby="group-notifications">
+          <header class="card-header">
+            <span class="card-icon card-icon-notifications" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path>
+                <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path>
+              </svg>
+            </span>
+            <h2 id="group-notifications">通知・未読管理</h2>
+          </header>
+
+          <label class="toggle-row">
+            <strong>非表示課題の通知も隠す</strong>
+            <small>標準の非表示設定に合わせ、未提出マークやバッジも消します</small>
+            <input type="checkbox" role="switch" name="noticeHideEnabled">
           </label>
 
           <label class="toggle-row">
-            <input type="checkbox" name="newsBulkReadEnabled">
-            <span>
-              <strong>コースニュースの未読一括既読ボタン</strong>
-              <small>コースニュース一覧・コース画面・ホームに「すべて既読」ボタンを表示し、アナウンスの未読通知をまとめて消せます</small>
+            <strong>掲示板の未読を一括既読</strong>
+            <small>掲示板・コース画面・ホームに「すべて既読」を表示します</small>
+            <input type="checkbox" role="switch" name="threadBulkReadEnabled">
+          </label>
+
+          <label class="toggle-row">
+            <strong>コースニュースの未読を一括既読</strong>
+            <small>ニュース一覧・コース画面・ホームに「すべて既読」を表示します</small>
+            <input type="checkbox" role="switch" name="newsBulkReadEnabled">
+          </label>
+        </section>
+
+        <section class="setting-card" aria-labelledby="group-submission">
+          <header class="card-header">
+            <span class="card-icon card-icon-submission" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 20h9"></path>
+                <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
+              </svg>
             </span>
-          </label>
-        </fieldset>
+            <h2 id="group-submission">課題提出</h2>
+          </header>
 
-        <fieldset class="setting-group">
-          <legend>外部 / ローカル変換サーバー（完全任意）</legend>
-          <label class="url-field">
-            <span>変換エンドポイント URL</span>
-            <input
-              type="url"
-              name="converterEndpointUrl"
-              placeholder="http://127.0.0.1:8787/convert"
-              autocomplete="off"
-              spellcheck="false"
-            >
-            <small>
-              未入力のままでも拡張機能単体で .key → .pdf 変換が動作します。
-              Apple Keynote 実機そのままのフォント・レイアウト再現を優先したい場合のみ設定してください。
-            </small>
+          <label class="toggle-row">
+            <strong>提出ファイルのリネームボタン</strong>
+            <small>選択欄や提出済み一覧の横に「リネーム」を表示します</small>
+            <input type="checkbox" role="switch" name="renameFeatureEnabled">
           </label>
-          <menu class="form-actions">
-            <button type="button" data-action="clear-url">URL をクリア</button>
-            <button type="submit" data-action="save-url">URL を保存</button>
-          </menu>
-        </fieldset>
-
-        <output class="status-banner" data-field="status" data-state="idle"
-          data-tone="info"></output>
+        </section>
       </form>
     </main>
+
+    <output class="status-banner" role="status" aria-live="polite" data-field="status"
+      data-state="idle" data-tone="info"></output>
 
     <script src="../shared/browser_api.js"></script>
     <script src="../shared/key_converter.js"></script>
