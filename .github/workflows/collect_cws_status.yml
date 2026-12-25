@@ -1,0 +1,43 @@
+name: Check Chrome Web Store Status
+
+on:
+  schedule:
+    # 6時間おきに Chrome ウェブストアの審査・公開状態を確認する（変数有効時のみ実行）
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: collect-cws-status
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    if: vars.CWS_STATUS_CHECK_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Fetch Chrome Web Store item status
+        env:
+          CWS_STATUS_CHECK_ENABLED: ${{ vars.CWS_STATUS_CHECK_ENABLED }}
+          CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+          CWS_ITEM_ID: ${{ secrets.CWS_ITEM_ID }}
+          CWS_SERVICE_ACCOUNT_JSON: ${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}
+        run: |
+          STATUS_JSON=$(deno run --allow-net --allow-env scripts/cws_publish.js status)
+          echo "$STATUS_JSON"
+          {
+            echo "### Chrome Web Store Status"
+            echo '```json'
+            echo "$STATUS_JSON"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
