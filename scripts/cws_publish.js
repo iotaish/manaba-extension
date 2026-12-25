@@ -6,7 +6,10 @@
 // - Variable: CWS_PUBLISH_TYPE="DEFAULT_PUBLISH" | "STAGED_PUBLISH" (省略時 DEFAULT_PUBLISH)
 // - Secret:   CWS_PUBLISHER_ID (Chrome Web Store パブリッシャー ID)
 // - Secret:   CWS_ITEM_ID (Chrome Web Store アイテム ID)
-// - Secret:   CWS_SERVICE_ACCOUNT_JSON (Chrome Web Store API 有効済み GCP サービスアカウント JSON 鍵)
+// - Secret:   CWS_WORKLOAD_IDENTITY_PROVIDER (Workload Identity Federation プロバイダ名・推奨)
+// - Secret:   CWS_SERVICE_ACCOUNT_EMAIL (サービスアカウントメール・推奨)
+// - Env:      CWS_ACCESS_TOKEN (WIF 発行の短期アクセストークン)
+// - Optional: CWS_SERVICE_ACCOUNT_JSON (JSON 鍵を使う場合のフォールバック)
 
 export const CWS_API_ORIGIN = "https://chromewebstore.googleapis.com";
 export const CWS_SCOPE_WRITE = "https://www.googleapis.com/auth/chromewebstore";

@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   release:
@@ -88,6 +89,16 @@ jobs:
           sh scripts/sign_xpi.sh
           gh release upload "$TAG" "$XPI_FILE" --clobber
 
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        id: cws-auth
+        if: vars.CWS_AUTO_PUBLISH_ENABLED == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.CWS_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.CWS_SERVICE_ACCOUNT_EMAIL }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+
       - name: Upload and submit Chrome Web Store package (if enabled)
         if: vars.CWS_AUTO_PUBLISH_ENABLED == 'true'
         env:
@@ -96,7 +107,7 @@ jobs:
           CWS_PUBLISH_TYPE: ${{ vars.CWS_PUBLISH_TYPE }}
           CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
           CWS_ITEM_ID: ${{ secrets.CWS_ITEM_ID }}
-          CWS_SERVICE_ACCOUNT_JSON: ${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}
+          CWS_ACCESS_TOKEN: ${{ steps.cws-auth.outputs.access_token }}
         run: |
           ZIP_FILE="${{ steps.package.outputs.zip_file }}"
           deno run --allow-read --allow-net --allow-env scripts/cws_publish.js publish "$ZIP_FILE"
