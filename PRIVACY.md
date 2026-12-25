@@ -18,7 +18,7 @@ Last updated: 2026-11-30
 ### 3. 権限の利用目的
 - `https://*.manaba.jp/*`: manaba の課題提出ページ・資料ページ上でリネーム UI・プレビュー UI を表示し、ページ上の `.key` ファイルをブラウザ内で取得・変換するため。
 - `storage`: 拡張機能の設定（トグル状態や任意の変換エンドポイント URL）を端末内に保存するため。
-- `downloads` / `webRequest`: manaba 上で `.key` ファイルをダウンロードする際、`Content-Disposition` ヘッダから元ファイル名を取得し、変換済み `.pdf` ファイルとして保存するため（`webRequest` は非ブロッキングのヘッダ参照のみに使用）。
+- `downloads` / `webRequest`: manaba 上で `.key` ファイルをダウンロードする際、`Content-Disposition` ヘッダから元ファイル名を取得し、変換済み `.pdf` ファイルとして保存するため、および利用者が「直接保存」モードを選択した際に manaba の添付ファイルを直接保存するため（`webRequest` は非ブロッキングのヘッダ参照のみに使用）。
 
 ### 4. 任意の外部／ローカル変換エンドポイントについて
 設定画面の「変換エンドポイント URL」は**初期状態で空（無効）**であり、未設定のまま拡張機能単体で動作します。
@@ -47,7 +47,7 @@ This extension **does not collect, store, or transmit** any personal information
 ### 3. Permissions Usage
 - `https://*.manaba.jp/*`: Injects rename and PDF preview controls on manaba pages and fetches `.key` resources within your active session for local conversion.
 - `storage`: Persists user settings locally.
-- `downloads` & `webRequest` (non-blocking `responseHeaders` inspection only): Detects `.key` downloads on `*.manaba.jp`, reads the original filename from `Content-Disposition`, and saves the locally converted `.pdf` file.
+- `downloads` & `webRequest` (non-blocking `responseHeaders` inspection only): Detects `.key` downloads on `*.manaba.jp`, reads the original filename from `Content-Disposition`, saves the locally converted `.pdf` file, and directly saves manaba attachment files when the user selects the "silent" download mode.
 
 ### 4. Optional User-Configured Conversion Endpoint
 The "Converter Endpoint URL" setting is **empty (disabled) by default**. Only if a user explicitly configures a custom endpoint (such as a local converter running on `127.0.0.1`), `.key` bytes are sent solely to that user-specified URL.

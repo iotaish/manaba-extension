@@ -47,8 +47,9 @@ deno task package  # sh scripts/package.sh を実行
   - 通常の .key リンククリック時も自動的に PDF へ変換して保存します（変換できない場合の元ファイル保存フォールバック付き）。
   - 必要に応じてローカル変換サーバー等を任意設定することも可能です（初期値は未設定）。
 
-  3. 資料プレビューの複数同時ウィンドウ表示
-  - manaba 標準の「表示」ボタンで複数資料を同時に別ウィンドウで並べて閲覧できるよう補完します。
+  3. 資料プレビューの複数同時ウィンドウ表示＆ダウンロード時の開き方設定
+  - manaba 標準の「表示」ボタンで複数資料を同時に別ウィンドウ（または新規タブ）で並べて閲覧できるよう補完します。
+  - 添付ファイルのダウンロードリンククリック時の挙動を「背面タブ」（初期設定・フォーカス移動なし）／「直接保存」（タブを開かず保存）／「標準」の 3 択で切り替えられます。
   ```
 - **プライバシーポリシー URL**:
   `https://github.com/iotaish/manaba-extension/blob/main/PRIVACY.md`
@@ -75,7 +76,7 @@ Enhance usability on manaba (*.manaba.jp) by enabling safe file renaming for ass
   ```
 - **`downloads`**:
   ```text
-  Detects .key file downloads initiated on *.manaba.jp so they can be converted locally into .pdf and saved via browser.downloads/chrome.downloads, or backed up locally if a rename transaction is interrupted.
+  Detects .key file downloads initiated on *.manaba.jp so they can be converted locally into .pdf and saved via browser.downloads/chrome.downloads, saves manaba attachment files directly when the user selects the "silent" download mode, or backs up files locally if a rename transaction is interrupted.
   ```
 - **`webRequest`**:
   ```text
