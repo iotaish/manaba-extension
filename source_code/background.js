@@ -24,6 +24,7 @@
       this.headerFilenameByUrl = new Map();
       this.bypassUrls = new Map();
       this.activeObjectUrls = new Map();
+      this.activeTabObjectUrls = new Map();
     }
 
     init() {
@@ -67,6 +68,14 @@
             URL.revokeObjectURL(objectUrl);
             this.activeObjectUrls.delete(delta.id);
           }
+        }
+      });
+
+      api.tabs?.onRemoved?.addListener((tabId) => {
+        const objectUrl = this.activeTabObjectUrls.get(tabId);
+        if (objectUrl && typeof URL.revokeObjectURL === "function") {
+          URL.revokeObjectURL(objectUrl);
+          this.activeTabObjectUrls.delete(tabId);
         }
       });
     }
@@ -214,23 +223,39 @@
           const url = String(message.url || "");
           if (!url) return { ok: false, error: "missing_url" };
           const hostPattern = new RegExp(config.manaba.hostPattern, "i");
-          if (!this.#isManabaUrl(url, hostPattern)) {
+          if (!this.#isManabaUrl(url, hostPattern, { allowBlob: true })) {
             return { ok: false, error: "unsupported_host" };
           }
-          const createOptions = { url, active: false };
-          if (typeof sender?.tab?.id === "number" && sender.tab.id >= 0) {
-            createOptions.openerTabId = sender.tab.id;
-          }
-          try {
-            const tab = await BrowserApi.createTab(createOptions);
-            return { ok: true, tabId: tab?.id };
-          } catch (err) {
-            if ("openerTabId" in createOptions) {
-              const tab = await BrowserApi.createTab({ url, active: false });
-              return { ok: true, tabId: tab?.id };
+          const tab = await this.#openBackgroundTab(url, sender);
+          return { ok: true, tabId: tab?.id };
+        }
+        case "OPEN_CONVERTED_PDF_TAB": {
+          const filename = FilenameUtils.toPdfFilename(message.filename || "presentation.key");
+          if (typeof URL.createObjectURL === "function" && message.pdfBase64) {
+            const pdfBytes = BrowserApi.base64ToBytes(message.pdfBase64);
+            const blobUrl = URL.createObjectURL(
+              new Blob([pdfBytes], { type: "application/pdf" }),
+            );
+            try {
+              const tab = await this.#openBackgroundTab(blobUrl, sender);
+              if (typeof tab?.id === "number") {
+                this.activeTabObjectUrls.set(tab.id, blobUrl);
+              }
+              return { ok: true, tabId: tab?.id, filename };
+            } catch (err) {
+              URL.revokeObjectURL?.(blobUrl);
+              throw err;
             }
-            throw err;
           }
+
+          const blobUrl = String(message.blobUrl || "");
+          if (!blobUrl) return { ok: false, error: "missing_blob_url" };
+          const hostPattern = new RegExp(config.manaba.hostPattern, "i");
+          if (!this.#isManabaUrl(blobUrl, hostPattern, { allowBlob: true })) {
+            return { ok: false, error: "unsupported_host" };
+          }
+          const tab = await this.#openBackgroundTab(blobUrl, sender);
+          return { ok: true, tabId: tab?.id, filename };
         }
         default:
           return { ok: false, error: `Unknown message type: ${message?.type}` };
@@ -422,10 +447,32 @@
       }
     }
 
-    #isManabaUrl(url, hostPattern) {
+    async #openBackgroundTab(url, sender) {
+      const createOptions = { url, active: false };
+      if (typeof sender?.tab?.id === "number" && sender.tab.id >= 0) {
+        createOptions.openerTabId = sender.tab.id;
+      }
+      try {
+        return await BrowserApi.createTab(createOptions);
+      } catch (err) {
+        if ("openerTabId" in createOptions) {
+          return await BrowserApi.createTab({ url, active: false });
+        }
+        throw err;
+      }
+    }
+
+    #isManabaUrl(url, hostPattern, options = {}) {
       try {
         const parsed = new URL(url);
-        return /^https?:$/i.test(parsed.protocol) && hostPattern.test(parsed.hostname);
+        if (/^https?:$/i.test(parsed.protocol)) {
+          return hostPattern.test(parsed.hostname);
+        }
+        if (options.allowBlob && parsed.protocol === "blob:") {
+          const inner = new URL(parsed.pathname);
+          return /^https?:$/i.test(inner.protocol) && hostPattern.test(inner.hostname);
+        }
+        return false;
       } catch {
         return false;
       }

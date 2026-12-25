@@ -15,7 +15,8 @@
      *   locationRef?: Location,
      *   fetchImpl?: typeof fetch,
      *   previewManager?: object,
-     *   openWindow?: typeof window.open
+     *   openWindow?: typeof window.open,
+     *   sendMessage?: (msg: object) => Promise<object>
      * }} [options]
      */
     constructor(config, uiManager, options = {}) {
@@ -26,6 +27,7 @@
       this.fetchImpl = options.fetchImpl || globalThis.fetch?.bind(globalThis);
       this.previewManager = options.previewManager || null;
       this.openWindow = options.openWindow || globalThis.open?.bind(globalThis);
+      this.sendMessage = options.sendMessage || ((msg) => root.BrowserApi.sendMessage(msg));
       this.settings = { ...config.defaults };
       this.converter = new root.KeynoteConverter({ fetchImpl: this.fetchImpl });
       this.conversionCache = new Map(); // normalizedUrl -> Promise<ConversionRecord>
@@ -481,14 +483,20 @@
       const result = await this.#getOrConvertKey(normalizedUrl, sourceFilename);
 
       if (result.ok && result.pdfBytes) {
-        this.#triggerBlobDownload(result.pdfBytes, pdfFilename, "application/pdf");
+        const mode = this.#getDownloadOpenMode();
+        const delivered = await this.#deliverConvertedPdf(result, pdfFilename, mode);
         const noticeTpl = result.source === "endpoint"
           ? this.config.ui.keyConvertedEndpointNotice
           : result.source === "iwork-renderer"
           ? (this.config.ui.keyConvertedIworkNotice || this.config.ui.keyConvertedEmbeddedNotice)
           : this.config.ui.keyConvertedEmbeddedNotice;
         this.ui.showFormattedToast(noticeTpl, { filename: pdfFilename }, "info");
-        return { ok: true, filename: pdfFilename, source: result.source };
+        return {
+          ok: true,
+          filename: pdfFilename,
+          source: result.source,
+          mode: delivered.mode,
+        };
       }
 
       this.ui.showFormattedToast(
@@ -511,6 +519,52 @@
       }
 
       return { ok: false, reason: result.reason };
+    }
+
+    #getDownloadOpenMode() {
+      const raw = this.settings?.downloadOpenMode;
+      if (root.ManabaDownloadManager?.normalizeDownloadOpenMode) {
+        return root.ManabaDownloadManager.normalizeDownloadOpenMode(raw);
+      }
+      return raw === "silent" || raw === "default" ? raw : "background-tab";
+    }
+
+    async #deliverConvertedPdf(result, pdfFilename, mode) {
+      if (mode === "background-tab") {
+        const runtimeRoot = String(root.BrowserApi?.getRuntimeUrl?.("") || "");
+        const isFirefox = /^moz-extension:/i.test(runtimeRoot);
+        if (!isFirefox && result.blobUrl) {
+          const openRes = await this.sendMessage({
+            type: "OPEN_BACKGROUND_TAB",
+            url: result.blobUrl,
+          }).catch(() => null);
+          if (openRes?.ok) {
+            return { mode: "background-tab" };
+          }
+        }
+
+        const bgTabRes = await this.sendMessage({
+          type: "OPEN_CONVERTED_PDF_TAB",
+          filename: pdfFilename,
+          blobUrl: result.blobUrl || undefined,
+          pdfBase64: root.BrowserApi.bytesToBase64(result.pdfBytes),
+        }).catch(() => null);
+        if (bgTabRes?.ok) {
+          return { mode: "background-tab" };
+        }
+      } else if (mode === "silent") {
+        const dlRes = await this.sendMessage({
+          type: "DOWNLOAD_CONVERTED_PDF",
+          filename: pdfFilename,
+          pdfBase64: root.BrowserApi.bytesToBase64(result.pdfBytes),
+        }).catch(() => null);
+        if (dlRes?.ok) {
+          return { mode: "silent" };
+        }
+      }
+
+      this.#triggerBlobDownload(result.pdfBytes, pdfFilename, "application/pdf");
+      return { mode: mode === "default" ? "default" : "blob-fallback" };
     }
 
     #triggerBlobDownload(bytes, filename, mimeType) {
