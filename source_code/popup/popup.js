@@ -3,6 +3,11 @@
 (() => {
   const root = globalThis.ManabaExt ?? (globalThis.ManabaExt = {});
   const DOWNLOAD_MODES = ["background-tab", "silent", "default"];
+  const EXTRA_TOGGLE_KEYS = [
+    "reportDraftAutoSaveEnabled",
+    "reportCharCountEnabled",
+    "reportDropRenameEnabled",
+  ];
 
   /**
    * ポップアップ設定 UI の初期化と永続化を担うクラス
@@ -117,6 +122,12 @@
       if (newsBulkReadInput) {
         newsBulkReadInput.checked = Boolean(settings.newsBulkReadEnabled ?? true);
       }
+      for (const key of EXTRA_TOGGLE_KEYS) {
+        const input = form.elements.namedItem(key);
+        if (input) {
+          input.checked = Boolean(settings[key] ?? true);
+        }
+      }
       const previewModeInputs = form.querySelectorAll?.('input[name="previewOpenMode"]') || [];
       for (const input of previewModeInputs) {
         input.checked = input.value === previewOpenMode;
@@ -195,6 +206,10 @@
       const downloadOpenMode = DOWNLOAD_MODES.includes(checkedDownloadMode?.value)
         ? checkedDownloadMode.value
         : "background-tab";
+      const extraToggles = {};
+      for (const key of EXTRA_TOGGLE_KEYS) {
+        extraToggles[key] = Boolean(form.elements.namedItem(key)?.checked);
+      }
       await root.ConfigLoader.saveSettings(this.config, {
         renameFeatureEnabled: Boolean(form.elements.namedItem("renameFeatureEnabled")?.checked),
         alwaysConvertKeyToPdf: Boolean(form.elements.namedItem("alwaysConvertKeyToPdf")?.checked),
@@ -206,6 +221,7 @@
         noticeHideEnabled: Boolean(form.elements.namedItem("noticeHideEnabled")?.checked),
         threadBulkReadEnabled: Boolean(form.elements.namedItem("threadBulkReadEnabled")?.checked),
         newsBulkReadEnabled: Boolean(form.elements.namedItem("newsBulkReadEnabled")?.checked),
+        ...extraToggles,
       });
       this.showStatus(this.config.popup.savedStatus, "info");
     }

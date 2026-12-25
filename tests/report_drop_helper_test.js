@@ -232,9 +232,10 @@ Deno.test("ManabaReportDropHelper: dragenter/dragover/dragleave/drop で data-dr
   const helper = makeHelper({ doc, storage, ui });
   await helper.init({});
 
-  // .dropzone 内にゾーンが注入される
-  assert.equal(dropzone.children.length, 1);
-  const zone = dropzone.children[0];
+  // .dropzone の外（直後）にゾーンが注入される
+  assert.equal(dropzone.children.length, 0);
+  const zone =
+    dropzone.parentElement.children[dropzone.parentElement.children.indexOf(dropzone) + 1];
   assert.equal(zone.tagName, "SECTION");
   assert.equal(zone.dataset.dropState, "idle");
 
@@ -286,7 +287,10 @@ Deno.test("ManabaReportDropHelper: reportDropRenameEnabled が false の場合�
   const helper = makeHelper({ doc, storage, ui });
   await helper.init({ reportDropRenameEnabled: false });
 
-  assert.equal(dropzone.children.length, 0);
+  assert.equal(
+    dropzone.parentElement.children.filter((el) => el.tagName === "SECTION").length,
+    0,
+  );
 
   helper.destroy();
 });
@@ -314,7 +318,8 @@ Deno.test("ManabaReportDropHelper: 問題文から期待拡張子を抽出して
   const helper = makeHelper({ doc, storage, ui });
   await helper.init({});
 
-  const zone = dropzone.children[0];
+  const zone =
+    dropzone.parentElement.children[dropzone.parentElement.children.indexOf(dropzone) + 1];
   const file = new FakeFile(["data"], "report FINAL.pdf", {
     type: "application/pdf",
     lastModified: 123,
@@ -355,7 +360,8 @@ Deno.test("ManabaReportDropHelper: promptRename のキャンセル時は input.f
     const helper = makeHelper({ doc, storage, ui });
     await helper.init({});
 
-    const zone = dropzone.children[0];
+    const zone =
+      dropzone.parentElement.children[dropzone.parentElement.children.indexOf(dropzone) + 1];
     const file = new FakeFile(["data"], "report.pdf", { type: "application/pdf" });
     zone.dispatchEvent(makeDragEvent("drop", [file]));
     await sleep(20);
@@ -383,7 +389,8 @@ Deno.test("ManabaReportDropHelper: 確定時はリネームした File を投入
     const helper = makeHelper({ doc, storage, ui });
     await helper.init({});
 
-    const zone = dropzone.children[0];
+    const zone =
+      dropzone.parentElement.children[dropzone.parentElement.children.indexOf(dropzone) + 1];
     const file = new FakeFile(["data"], "report.pdf", {
       type: "application/pdf",
       lastModified: 123,
@@ -417,7 +424,8 @@ Deno.test("ManabaReportDropHelper: 確定結果に pattern があれば履歴に
     const helper = makeHelper({ doc, storage, ui });
     await helper.init({});
 
-    const zone = dropzone.children[0];
+    const zone =
+      dropzone.parentElement.children[dropzone.parentElement.children.indexOf(dropzone) + 1];
     const file = new FakeFile(["data"], "report.pdf", { type: "application/pdf" });
     zone.dispatchEvent(makeDragEvent("drop", [file]));
     await sleep(20);
@@ -436,9 +444,13 @@ Deno.test("ManabaReportDropHelper: destroy() で注入ゾーンとリスナー�
   const helper = makeHelper({ doc, storage, ui });
   await helper.init({});
 
-  const zone = dropzone.children[0];
+  const zone =
+    dropzone.parentElement.children[dropzone.parentElement.children.indexOf(dropzone) + 1];
   helper.destroy();
-  assert.equal(dropzone.children.length, 0);
+  assert.equal(
+    dropzone.parentElement.children.filter((el) => el.tagName === "SECTION").length,
+    0,
+  );
 
   // リスナー解除後はイベントを発火しても状態が変わらない
   const over = makeDragEvent("dragover");

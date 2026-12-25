@@ -86,8 +86,10 @@
       const form = input.closest?.("form") ??
         input.closest?.(".report-form, .report-formV2");
       const dropzone = form?.querySelector?.(".dropzone");
-      if (dropzone?.appendChild) {
-        dropzone.appendChild(zone);
+      if (dropzone?.insertAdjacentElement) {
+        dropzone.insertAdjacentElement("afterend", zone);
+      } else if (dropzone?.parentElement?.insertBefore) {
+        dropzone.parentElement.insertBefore(zone, dropzone.nextSibling || null);
       } else {
         input.insertAdjacentElement?.("beforebegin", zone);
       }

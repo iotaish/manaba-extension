@@ -19,6 +19,8 @@
       this.renamer = null;
       this.previewManager = null;
       this.noticeHider = null;
+      this.reportEditorHelper = null;
+      this.reportDropHelper = null;
       this.threadReader = null;
       this.newsReader = null;
       this.keyDownloader = null;
@@ -81,6 +83,25 @@
         this.renamer = new root.ManabaFileRenamer(this.config, this.ui);
         await this.renamer.init(this.currentSettings);
 
+        this.reportEditorHelper = root.ManabaReportEditorHelper
+          ? new root.ManabaReportEditorHelper(this.config, {
+            documentRef: this.doc,
+            uiManager: this.ui,
+          })
+          : null;
+        if (this.reportEditorHelper) {
+          void this.reportEditorHelper.init(this.currentSettings).catch((err) => {
+            console.error("[manaba-ext] Report editor helper initialization failed:", err);
+          });
+        }
+
+        this.reportDropHelper = root.ManabaReportDropHelper
+          ? new root.ManabaReportDropHelper(this.config, this.ui, {
+            documentRef: this.doc,
+          })
+          : null;
+        this.reportDropHelper?.init(this.currentSettings);
+
         this.threadReader = root.ManabaThreadReader
           ? new root.ManabaThreadReader(this.config, this.ui)
           : null;
@@ -111,6 +132,8 @@
           this.renamer?.updateSettings(updated);
           this.previewManager?.updateSettings(updated);
           this.noticeHider?.updateSettings(updated);
+          this.reportEditorHelper?.updateSettings(updated);
+          this.reportDropHelper?.updateSettings(updated);
           this.threadReader?.updateSettings(updated);
           this.newsReader?.updateSettings(updated);
           this.keyDownloader?.updateSettings(updated);

@@ -10,7 +10,10 @@
     "noticeHideEnabled": true,
     "threadBulkReadEnabled": true,
     "newsBulkReadEnabled": true,
-    "converterEndpointUrl": ""
+    "converterEndpointUrl": "",
+    "reportDraftAutoSaveEnabled": true,
+    "reportCharCountEnabled": true,
+    "reportDropRenameEnabled": true
   },
   "deadlineGuard": {
     "uploadFirstMarginMs": 30000,
@@ -20,7 +23,9 @@
   "storageKeys": {
     "settings": "manabaExtSettings",
     "pendingRename": "manabaExtPendingRename",
-    "hiddenNotices": "manabaExtHiddenNotices"
+    "hiddenNotices": "manabaExtHiddenNotices",
+    "reportDrafts": "manabaExtReportDrafts",
+    "renamePresets": "manabaExtRenamePresets"
   },
   "manaba": {
     "hostPattern": "\\.manaba\\.jp$",
@@ -80,7 +85,8 @@
       "forbiddenCharsWarning": "OS で使用できない記号は自動的に \"_\" に置換されます。",
       "extensionChangedWarning": "拡張子が {oldExt} から {newExt} に変更されます。",
       "whitespaceWarning": "ファイル名に空白が含まれています（課題指定の命名規則にご注意ください）。",
-      "fullwidthWarning": "全角英数字・全角スペースが含まれています（文字化け・判定ミスの恐れがあります）。"
+      "fullwidthWarning": "全角英数字・全角スペースが含まれています（文字化け・判定ミスの恐れがあります）。",
+      "expectedExtensionMismatchWarning": "課題の指定形式（{expected}）と異なる拡張子（{current}）です。"
     },
     "deadlineGuard": {
       "insufficientMarginUploadFirst": "締切直前（残り {seconds} 秒）のため安全ガードにより自動リネームを中止しました。通常の提出操作を行ってください。",
