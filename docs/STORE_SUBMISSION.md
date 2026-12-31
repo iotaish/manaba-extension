@@ -154,6 +154,9 @@ Enhance usability on manaba (*.manaba.jp) by enabling safe file renaming for ass
 ---
 
 ## 6. 各ストアに用意するスクリーンショット目安
+- **用意済みスクリーンショット（`1280×800` PNG・個人情報差し替え済み）**:
+  - `assets/store/screenshots/home-light.png`（ホーム画面・ライトモード）
+  - `assets/store/screenshots/home-dark.png`（ホーム画面・ダークモード）
 - **Chrome Web Store**: `1280×800` または `640×400` PNG/JPEG（1〜5枚）、`128×128` アイコン（`source_code/icons/icon128.png`）
 - **Microsoft Edge Add-ons**: `1280×800` 推奨（最低1枚）、`300×300` ロゴ（`assets/store/icon300.png`）
 - **Firefox AMO**: スクリーンショット（任意だが推奨、`1280×800` 等）
