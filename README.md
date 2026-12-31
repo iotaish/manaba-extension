@@ -2,6 +2,14 @@
 
 千葉工業大学 manaba (`cit.manaba.jp`) を含む `*.manaba.jp` 向けのクロスブラウザ拡張機能（Chrome / Edge / Firefox・Windows / macOS 対応）です。
 
+## スクリーンショット
+
+実際の manaba 画面上で撮影し、氏名・プロフィール画像・コース名・課題名・提出記録などの個人情報をサンプルデータへ差し替えています（1280×800）。
+
+| ライトモード | ダークモード |
+| --- | --- |
+| ![ホーム画面（ライトモード）](assets/store/screenshots/home-light.png) | ![ホーム画面（ダークモード）](assets/store/screenshots/home-dark.png) |
+
 ## 主な機能
 
 1. **提出ファイルのリネーム**
