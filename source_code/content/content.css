@@ -676,21 +676,55 @@ h3.course-type {
   white-space: nowrap;
 }
 
-/* 今日の曜日列ハイライト（outline 格子を使わず上品な列ティントにする。空き時限は触らない） */
+/* 今日の曜日列ハイライトと週間時間割のホバー抑止（outline 格子を使わず上品な列ティントにする。空き時限は触らない） */
 th.top.day[data-manaba-ext-today="true"] {
   background-color: #cde8a4 !important;
+  color: #1f4d24 !important;
   box-shadow: inset 0 -2px 0 #4d8c2a;
   outline: none !important;
 }
 
-td[data-manaba-ext-today="true"] {
-  background-color: rgba(104, 168, 50, 0.08) !important;
+/* 行単位のホバー・hilitecolor が別曜日のマスや空きマスへ波及しないようにする */
+html:not([data-manaba-ext-theme="dark"]) table.stdlist:has(th.top.day) tr:hover,
+html:not([data-manaba-ext-theme="dark"]) table.stdlist:has(th.top.day) tr.hilitecolor {
+  background-color: transparent !important;
+}
+
+html:not([data-manaba-ext-theme="dark"]) table.stdlist:has(th.top.day) tr:hover td:not(.course-cell):not(.period):not([data-manaba-ext-today="true"]):not(:has(.courselistweekly-c, .courselistweekly-r)),
+html:not([data-manaba-ext-theme="dark"]) table.stdlist:has(th.top.day) tr.hilitecolor td:not(.course-cell):not(.period):not([data-manaba-ext-today="true"]):not(:has(.courselistweekly-c, .courselistweekly-r)),
+html:not([data-manaba-ext-theme="dark"]) table.stdlist:has(th.top.day) tr:hover td:not(.course-cell):not(.period):not([data-manaba-ext-today="true"]):not(:has(.courselistweekly-c, .courselistweekly-r)):hover {
+  background-color: #ffffff !important;
+}
+
+html:not([data-manaba-ext-theme="dark"]) table.stdlist:has(th.top.day) tr:hover td.period,
+html:not([data-manaba-ext-theme="dark"]) table.stdlist:has(th.top.day) tr.hilitecolor td.period {
+  background-color: #f8f8f8 !important;
+}
+
+html:not([data-manaba-ext-theme="dark"]) table.stdlist:has(th.top.day) tr:hover :is(td.course-cell, td:has(.courselistweekly-c, .courselistweekly-r)):not([data-manaba-ext-today="true"]):hover {
+  background-image: linear-gradient(rgba(15, 23, 42, 0.04), rgba(15, 23, 42, 0.04));
+}
+
+td[data-manaba-ext-today="true"],
+html:not([data-manaba-ext-theme="dark"]) table.stdlist:has(th.top.day) tr td[data-manaba-ext-today="true"],
+html:not([data-manaba-ext-theme="dark"]) table.stdlist:has(th.top.day) tr:hover td[data-manaba-ext-today="true"],
+html:not([data-manaba-ext-theme="dark"]) table.stdlist:has(th.top.day) tr.hilitecolor td[data-manaba-ext-today="true"],
+html:not([data-manaba-ext-theme="dark"]) table.stdlist:has(th.top.day) tr:hover td[data-manaba-ext-today="true"]:hover {
+  background-color: #f3f9eb !important;
   outline: none !important;
 }
 
-td.course-cell[data-manaba-ext-today="true"] {
-  background-color: #eaf7d6 !important;
+td.course-cell[data-manaba-ext-today="true"],
+html:not([data-manaba-ext-theme="dark"]) table.stdlist:has(th.top.day) tr :is(td.course-cell, td:has(.courselistweekly-c, .courselistweekly-r))[data-manaba-ext-today="true"],
+html:not([data-manaba-ext-theme="dark"]) table.stdlist:has(th.top.day) tr:hover :is(td.course-cell, td:has(.courselistweekly-c, .courselistweekly-r))[data-manaba-ext-today="true"],
+html:not([data-manaba-ext-theme="dark"]) table.stdlist:has(th.top.day) tr.hilitecolor :is(td.course-cell, td:has(.courselistweekly-c, .courselistweekly-r))[data-manaba-ext-today="true"] {
+  background-color: #e5f5cb !important;
   outline: none !important;
+  transition: background-color 0.12s ease;
+}
+
+html:not([data-manaba-ext-theme="dark"]) table.stdlist:has(th.top.day) tr:hover :is(td.course-cell, td:has(.courselistweekly-c, .courselistweekly-r))[data-manaba-ext-today="true"]:hover {
+  background-color: #daf0b8 !important;
 }
 
 /* ライトテーマ時は manaba-ext の検索入力・ボタンを確実に白ベースにする（ページに旧CSSが残っても保護） */
@@ -1643,15 +1677,13 @@ html[data-manaba-ext-theme="dark"] table.stdlist td.period {
   font-weight: 600;
 }
 
-html[data-manaba-ext-theme="dark"] table.stdlist td.course,
 html[data-manaba-ext-theme="dark"] table.stdlist td.course-cell,
-html[data-manaba-ext-theme="dark"] .course-cellcolor table.stdlist td.course-cell,
-html[data-manaba-ext-theme="dark"] .course-cellcolor .upcomingcourselist table.stdlist td.course-cell,
-html[data-manaba-ext-theme="dark"] .course-cellcolor .pastcourselist table.stdlist td.course-cell {
-  background-color: #172336 !important;
+html[data-manaba-ext-theme="dark"] :where(.course-cellcolor, .course-cellcolor .upcomingcourselist, .course-cellcolor .pastcourselist) table.stdlist td.course-cell {
+  background-color: #19273d !important;
 }
 
 html[data-manaba-ext-theme="dark"] .courselistweekly-c,
+html[data-manaba-ext-theme="dark"] .courselistweekly-r,
 html[data-manaba-ext-theme="dark"] .courselistweekly-nonborder {
   background-color: transparent !important;
   color: #e2e8f0 !important;
@@ -1677,21 +1709,11 @@ html[data-manaba-ext-theme="dark"] table.stdlist tr.row1 {
   background-color: #162032 !important;
 }
 
-/* 今日の曜日列ハイライト（ダークテーマ・上品なティント） */
+/* 今日の曜日列ヘッダー（ダークテーマ・上品なティント。セル側は後続の週間時間割ブロックで統合） */
 html[data-manaba-ext-theme="dark"] th.top.day[data-manaba-ext-today="true"] {
-  background-color: #1c352d !important;
+  background-color: #1c3830 !important;
   color: #86efac !important;
   box-shadow: inset 0 -2px 0 #4ade80;
-  outline: none !important;
-}
-
-html[data-manaba-ext-theme="dark"] td[data-manaba-ext-today="true"] {
-  background-color: #132522 !important;
-  outline: none !important;
-}
-
-html[data-manaba-ext-theme="dark"] td.course-cell[data-manaba-ext-today="true"] {
-  background-color: #1a332d !important;
   outline: none !important;
 }
 
@@ -1798,12 +1820,12 @@ html[data-manaba-ext-theme="dark"] .stdlist tr.attend-hiliterow td,
 html[data-manaba-ext-theme="dark"] tr.hilite2,
 html[data-manaba-ext-theme="dark"] tr.hilite2 td,
 html[data-manaba-ext-theme="dark"] .hiliteaslink,
-html[data-manaba-ext-theme="dark"] body table.stdlist tr.row:hover,
-html[data-manaba-ext-theme="dark"] body table.stdlist tr.row0:hover,
-html[data-manaba-ext-theme="dark"] body table.stdlist tr.row1:hover,
-html[data-manaba-ext-theme="dark"] body table.stdlist tr.row:hover td,
-html[data-manaba-ext-theme="dark"] body table.stdlist tr.row0:hover td,
-html[data-manaba-ext-theme="dark"] body table.stdlist tr.row1:hover td,
+html[data-manaba-ext-theme="dark"] body table.stdlist:not(.table-nohover):not(:has(th.top.day)) tr.row:hover,
+html[data-manaba-ext-theme="dark"] body table.stdlist:not(.table-nohover):not(:has(th.top.day)) tr.row0:hover,
+html[data-manaba-ext-theme="dark"] body table.stdlist:not(.table-nohover):not(:has(th.top.day)) tr.row1:hover,
+html[data-manaba-ext-theme="dark"] body table.stdlist:not(.table-nohover):not(:has(th.top.day)) tr.row:hover td,
+html[data-manaba-ext-theme="dark"] body table.stdlist:not(.table-nohover):not(:has(th.top.day)) tr.row0:hover td,
+html[data-manaba-ext-theme="dark"] body table.stdlist:not(.table-nohover):not(:has(th.top.day)) tr.row1:hover td,
 html[data-manaba-ext-theme="dark"] body table.stdlist-reportV2 tr.row:hover,
 html[data-manaba-ext-theme="dark"] body table.stdlist-reportV2 tr.row0:hover,
 html[data-manaba-ext-theme="dark"] body table.stdlist-reportV2 tr.row1:hover,
@@ -1832,37 +1854,86 @@ html[data-manaba-ext-theme="dark"] body .pulldown-menu ul ul div:hover {
   background-color: #1e2f47 !important;
 }
 
-/* 週間時間割・table-nohover のセル単位ホバー */
+/* 週間時間割・table-nohover のセル単位ホバー（行ホバーや hilitecolor の波及を遮断し、今日の列を常時保持） */
 html[data-manaba-ext-theme="dark"] body table.table-nohover tr.row:hover,
 html[data-manaba-ext-theme="dark"] body table.table-nohover tr.row0:hover,
-html[data-manaba-ext-theme="dark"] body table.table-nohover tr.row1:hover,
-html[data-manaba-ext-theme="dark"] body [id="courselistweekly"] table.stdlist tr.row0:hover td,
-html[data-manaba-ext-theme="dark"] body [id="courselistweekly"] table.stdlist tr.row1:hover td {
+html[data-manaba-ext-theme="dark"] body table.table-nohover tr.row:hover td,
+html[data-manaba-ext-theme="dark"] body table.table-nohover tr.row0:hover td {
   background-color: #111927 !important;
 }
 
-html[data-manaba-ext-theme="dark"] body [id="courselistweekly"] table.stdlist tr:hover td.period {
+html[data-manaba-ext-theme="dark"] body table.table-nohover tr.row1:hover,
+html[data-manaba-ext-theme="dark"] body table.table-nohover tr.row1:hover td {
   background-color: #162032 !important;
 }
 
-html[data-manaba-ext-theme="dark"] body [id="courselistweekly"] table.stdlist tr:hover td.course-cell {
-  background-color: #172336 !important;
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) :is(.courselistweekly-c, .courselistweekly-r, .courselistweekly-nonborder) {
+  background-color: transparent !important;
+  color: #e2e8f0 !important;
+  border-color: transparent !important;
 }
 
-html[data-manaba-ext-theme="dark"] body [id="courselistweekly"] table.stdlist tr:hover td.course-cell:hover {
-  background-color: #213450 !important;
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr td {
+  background-color: #111927 !important;
 }
 
-html[data-manaba-ext-theme="dark"] body [id="courselistweekly"] table.stdlist tr:hover td[data-manaba-ext-today="true"] {
-  background-color: #132522 !important;
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr:hover td,
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr.hilitecolor td,
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr td.hilitecolor,
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr:hover td:hover {
+  background-color: #111927 !important;
 }
 
-html[data-manaba-ext-theme="dark"] body [id="courselistweekly"] table.stdlist tr:hover td.course-cell[data-manaba-ext-today="true"] {
-  background-color: #1a332d !important;
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr td.period {
+  background-color: #162032 !important;
 }
 
-html[data-manaba-ext-theme="dark"] body [id="courselistweekly"] table.stdlist tr:hover td.course-cell[data-manaba-ext-today="true"]:hover {
-  background-color: #214038 !important;
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr:hover td.period,
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr.hilitecolor td.period,
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr:hover td.period:hover {
+  background-color: #162032 !important;
+}
+
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr :is(td.course-cell, td:has(.courselistweekly-c, .courselistweekly-r)) {
+  background-color: #19273d !important;
+  transition: background-color 0.12s ease;
+}
+
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr:hover :is(td.course-cell, td:has(.courselistweekly-c, .courselistweekly-r)),
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr.hilitecolor :is(td.course-cell, td:has(.courselistweekly-c, .courselistweekly-r)) {
+  background-color: #19273d !important;
+}
+
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr:hover :is(td.course-cell, td:has(.courselistweekly-c, .courselistweekly-r)):hover {
+  background-color: #233754 !important;
+}
+
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr td[data-manaba-ext-today="true"] {
+  background-color: #132924 !important;
+  outline: none !important;
+}
+
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr:hover td[data-manaba-ext-today="true"],
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr.hilitecolor td[data-manaba-ext-today="true"],
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr td.hilitecolor[data-manaba-ext-today="true"],
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr:hover td[data-manaba-ext-today="true"]:hover {
+  background-color: #132924 !important;
+  outline: none !important;
+}
+
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr :is(td.course-cell, td:has(.courselistweekly-c, .courselistweekly-r))[data-manaba-ext-today="true"] {
+  background-color: #1c3831 !important;
+  outline: none !important;
+}
+
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr:hover :is(td.course-cell, td:has(.courselistweekly-c, .courselistweekly-r))[data-manaba-ext-today="true"],
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr.hilitecolor :is(td.course-cell, td:has(.courselistweekly-c, .courselistweekly-r))[data-manaba-ext-today="true"] {
+  background-color: #1c3831 !important;
+  outline: none !important;
+}
+
+html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr:hover :is(td.course-cell, td:has(.courselistweekly-c, .courselistweekly-r))[data-manaba-ext-today="true"]:hover {
+  background-color: #24483f !important;
 }
 
 html[data-manaba-ext-theme="dark"] input[type="submit"]:hover,
