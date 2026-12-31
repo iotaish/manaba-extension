@@ -677,3 +677,566 @@ Deno.test("content.css: #id セレクタを含まない（静的検証）", asyn
     "content.css に prefers-color-scheme: dark を直接記述しないこと",
   );
 });
+
+/* ---------------------------------------------------------------------------
+ * 時間割ホバー・今日の列優先度・デザイン改善の回帰検証（簡易 CSS カスケードシミュレータ）
+ * ------------------------------------------------------------------------- */
+
+function splitTopLevel(input, delimiter) {
+  const parts = [];
+  let depthParen = 0;
+  let depthBracket = 0;
+  let quote = "";
+  let start = 0;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < input.length) i++;
+      else if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "(") depthParen++;
+    else if (ch === ")" && depthParen > 0) depthParen--;
+    else if (ch === "[") depthBracket++;
+    else if (ch === "]" && depthBracket > 0) depthBracket--;
+    else if (depthParen === 0 && depthBracket === 0 && ch === delimiter) {
+      parts.push(input.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  const tail = input.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function tokenizeComplexSelector(selector) {
+  const tokens = [];
+  let depthParen = 0;
+  let depthBracket = 0;
+  let quote = "";
+  let buf = "";
+  const flush = () => {
+    const trimmed = buf.trim();
+    if (trimmed) tokens.push({ type: "compound", value: trimmed });
+    buf = "";
+  };
+  for (let i = 0; i < selector.length; i++) {
+    const ch = selector[i];
+    if (quote) {
+      buf += ch;
+      if (ch === "\\" && i + 1 < selector.length) buf += selector[++i];
+      else if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      buf += ch;
+    } else if (ch === "(") {
+      depthParen++;
+      buf += ch;
+    } else if (ch === ")" && depthParen > 0) {
+      depthParen--;
+      buf += ch;
+    } else if (ch === "[") {
+      depthBracket++;
+      buf += ch;
+    } else if (ch === "]" && depthBracket > 0) {
+      depthBracket--;
+      buf += ch;
+    } else if (depthParen === 0 && depthBracket === 0 && ch === ">") {
+      flush();
+      tokens.push({ type: "combinator", value: ">" });
+    } else if (depthParen === 0 && depthBracket === 0 && /\s/.test(ch)) {
+      flush();
+      if (tokens.length > 0 && tokens[tokens.length - 1].type === "compound") {
+        tokens.push({ type: "combinator", value: " " });
+      }
+    } else {
+      buf += ch;
+    }
+  }
+  flush();
+  while (tokens.length > 0 && tokens[tokens.length - 1].type === "combinator") {
+    tokens.pop();
+  }
+  return tokens;
+}
+
+function parseSimpleSelectors(compound) {
+  const parts = [];
+  let i = 0;
+  while (i < compound.length) {
+    const ch = compound[i];
+    if (ch === "[") {
+      let j = i + 1;
+      let quote = "";
+      while (j < compound.length) {
+        const c = compound[j];
+        if (quote) {
+          if (c === "\\" && j + 1 < compound.length) j++;
+          else if (c === quote) quote = "";
+        } else if (c === '"' || c === "'") quote = c;
+        else if (c === "]") break;
+        j++;
+      }
+      parts.push({ type: "attr", raw: compound.slice(i, j + 1) });
+      i = j + 1;
+    } else if (ch === ":") {
+      if (compound[i + 1] === ":") {
+        let j = i + 2;
+        while (j < compound.length && /[\w-]/.test(compound[j])) j++;
+        parts.push({ type: "pseudo-element", name: compound.slice(i + 2, j) });
+        i = j;
+      } else {
+        let j = i + 1;
+        while (j < compound.length && /[\w-]/.test(compound[j])) j++;
+        const name = compound.slice(i + 1, j);
+        if (compound[j] === "(") {
+          let depth = 1;
+          let k = j + 1;
+          let quote = "";
+          while (k < compound.length && depth > 0) {
+            const c = compound[k];
+            if (quote) {
+              if (c === "\\" && k + 1 < compound.length) k++;
+              else if (c === quote) quote = "";
+            } else if (c === '"' || c === "'") quote = c;
+            else if (c === "(") depth++;
+            else if (c === ")") depth--;
+            k++;
+          }
+          parts.push({ type: "pseudo-fn", name, arg: compound.slice(j + 1, k - 1).trim() });
+          i = k;
+        } else {
+          parts.push({ type: "pseudo-class", name });
+          i = j;
+        }
+      }
+    } else if (ch === ".") {
+      let j = i + 1;
+      while (j < compound.length && /[\w-]/.test(compound[j])) j++;
+      parts.push({ type: "class", name: compound.slice(i + 1, j) });
+      i = j;
+    } else if (ch === "#") {
+      let j = i + 1;
+      while (j < compound.length && /[\w-]/.test(compound[j])) j++;
+      parts.push({ type: "id", name: compound.slice(i + 1, j) });
+      i = j;
+    } else if (ch === "*") {
+      parts.push({ type: "universal" });
+      i++;
+    } else {
+      let j = i;
+      while (j < compound.length && /[\w-]/.test(compound[j])) j++;
+      if (j === i) return null;
+      parts.push({ type: "tag", name: compound.slice(i, j).toLowerCase() });
+      i = j;
+    }
+  }
+  return parts;
+}
+
+function compareSpecificity(left, right) {
+  for (let i = 0; i < 3; i++) {
+    if (left[i] !== right[i]) return left[i] - right[i];
+  }
+  return 0;
+}
+
+function addSpecificity(target, delta) {
+  target[0] += delta[0];
+  target[1] += delta[1];
+  target[2] += delta[2];
+}
+
+function computeSelectorSpecificity(selector) {
+  const cleaned = selector.replace(/^[>+~]\s*/, "");
+  const tokens = tokenizeComplexSelector(cleaned);
+  const spec = [0, 0, 0];
+  for (const token of tokens) {
+    if (token.type !== "compound") continue;
+    const simples = parseSimpleSelectors(token.value);
+    if (!simples) return null;
+    for (const simple of simples) {
+      if (simple.type === "id") spec[0] += 1;
+      else if (
+        simple.type === "class" || simple.type === "attr" || simple.type === "pseudo-class"
+      ) {
+        spec[1] += 1;
+      } else if (simple.type === "tag" || simple.type === "pseudo-element") {
+        spec[2] += 1;
+      } else if (simple.type === "pseudo-fn") {
+        if (simple.name === "where") continue;
+        if (simple.name === "is" || simple.name === "has" || simple.name === "not") {
+          let maxArg = [0, 0, 0];
+          for (const arg of splitTopLevel(simple.arg, ",")) {
+            const argSpec = computeSelectorSpecificity(arg);
+            if (argSpec && compareSpecificity(argSpec, maxArg) > 0) maxArg = argSpec;
+          }
+          addSpecificity(spec, maxArg);
+        } else {
+          spec[1] += 1;
+        }
+      }
+    }
+  }
+  return spec;
+}
+
+function makeCssNode(tag, { classes = [], attrs = {}, pseudos = [], children = [] } = {}) {
+  const node = {
+    tag: tag.toLowerCase(),
+    classes: new Set(classes),
+    attrs: { ...attrs },
+    pseudos: new Set(pseudos),
+    parent: null,
+    children: [],
+  };
+  for (const child of children) {
+    child.parent = node;
+    node.children.push(child);
+  }
+  return node;
+}
+
+function collectDescendants(node, out = []) {
+  for (const child of node.children) {
+    out.push(child);
+    collectDescendants(child, out);
+  }
+  return out;
+}
+
+function matchesAttrRaw(node, raw) {
+  const inner = raw.slice(1, -1).trim();
+  const match = inner.match(/^([\w-]+)(?:([*|^$]?=)(?:"([^"]*)"|'([^']*)'|([^\]"']+)))?$/);
+  if (!match) return false;
+  const [, name, op, dq, sq, bare] = match;
+  if (!(name in node.attrs)) return false;
+  if (!op) return true;
+  const actual = node.attrs[name];
+  const expected = dq ?? sq ?? bare ?? "";
+  if (op === "=") return actual === expected;
+  if (op === "*=") return actual.includes(expected);
+  if (op === "^=") return actual.startsWith(expected);
+  if (op === "$=") return actual.endsWith(expected);
+  return false;
+}
+
+function matchesCompoundNode(node, compound) {
+  const simples = parseSimpleSelectors(compound);
+  if (!simples) return false;
+  for (const simple of simples) {
+    if (simple.type === "universal") continue;
+    if (simple.type === "tag" && node.tag !== simple.name) return false;
+    if (simple.type === "class" && !node.classes.has(simple.name)) return false;
+    if (simple.type === "attr" && !matchesAttrRaw(node, simple.raw)) return false;
+    if (simple.type === "pseudo-class" && !node.pseudos.has(simple.name)) return false;
+    if (simple.type === "pseudo-element") return false;
+    if (simple.type === "pseudo-fn") {
+      const args = splitTopLevel(simple.arg, ",");
+      if (simple.name === "is" || simple.name === "where") {
+        if (!args.some((arg) => matchesComplexNode(node, arg))) return false;
+      } else if (simple.name === "not") {
+        if (args.some((arg) => matchesComplexNode(node, arg))) return false;
+      } else if (simple.name === "has") {
+        const matched = args.some((arg) => {
+          if (arg.startsWith(">")) {
+            const rest = arg.slice(1).trim();
+            return node.children.some((child) => matchesComplexNode(child, rest));
+          }
+          return collectDescendants(node).some((desc) => matchesComplexNode(desc, arg));
+        });
+        if (!matched) return false;
+      } else {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function matchesComplexNode(node, selector) {
+  const tokens = tokenizeComplexSelector(selector);
+  if (tokens.length === 0) return false;
+  const matchAt = (current, index) => {
+    const token = tokens[index];
+    if (!current || token.type !== "compound" || !matchesCompoundNode(current, token.value)) {
+      return false;
+    }
+    if (index === 0) return true;
+    const combinator = tokens[index - 1].value;
+    if (combinator === ">") {
+      return matchAt(current.parent, index - 2);
+    }
+    let ancestor = current.parent;
+    while (ancestor) {
+      if (matchAt(ancestor, index - 2)) return true;
+      ancestor = ancestor.parent;
+    }
+    return false;
+  };
+  return matchAt(node, tokens.length - 1);
+}
+
+function parseTopLevelCssRules(css) {
+  const source = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = [];
+  let i = 0;
+  let order = 0;
+  while (i < source.length) {
+    while (i < source.length && /\s/.test(source[i])) i++;
+    if (i >= source.length) break;
+    const braceStart = source.indexOf("{", i);
+    if (braceStart < 0) break;
+    const prelude = source.slice(i, braceStart).trim();
+    let depth = 1;
+    let j = braceStart + 1;
+    while (j < source.length && depth > 0) {
+      if (source[j] === "{") depth++;
+      else if (source[j] === "}") depth--;
+      j++;
+    }
+    const body = source.slice(braceStart + 1, j - 1);
+    i = j;
+    if (prelude.startsWith("@")) continue;
+    const declarations = {};
+    for (const part of body.split(";")) {
+      const colon = part.indexOf(":");
+      if (colon < 0) continue;
+      const prop = part.slice(0, colon).trim().toLowerCase();
+      let value = part.slice(colon + 1).trim();
+      const important = /!important$/i.test(value);
+      if (important) value = value.replace(/\s*!important$/i, "").trim();
+      declarations[prop] = { value: value.toLowerCase(), important };
+    }
+    for (const selector of splitTopLevel(prelude, ",")) {
+      const specificity = computeSelectorSpecificity(selector);
+      if (specificity) rules.push({ selector, specificity, order: order++, declarations });
+    }
+  }
+  return rules;
+}
+
+function resolveBackgroundColor(rules, targetNode) {
+  let winner = null;
+  for (const rule of rules) {
+    const decl = rule.declarations["background-color"];
+    if (!decl) continue;
+    if (!matchesComplexNode(targetNode, rule.selector)) continue;
+    if (!winner) {
+      winner = {
+        value: decl.value,
+        important: decl.important,
+        spec: rule.specificity,
+        order: rule.order,
+      };
+      continue;
+    }
+    if (decl.important !== winner.important) {
+      if (decl.important) {
+        winner = {
+          value: decl.value,
+          important: decl.important,
+          spec: rule.specificity,
+          order: rule.order,
+        };
+      }
+      continue;
+    }
+    const specDiff = compareSpecificity(rule.specificity, winner.spec);
+    if (specDiff > 0 || (specDiff === 0 && rule.order >= winner.order)) {
+      winner = {
+        value: decl.value,
+        important: decl.important,
+        spec: rule.specificity,
+        order: rule.order,
+      };
+    }
+  }
+  return winner?.value ?? null;
+}
+
+function buildWeeklyCellFixture(
+  {
+    rowClasses = [],
+    rowPseudos = [],
+    cellClasses = [],
+    cellAttrs = {},
+    cellPseudos = [],
+    hasCourseDiv = false,
+  },
+) {
+  const cell = makeCssNode("td", {
+    classes: cellClasses,
+    attrs: cellAttrs,
+    pseudos: cellPseudos,
+    children: hasCourseDiv ? [makeCssNode("div", { classes: ["courselistweekly-c"] })] : [],
+  });
+  const headerRow = makeCssNode("tr", {
+    children: [makeCssNode("th", { classes: ["top", "day"] })],
+  });
+  const dataRow = makeCssNode("tr", { classes: rowClasses, pseudos: rowPseudos, children: [cell] });
+  const table = makeCssNode("table", { classes: ["stdlist"], children: [headerRow, dataRow] });
+  const past = makeCssNode("div", { classes: ["pastcourselist"], children: [table] });
+  const colorWrap = makeCssNode("div", { classes: ["course-cellcolor"], children: [past] });
+  const body = makeCssNode("body", { children: [colorWrap] });
+  makeCssNode("html", { attrs: { "data-manaba-ext-theme": "dark" }, children: [body] });
+  return cell;
+}
+
+Deno.test("content.css: 週間時間割のホバーと今日の列ハイライトが全状態で意図通り解決される", async () => {
+  const css = await Deno.readTextFile(
+    new URL("../source_code/content/content.css", import.meta.url),
+  );
+  const rules = parseTopLevelCssRules(css);
+
+  // 構造上の不変条件
+  assert.ok(
+    css.includes("table.stdlist:not(.table-nohover):not(:has(th.top.day)) tr.row0:hover td"),
+    "通常の table.stdlist 行ホバーから table-nohover と週間時間割を除外すること",
+  );
+  assert.ok(
+    css.includes('html[data-manaba-ext-theme="dark"] body table.table-nohover tr.row0:hover td'),
+    "table.table-nohover のリセットに td も含めること",
+  );
+  assert.ok(
+    !css.includes('[id="courselistweekly"]'),
+    '週間時間割スタイルは [id="courselistweekly"] に依存せず table.stdlist:has(th.top.day) を使うこと',
+  );
+  assert.ok(
+    css.includes("background-color: #f3f9eb !important;"),
+    "ライトモードの今日の空きマスは透過 rgba ではなく不透明色を使うこと",
+  );
+  const lightTodayMatch = css.match(/\ntd\[data-manaba-ext-today="true"\][\s\S]*?\{([^}]*)\}/);
+  assert.ok(lightTodayMatch && !lightTodayMatch[1].includes("rgba("));
+
+  // ダークモード カスケード検証（.course-cellcolor .pastcourselist table.stdlist 内の最悪ケース）
+  const rowStates = [
+    ["通常時", {}, []],
+    ["tr.row0:hover", { rowClasses: ["row0"], rowPseudos: ["hover"] }],
+    ["tr.row1:hover", { rowClasses: ["row1"], rowPseudos: ["hover"] }],
+    ["tr.hilitecolor", { rowClasses: ["hilitecolor"] }],
+  ];
+
+  // 今日の空きマス: どの行状態・直接ホバーでも #132924
+  for (const [label, row] of rowStates) {
+    const cell = buildWeeklyCellFixture({
+      ...row,
+      cellClasses: ["course"],
+      cellAttrs: { "data-manaba-ext-today": "true" },
+    });
+    assert.equal(resolveBackgroundColor(rules, cell), "#132924", `今日の空きマス (${label})`);
+  }
+  assert.equal(
+    resolveBackgroundColor(
+      rules,
+      buildWeeklyCellFixture({
+        rowClasses: ["row0"],
+        rowPseudos: ["hover"],
+        cellClasses: ["course"],
+        cellAttrs: { "data-manaba-ext-today": "true" },
+        cellPseudos: ["hover"],
+      }),
+    ),
+    "#132924",
+    "今日の空きマス (直接ホバー)",
+  );
+
+  // 今日の授業マス: 通常・別マスホバー・hilitecolor では #1c3831、直接ホバーのみ #24483f
+  for (const [label, row] of rowStates) {
+    const cell = buildWeeklyCellFixture({
+      ...row,
+      cellClasses: ["course", "course-cell"],
+      cellAttrs: { "data-manaba-ext-today": "true" },
+      hasCourseDiv: true,
+    });
+    assert.equal(resolveBackgroundColor(rules, cell), "#1c3831", `今日の授業マス (${label})`);
+  }
+  assert.equal(
+    resolveBackgroundColor(
+      rules,
+      buildWeeklyCellFixture({
+        rowClasses: ["row0"],
+        rowPseudos: ["hover"],
+        cellClasses: ["course", "course-cell"],
+        cellAttrs: { "data-manaba-ext-today": "true" },
+        cellPseudos: ["hover"],
+        hasCourseDiv: true,
+      }),
+    ),
+    "#24483f",
+    "今日の授業マス (直接ホバー)",
+  );
+
+  // 別曜日の空きマス: どの行状態・直接ホバーでも #111927（授業マス #19273d と明確に区別）
+  for (const [label, row] of rowStates) {
+    const cell = buildWeeklyCellFixture({ ...row, cellClasses: ["course"] });
+    assert.equal(resolveBackgroundColor(rules, cell), "#111927", `通常空きマス (${label})`);
+  }
+  assert.equal(
+    resolveBackgroundColor(
+      rules,
+      buildWeeklyCellFixture({
+        rowClasses: ["row0"],
+        rowPseudos: ["hover"],
+        cellClasses: ["course"],
+        cellPseudos: ["hover"],
+      }),
+    ),
+    "#111927",
+    "通常空きマス (直接ホバー)",
+  );
+
+  // 別曜日の授業マス: 通常・他マスホバー・hilitecolor では #19273d、直接ホバーのみ #233754
+  for (const [label, row] of rowStates) {
+    const cell = buildWeeklyCellFixture({
+      ...row,
+      cellClasses: ["course", "course-cell"],
+      hasCourseDiv: true,
+    });
+    assert.equal(resolveBackgroundColor(rules, cell), "#19273d", `通常授業マス (${label})`);
+  }
+  assert.equal(
+    resolveBackgroundColor(
+      rules,
+      buildWeeklyCellFixture({
+        rowClasses: ["row0"],
+        rowPseudos: ["hover"],
+        cellClasses: ["course", "course-cell"],
+        cellPseudos: ["hover"],
+        hasCourseDiv: true,
+      }),
+    ),
+    "#233754",
+    "通常授業マス (直接ホバー)",
+  );
+
+  // 時限列: 通常・行ホバーともに #162032
+  for (const [label, row] of rowStates) {
+    const cell = buildWeeklyCellFixture({ ...row, cellClasses: ["period"] });
+    assert.equal(resolveBackgroundColor(rules, cell), "#162032", `時限列 (${label})`);
+  }
+});
+
+Deno.test("content.css: 追加デザイン改善ルールが存在する", async () => {
+  const css = await Deno.readTextFile(
+    new URL("../source_code/content/content.css", import.meta.url),
+  );
+  for (
+    const snippet of [
+      'html[data-manaba-ext-theme="dark"] .courselistweekly-r',
+      'html[data-manaba-ext-theme="dark"] .eventlist td',
+      'html[data-manaba-ext-theme="dark"] .manaba-ext-dialog-warnings',
+      'html[data-manaba-ext-theme="dark"] .manaba-ext-dialog-actions > button[value="confirm"]',
+      'html[data-manaba-ext-theme="dark"] .manaba-ext-unread-count',
+      'html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr td:has(> [data-manaba-ext-filter-match="match"])',
+      ".myassignments-title > .manaba-ext-deadline-badge",
+      'html:not([data-manaba-ext-theme="dark"]) .manaba-ext-ics-button:hover',
+      "@media (prefers-reduced-motion: reduce)",
+    ]
+  ) {
+    assert.ok(css.includes(snippet), `必要なデザインルールが不足: ${snippet}`);
+  }
+});
