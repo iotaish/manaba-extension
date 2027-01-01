@@ -7,7 +7,6 @@
       "!node_modules",
       "!vendor",
       "!src/vendor",
-      "!source_code/vendor",
       "!bun.lock"
     ]
   },

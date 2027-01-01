@@ -72,10 +72,7 @@
       "form"
     ],
     "deleteControlKeywords": ["削除", "delete", "remove", "del"],
-    "downloadLinkSelectors": [
-      "a[href]",
-      "a[download]"
-    ],
+    "downloadLinkSelectors": ["a[href]", "a[download]"],
     "keyFileExtension": ".key",
     "pdfFileExtension": ".pdf"
   },
