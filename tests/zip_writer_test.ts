@@ -1,19 +1,16 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
+import { ZipReader } from "../src/shared/zip_reader.ts";
+import { ZipWriter } from "../src/shared/zip_writer.ts";
 
-globalThis.__MANABA_EXT_TEST__ = true;
-await import("../source_code/shared/zip_reader.js");
-await import("../source_code/shared/zip_writer.js");
-
-const { ZipReader, ZipWriter } = globalThis.ManabaExt;
-
-Deno.test("ZipWriter.crc32: IEEE 802.3 の既知の検査値と一致する", () => {
+test("ZipWriter.crc32: IEEE 802.3 の既知の検査値と一致する", () => {
   const encoder = new TextEncoder();
   // CRC-32("123456789") = 0xCBF43926（規格上のチェック値）
   assert.equal(ZipWriter.crc32(encoder.encode("123456789")), 0xcbf43926);
   assert.equal(ZipWriter.crc32(new Uint8Array(0)), 0);
 });
 
-Deno.test("ZipWriter.sanitizeEntryName: パストラバーサル・先頭スラッシュ・バックスラッシュ・制御文字を除去する", () => {
+test("ZipWriter.sanitizeEntryName: パストラバーサル・先頭スラッシュ・バックスラッシュ・制御文字を除去する", () => {
   assert.equal(ZipWriter.sanitizeEntryName("../etc/passwd"), "etc/passwd");
   assert.equal(ZipWriter.sanitizeEntryName("../../secret.txt"), "secret.txt");
   assert.equal(ZipWriter.sanitizeEntryName("/absolute/path.txt"), "absolute/path.txt");
@@ -24,8 +21,8 @@ Deno.test("ZipWriter.sanitizeEntryName: パストラバーサル・先頭スラ�
   assert.equal(ZipWriter.sanitizeEntryName("第1回/資料 一覧.txt"), "第1回/資料 一覧.txt");
 });
 
-Deno.test("ZipWriter.deduplicateName: 重複時に連番を付与して一意化する", () => {
-  const used = new Set();
+test("ZipWriter.deduplicateName: 重複時に連番を付与して一意化する", () => {
+  const used = new Set<string>();
   assert.equal(ZipWriter.deduplicateName("file.txt", used), "file.txt");
   assert.equal(ZipWriter.deduplicateName("file.txt", used), "file (2).txt");
   assert.equal(ZipWriter.deduplicateName("file.txt", used), "file (3).txt");
@@ -37,7 +34,7 @@ Deno.test("ZipWriter.deduplicateName: 重複時に連番を付与して一意化
   assert.equal(ZipWriter.deduplicateName(".hidden", used), ".hidden (2)");
 });
 
-Deno.test("ZipWriter.build: 既存 ZipReader でラウンドトリップ展開がバイト完全一致する（Stored / Deflate / 日本語名）", async () => {
+test("ZipWriter.build: 既存 ZipReader でラウンドトリップ展開がバイト完全一致する（Stored / Deflate / 日本語名）", async () => {
   const encoder = new TextEncoder();
   const repetitive = encoder.encode("manaba-extension zip roundtrip\n".repeat(200));
   const tiny = new Uint8Array([1, 2, 3]);
@@ -60,15 +57,15 @@ Deno.test("ZipWriter.build: 既存 ZipReader でラウンドトリップ展開�
 
   // 繰り返しデータは Deflate、小さいデータは Stored が採用されること
   const byName = new Map(entries.map((entry) => [entry.name, entry]));
-  assert.equal(byName.get("repetitive.log").compressionMethod, 8);
-  assert.equal(byName.get("tiny.bin").compressionMethod, 0);
+  assert.equal(byName.get("repetitive.log")?.compressionMethod, 8);
+  assert.equal(byName.get("tiny.bin")?.compressionMethod, 0);
 
   assert.deepEqual(await reader.readEntry("第1回/資料 一覧.txt"), japanese);
   assert.deepEqual(await reader.readEntry("repetitive.log"), repetitive);
   assert.deepEqual(await reader.readEntry("tiny.bin"), tiny);
 });
 
-Deno.test("ZipWriter.build: compress:false では全エントリが Stored になる", async () => {
+test("ZipWriter.build: compress:false では全エントリが Stored になる", async () => {
   const encoder = new TextEncoder();
   const data = encoder.encode("compressible ".repeat(100));
   const archive = await ZipWriter.build([{ name: "a.txt", data }], { compress: false });
@@ -77,7 +74,7 @@ Deno.test("ZipWriter.build: compress:false では全エントリが Stored に�
   assert.deepEqual(await reader.readEntry("a.txt"), data);
 });
 
-Deno.test("ZipWriter.build: 危険なエントリ名の無害化と重複名の自動リネームが ZIP 内に反映される", async () => {
+test("ZipWriter.build: 危険なエントリ名の無害化と重複名の自動リネームが ZIP 内に反映される", async () => {
   const encoder = new TextEncoder();
   const archive = await ZipWriter.build([
     { name: "../../evil.txt", data: encoder.encode("one") },

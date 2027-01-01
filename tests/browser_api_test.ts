@@ -1,9 +1,14 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-import "../source_code/shared/browser_api.js";
+import { BrowserApi } from "../src/shared/browser_api.ts";
+import type { RawWebExtensionApi } from "../src/types/webextension.ts";
 
-const { BrowserApi } = globalThis.ManabaExt;
+interface MockedGlobals {
+  browser: RawWebExtensionApi | undefined;
+  chrome: RawWebExtensionApi | undefined;
+}
 
-function withMockedGlobals({ browser, chrome }, fn) {
+function withMockedGlobals<T>({ browser, chrome }: MockedGlobals, fn: () => T): T {
   const origBrowser = globalThis.browser;
   const origChrome = globalThis.chrome;
   globalThis.browser = browser;
@@ -16,7 +21,10 @@ function withMockedGlobals({ browser, chrome }, fn) {
   }
 }
 
-async function withMockedGlobalsAsync({ browser, chrome }, fn) {
+async function withMockedGlobalsAsync<T>(
+  { browser, chrome }: MockedGlobals,
+  fn: () => Promise<T>,
+): Promise<T> {
   const origBrowser = globalThis.browser;
   const origChrome = globalThis.chrome;
   globalThis.browser = browser;
@@ -29,7 +37,7 @@ async function withMockedGlobalsAsync({ browser, chrome }, fn) {
   }
 }
 
-Deno.test("BrowserApi.isFirefoxNative: 背景ページ・コンテンツスクリプト相当と非Firefox環境を正しく判定する", () => {
+test("BrowserApi.isFirefoxNative: 背景ページ・コンテンツスクリプト相当と非Firefox環境を正しく判定する", () => {
   // Firefox 背景ページ / ポップアップ相当（getBrowserInfo のみ）
   withMockedGlobals(
     {
@@ -75,19 +83,19 @@ Deno.test("BrowserApi.isFirefoxNative: 背景ページ・コンテンツスク�
   );
 });
 
-Deno.test("BrowserApi.callApi: Firefox コンテンツスクリプト相当でコールバックを付けず Promise 経路を通す", async () => {
-  const recorded = [];
-  const browserMock = {
+test("BrowserApi.callApi: Firefox コンテンツスクリプト相当でコールバックを付けず Promise 経路を通す", async () => {
+  const recorded: Array<{ method: string; argCount: number; args: unknown[] }> = [];
+  const browserMock: RawWebExtensionApi = {
     runtime: {
       id: "manaba-extension@chibatech.ac.jp",
-      sendMessage(...args) {
+      sendMessage(...args: unknown[]) {
         recorded.push({ method: "sendMessage", argCount: args.length, args });
         return Promise.resolve({ ok: true, echo: args[0] });
       },
     },
     storage: {
       local: {
-        get(...args) {
+        get(...args: unknown[]) {
           recorded.push({ method: "storage.local.get", argCount: args.length, args });
           return Promise.resolve({ manabaExtSettings: { downloadOpenMode: "silent" } });
         },
@@ -116,9 +124,9 @@ Deno.test("BrowserApi.callApi: Firefox コンテンツスクリプト相当で�
   });
 });
 
-Deno.test("BrowserApi.callApi: Firefox ネイティブ経路の同期例外も rejected Promise として返す", async () => {
+test("BrowserApi.callApi: Firefox ネイティブ経路の同期例外も rejected Promise として返す", async () => {
   const syncError = new Error("sync boom");
-  const browserMock = {
+  const browserMock: RawWebExtensionApi = {
     runtime: {
       id: "manaba-extension@chibatech.ac.jp",
       sendMessage() {
@@ -135,12 +143,12 @@ Deno.test("BrowserApi.callApi: Firefox ネイティブ経路の同期例外も r
   });
 });
 
-Deno.test("BrowserApi.callApi: Chrome 互換経路でコールバック解決・lastError 拒否・MV3 Promise 解決を扱う", async () => {
+test("BrowserApi.callApi: Chrome 互換経路でコールバック解決・lastError 拒否・MV3 Promise 解決を扱う", async () => {
   // 1. コールバック正常解決
-  const chromeOk = {
+  const chromeOk: RawWebExtensionApi = {
     runtime: {
       sendMessage(_msg, cb) {
-        cb({ ok: true });
+        cb?.({ ok: true });
       },
     },
   };
@@ -150,11 +158,11 @@ Deno.test("BrowserApi.callApi: Chrome 互換経路でコールバック解決・
   });
 
   // 2. chrome.runtime.lastError による reject
-  const chromeErr = {
+  const chromeErr: RawWebExtensionApi = {
     runtime: {
       lastError: { message: "Receiving end does not exist" },
       sendMessage(_msg, cb) {
-        cb(undefined);
+        cb?.(undefined);
       },
     },
   };
@@ -166,7 +174,7 @@ Deno.test("BrowserApi.callApi: Chrome 互換経路でコールバック解決・
   });
 
   // 3. Promise を返す MV3 chrome.* API
-  const chromePromise = {
+  const chromePromise: RawWebExtensionApi = {
     runtime: {
       sendMessage() {
         return Promise.resolve({ ok: true, via: "promise" });

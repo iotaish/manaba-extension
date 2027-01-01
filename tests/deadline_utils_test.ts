@@ -1,14 +1,11 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-
-globalThis.__MANABA_EXT_TEST__ = true;
-await import("../source_code/shared/deadline_utils.js");
-
-const { DeadlineUtils } = globalThis.ManabaExt;
+import { DeadlineUtils } from "../src/shared/deadline_utils.ts";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 
-Deno.test("DeadlineUtils.parseDeadline: 日時あり・日付のみの文字列をローカル時刻の epoch ms に変換する", () => {
+test("DeadlineUtils.parseDeadline: 日時あり・日付のみの文字列をローカル時刻の epoch ms に変換する", () => {
   const withTime = DeadlineUtils.parseDeadline("2026-12-01 23:59");
   assert.ok(typeof withTime === "number" && Number.isFinite(withTime));
   const dt = new Date(withTime);
@@ -33,7 +30,7 @@ Deno.test("DeadlineUtils.parseDeadline: 日時あり・日付のみの文字列�
   assert.equal(embedded, withTime);
 });
 
-Deno.test("DeadlineUtils.parseDeadline: 空文字・不正日付・範囲外の月日は null を返す", () => {
+test("DeadlineUtils.parseDeadline: 空文字・不正日付・範囲外の月日は null を返す", () => {
   assert.equal(DeadlineUtils.parseDeadline(""), null);
   assert.equal(DeadlineUtils.parseDeadline("   "), null);
   assert.equal(DeadlineUtils.parseDeadline("未設定"), null);
@@ -48,88 +45,101 @@ Deno.test("DeadlineUtils.parseDeadline: 空文字・不正日付・範囲外の�
   assert.equal(DeadlineUtils.parseDeadline(undefined), null);
 });
 
-Deno.test("DeadlineUtils.formatRemaining: 非有限の締切には null を返す", () => {
-  assert.equal(DeadlineUtils.formatRemaining(NaN), null);
-  assert.equal(DeadlineUtils.formatRemaining(Infinity), null);
+test("DeadlineUtils.formatRemaining: 非有限の締切には null を返す", () => {
+  assert.equal(DeadlineUtils.formatRemaining(Number.NaN), null);
+  assert.equal(DeadlineUtils.formatRemaining(Number.POSITIVE_INFINITY), null);
   assert.equal(DeadlineUtils.formatRemaining(undefined), null);
   assert.equal(DeadlineUtils.formatRemaining(null), null);
 });
 
-Deno.test("DeadlineUtils.formatRemaining: 期限切れ (overdue) を判定する", () => {
+test("DeadlineUtils.formatRemaining: 期限切れ (overdue) を判定する", () => {
   const now = 1_700_000_000_000;
   const result = DeadlineUtils.formatRemaining(now - 1, now);
+  assert.ok(result);
   assert.equal(result.urgency, "overdue");
   assert.equal(result.label, "期限切れ");
   assert.equal(result.diffMs, -1);
 
   const longOverdue = DeadlineUtils.formatRemaining(now - 30 * DAY_MS, now);
+  assert.ok(longOverdue);
   assert.equal(longOverdue.urgency, "overdue");
   assert.equal(longOverdue.label, "期限切れ");
 });
 
-Deno.test("DeadlineUtils.formatRemaining: 24時間以内 (urgent) のラベルを判定する", () => {
+test("DeadlineUtils.formatRemaining: 24時間以内 (urgent) のラベルを判定する", () => {
   const now = 1_700_000_000_000;
 
   const hoursAndMinutes = DeadlineUtils.formatRemaining(now + 5 * HOUR_MS + 30 * 60_000, now);
+  assert.ok(hoursAndMinutes);
   assert.equal(hoursAndMinutes.urgency, "urgent");
   assert.equal(hoursAndMinutes.label, "あと5時間30分");
 
   const minutesOnly = DeadlineUtils.formatRemaining(now + 45 * 60_000, now);
+  assert.ok(minutesOnly);
   assert.equal(minutesOnly.urgency, "urgent");
   assert.equal(minutesOnly.label, "あと45分");
 
   const exactHours = DeadlineUtils.formatRemaining(now + 3 * HOUR_MS, now);
+  assert.ok(exactHours);
   assert.equal(exactHours.urgency, "urgent");
   assert.equal(exactHours.label, "あと3時間");
 
   // ちょうど24時間は urgent の境界
   const boundary = DeadlineUtils.formatRemaining(now + DAY_MS, now);
+  assert.ok(boundary);
   assert.equal(boundary.urgency, "urgent");
   assert.equal(boundary.label, "あと24時間");
 });
 
-Deno.test("DeadlineUtils.formatRemaining: 72時間以内 (soon) のラベルを判定する", () => {
+test("DeadlineUtils.formatRemaining: 72時間以内 (soon) のラベルを判定する", () => {
   const now = 1_700_000_000_000;
 
   const result = DeadlineUtils.formatRemaining(now + DAY_MS + 2 * HOUR_MS, now);
+  assert.ok(result);
   assert.equal(result.urgency, "soon");
   assert.equal(result.label, "あと1日2時間");
 
   const exactDays = DeadlineUtils.formatRemaining(now + 2 * DAY_MS, now);
+  assert.ok(exactDays);
   assert.equal(exactDays.urgency, "soon");
   assert.equal(exactDays.label, "あと2日");
 
   // ちょうど72時間は soon の境界
   const boundary = DeadlineUtils.formatRemaining(now + 3 * DAY_MS, now);
+  assert.ok(boundary);
   assert.equal(boundary.urgency, "soon");
   assert.equal(boundary.label, "あと3日");
 });
 
-Deno.test("DeadlineUtils.formatRemaining: 7日以内 (upcoming) とそれ以上 (normal) を判定する", () => {
+test("DeadlineUtils.formatRemaining: 7日以内 (upcoming) とそれ以上 (normal) を判定する", () => {
   const now = 1_700_000_000_000;
 
   const upcoming = DeadlineUtils.formatRemaining(now + 5 * DAY_MS, now);
+  assert.ok(upcoming);
   assert.equal(upcoming.urgency, "upcoming");
   assert.equal(upcoming.label, "あと5日");
 
   const boundary = DeadlineUtils.formatRemaining(now + 7 * DAY_MS, now);
+  assert.ok(boundary);
   assert.equal(boundary.urgency, "upcoming");
   assert.equal(boundary.label, "あと7日");
 
   const normal = DeadlineUtils.formatRemaining(now + 30 * DAY_MS, now);
+  assert.ok(normal);
   assert.equal(normal.urgency, "normal");
   assert.equal(normal.label, "あと30日");
 
   const justOver = DeadlineUtils.formatRemaining(now + 7 * DAY_MS + 1, now);
+  assert.ok(justOver);
   assert.equal(justOver.urgency, "normal");
 });
 
-Deno.test("DeadlineUtils.sortAssignmentsByDeadline: 締切昇順・締切なしは末尾・元配列を破壊しない", () => {
+test("DeadlineUtils.sortAssignmentsByDeadline: 締切昇順・締切なしは末尾・元配列を破壊しない", () => {
   const now = 1_700_000_000_000;
   const assignments = [
     { title: "締切なし", deadlineMs: null },
     { title: "遅い", deadlineMs: now + 5 * DAY_MS },
-    { title: "無効", deadlineMs: NaN },
+    { title: "無効", deadlineMs: Number.NaN },
     { title: "早い", deadlineMs: now + DAY_MS },
     { title: "期限切れ", deadlineMs: now - DAY_MS },
     { title: "文字列締切", deadline: "2026-12-01 23:59" },
@@ -163,7 +173,7 @@ Deno.test("DeadlineUtils.sortAssignmentsByDeadline: 締切昇順・締切なし�
   assert.deepEqual(DeadlineUtils.sortAssignmentsByDeadline(null, now), []);
 });
 
-Deno.test("DeadlineUtils.escapeIcsText: RFC 5545 のエスケープを行う", () => {
+test("DeadlineUtils.escapeIcsText: RFC 5545 のエスケープを行う", () => {
   assert.equal(DeadlineUtils.escapeIcsText("plain"), "plain");
   assert.equal(DeadlineUtils.escapeIcsText("a;b"), "a\\;b");
   assert.equal(DeadlineUtils.escapeIcsText("a,b"), "a\\,b");
@@ -174,7 +184,7 @@ Deno.test("DeadlineUtils.escapeIcsText: RFC 5545 のエスケープを行う", (
   assert.equal(DeadlineUtils.escapeIcsText(null), "");
 });
 
-Deno.test("DeadlineUtils.buildIcsContent: RFC 5545 構造 (CRLF / VEVENT / VALARM) を生成する", () => {
+test("DeadlineUtils.buildIcsContent: RFC 5545 構造 (CRLF / VEVENT / VALARM) を生成する", () => {
   const now = Date.UTC(2026, 0, 5, 3, 0, 0); // 2026-01-05T03:00:00Z
   const deadlineMs = Date.UTC(2026, 0, 8, 14, 59, 0); // 2026-01-08T14:59:00Z
   const ics = DeadlineUtils.buildIcsContent(
@@ -214,6 +224,7 @@ Deno.test("DeadlineUtils.buildIcsContent: RFC 5545 構造 (CRLF / VEVENT / VALAR
   assert.ok(lines.includes("DTEND:20260108T152900Z"));
   assert.ok(lines.includes("SUMMARY:[コースA] 課題A"));
   const description = lines.find((line) => line.startsWith("DESCRIPTION:"));
+  assert.ok(description);
   assert.ok(description.includes("コース: コースA"));
   assert.ok(description.includes("URL: https://cit.manaba.jp/ct/course_1671612_report_1001"));
   assert.ok(lines.includes("URL:https://cit.manaba.jp/ct/course_1671612_report_1001"));
@@ -227,12 +238,12 @@ Deno.test("DeadlineUtils.buildIcsContent: RFC 5545 構造 (CRLF / VEVENT / VALAR
   assert.ok(lines.includes("ACTION:DISPLAY"));
 });
 
-Deno.test("DeadlineUtils.buildIcsContent: 締切なしの課題はスキップし、エスケープを適用する", () => {
+test("DeadlineUtils.buildIcsContent: 締切なしの課題はスキップし、エスケープを適用する", () => {
   const now = Date.UTC(2026, 0, 5, 3, 0, 0);
   const ics = DeadlineUtils.buildIcsContent(
     [
       { assignmentId: "1", title: "締切なし", deadlineMs: null },
-      { assignmentId: "2", title: "無効", deadlineMs: NaN },
+      { assignmentId: "2", title: "無効", deadlineMs: Number.NaN },
       { assignmentId: "3", title: "文字列のみ", deadline: "未設定" },
       {
         assignmentId: "4",

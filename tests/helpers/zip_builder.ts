@@ -1,14 +1,19 @@
-// tests/helpers/zip_builder.js — テスト用の正規 ZIP (Stored / Deflate / Data Descriptor) 生成ヘルパー
+// tests/helpers/zip_builder.ts — テスト用の正規 ZIP (Stored / Deflate / Data Descriptor) 生成ヘルパー
+
+export interface TestZipEntry {
+  name: string;
+  data: Uint8Array;
+  deflate?: boolean;
+  dataDescriptor?: boolean;
+}
 
 /**
  * テスト用に最小限かつ規格準拠の ZIP アーカイブを組み立てる
- * @param {Array<{ name: string, data: Uint8Array, deflate?: boolean, dataDescriptor?: boolean }>} entries
- * @returns {Promise<Uint8Array>}
  */
-export async function buildTestZip(entries) {
+export async function buildTestZip(entries: TestZipEntry[]): Promise<Uint8Array> {
   const encoder = new TextEncoder();
-  const localParts = [];
-  const centralParts = [];
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
   let offset = 0;
 
   for (const entry of entries) {
@@ -70,15 +75,15 @@ export async function buildTestZip(entries) {
   return concatBytes([...localParts, ...centralParts, eocd]);
 }
 
-async function deflateRaw(bytes) {
-  const stream = new Blob([bytes]).stream().pipeThrough(
-    new CompressionStream("deflate-raw"),
-  );
+async function deflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
+  const stream = new Blob([new Uint8Array(bytes)])
+    .stream()
+    .pipeThrough(new CompressionStream("deflate-raw"));
   const buf = await new Response(stream).arrayBuffer();
   return new Uint8Array(buf);
 }
 
-function concatBytes(chunks) {
+function concatBytes(chunks: Uint8Array[]): Uint8Array {
   const total = chunks.reduce((sum, c) => sum + c.length, 0);
   const out = new Uint8Array(total);
   let cursor = 0;

@@ -1,15 +1,30 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-import "../source_code/shared/zip_reader.js";
-import "../source_code/shared/pdf_builder.js";
-import "../source_code/shared/iwork_pdf_renderer.js";
-import { buildTestZip } from "./helpers/zip_builder.js";
+import { IworkPdfRenderer, type IworkRenderResult } from "../src/shared/iwork_pdf_renderer.ts";
+import { PdfBuilder } from "../src/shared/pdf_builder.ts";
+import { buildTestZip } from "./helpers/zip_builder.ts";
 
-const { PdfBuilder, IworkPdfRenderer } = globalThis.ManabaExt;
+interface CanvasOp {
+  type: string;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  rad?: number;
+  argsLength?: number;
+  text?: string;
+  fillStyle?: string;
+  font?: string;
+}
 
-function createMockCanvasClass() {
-  const ops = [];
+function createMockCanvasClass(): { MockCanvas: typeof OffscreenCanvas; ops: CanvasOp[] } {
+  const ops: CanvasOp[] = [];
   class MockCanvas {
-    constructor(width, height) {
+    width: number;
+    height: number;
+    ops: CanvasOp[];
+
+    constructor(width: number, height: number) {
       this.width = width;
       this.height = height;
       this.ops = ops;
@@ -29,19 +44,19 @@ function createMockCanvasClass() {
         scale() {},
         beginPath() {},
         closePath() {},
-        moveTo(x, y) {
+        moveTo(x: number, y: number) {
           ops.push({ type: "moveTo", x, y });
         },
-        lineTo(x, y) {
+        lineTo(x: number, y: number) {
           ops.push({ type: "lineTo", x, y });
         },
-        translate(x, y) {
+        translate(x: number, y: number) {
           ops.push({ type: "translate", x, y });
         },
-        rotate(rad) {
+        rotate(rad: number) {
           ops.push({ type: "rotate", rad });
         },
-        rect(x, y, w, h) {
+        rect(x: number, y: number, w: number, h: number) {
           ops.push({ type: "rect", x, y, w, h });
         },
         clip() {},
@@ -52,27 +67,27 @@ function createMockCanvasClass() {
         fill() {},
         fillRect() {},
         strokeRect() {},
-        drawImage(...args) {
+        drawImage(...args: unknown[]) {
           ops.push({ type: "drawImage", argsLength: args.length });
         },
-        fillText(text, x, y) {
+        fillText(text: string, x: number, y: number) {
           ops.push({ type: "fillText", text, x, y, fillStyle: this.fillStyle, font: this.font });
         },
-        measureText(text) {
+        measureText(text: string) {
           return { width: String(text).length * 10 };
         },
       };
     }
 
-    convertToBlob() {
+    convertToBlob(): Promise<Blob> {
       const fakeJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
       return Promise.resolve(new Blob([fakeJpeg], { type: "image/jpeg" }));
     }
   }
-  return { MockCanvas, ops };
+  return { MockCanvas: MockCanvas as unknown as typeof OffscreenCanvas, ops };
 }
 
-Deno.test("PdfBuilder.buildFromJpegPages: マルチページ PDF 1.4 バイナリを生成できる", () => {
+test("PdfBuilder.buildFromJpegPages: マルチページ PDF 1.4 バイナリを生成できる", () => {
   assert.throws(() => PdfBuilder.buildFromJpegPages([]));
 
   const jpeg1 = new Uint8Array([0xff, 0xd8, 0x01, 0xff, 0xd9]);
@@ -90,10 +105,10 @@ Deno.test("PdfBuilder.buildFromJpegPages: マルチページ PDF 1.4 バイナ�
   assert.equal(text.endsWith("%%EOF\n"), true);
 });
 
-Deno.test("IworkPdfRenderer.wrapTextLines: 日本語文字列と改行を指定幅で折り返せる", () => {
+test("IworkPdfRenderer.wrapTextLines: 日本語文字列と改行を指定幅で折り返せる", () => {
   const mockCtx = {
-    measureText(str) {
-      return { width: str.length * 10 };
+    measureText(str: string) {
+      return { width: str.length * 10 } as TextMetrics;
     },
   };
 
@@ -101,7 +116,7 @@ Deno.test("IworkPdfRenderer.wrapTextLines: 日本語文字列と改行を指定�
   assert.deepEqual(lines, ["あいう", "えお", "123", "456"]);
 });
 
-Deno.test("IworkPdfRenderer.renderKeyToPdf: .iwa シーンを描画してマルチページ PDF を返す", async () => {
+test("IworkPdfRenderer.renderKeyToPdf: .iwa シーンを描画してマルチページ PDF を返す", async () => {
   const originalParser = globalThis.ManabaExtIworkParser;
   const originalOffscreenCanvas = globalThis.OffscreenCanvas;
   const originalCreateImageBitmap = globalThis.createImageBitmap;
@@ -116,17 +131,19 @@ Deno.test("IworkPdfRenderer.renderKeyToPdf: .iwa シーンを描画してマル�
 
   let bitmapCalledWithPng = false;
   globalThis.OffscreenCanvas = MockCanvas;
-  globalThis.createImageBitmap = async (blob) => {
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    if (bytes[0] === 0x89 && bytes[1] === 0x50) {
-      bitmapCalledWithPng = true;
+  globalThis.createImageBitmap = (async (blob: ImageBitmapSource) => {
+    if (blob instanceof Blob) {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (bytes[0] === 0x89 && bytes[1] === 0x50) {
+        bitmapCalledWithPng = true;
+      }
     }
     return {
       width: 100,
       height: 50,
       close() {},
-    };
-  };
+    } as ImageBitmap;
+  }) as typeof createImageBitmap;
   globalThis.ManabaExtIworkParser = {
     parseIworkDocument() {
       return Promise.resolve({
@@ -165,10 +182,13 @@ Deno.test("IworkPdfRenderer.renderKeyToPdf: .iwa シーンを描画してマル�
                 height: 100,
                 columnWidths: [200, 200],
                 rowHeights: [50, 50],
-                cells: [[{ text: "H1", header: true }, { text: "H2", header: true }], [
-                  { text: "C1" },
-                  { text: "C2" },
-                ]],
+                cells: [
+                  [
+                    { text: "H1", header: true },
+                    { text: "H2", header: true },
+                  ],
+                  [{ text: "C1" }, { text: "C2" }],
+                ],
               },
             ],
             blocks: [
@@ -209,6 +229,7 @@ Deno.test("IworkPdfRenderer.renderKeyToPdf: .iwa シーンを描画してマル�
     assert.equal(result.ok, true);
     assert.equal(result.pageCount, 2);
     assert.equal(bitmapCalledWithPng, true);
+    assert.ok(result.pdfBytes);
     const pdfText = new TextDecoder("latin1").decode(result.pdfBytes);
     assert.equal(pdfText.includes("/Count 2"), true);
     assert.equal(
@@ -226,7 +247,7 @@ Deno.test("IworkPdfRenderer.renderKeyToPdf: .iwa シーンを描画してマル�
   }
 });
 
-Deno.test("IworkPdfRenderer.renderKeyToPdf: パーサ失敗時と Canvas 非対応時は明確なエラー理由を返す", async () => {
+test("IworkPdfRenderer.renderKeyToPdf: パーサ失敗時と Canvas 非対応時は明確なエラー理由を返す", async () => {
   const originalParser = globalThis.ManabaExtIworkParser;
   const originalOffscreenCanvas = globalThis.OffscreenCanvas;
 
@@ -240,7 +261,7 @@ Deno.test("IworkPdfRenderer.renderKeyToPdf: パーサ失敗時と Canvas 非対�
     assert.equal(failedParse.ok, false);
     assert.equal(failedParse.reason, "iwork_parse_failed:corrupt iwa");
 
-    globalThis.OffscreenCanvas = undefined;
+    globalThis.OffscreenCanvas = undefined as unknown as typeof OffscreenCanvas;
     globalThis.ManabaExtIworkParser = {
       parseIworkDocument() {
         return Promise.resolve({
@@ -258,22 +279,23 @@ Deno.test("IworkPdfRenderer.renderKeyToPdf: パーサ失敗時と Canvas 非対�
   }
 });
 
-Deno.test("IworkPdfRenderer.renderKeyToPdf: Key2Pdf サブモジュールエンジン利用可能時は優先委譲する", async () => {
+test("IworkPdfRenderer.renderKeyToPdf: Key2Pdf サブモジュールエンジン利用可能時は優先委譲する", async () => {
   const originalParser = globalThis.ManabaExtIworkParser;
   const originalKey2Pdf = globalThis.Key2Pdf;
 
-  let receivedOptions = null;
+  let receivedOptions: { maxRenderWidth?: number; jpegQuality?: number } | undefined;
   globalThis.ManabaExtIworkParser = { __decodeRaw: () => Promise.resolve({}) };
+  const delegatedResult: IworkRenderResult = {
+    ok: true,
+    pdfBytes: new TextEncoder().encode("%PDF-1.4\n"),
+    pageCount: 3,
+    source: "key2pdf-renderer",
+  };
   globalThis.Key2Pdf = {
     Key2Pdf: {
       renderKeyToPdf(_bytes, opts) {
         receivedOptions = opts;
-        return Promise.resolve({
-          ok: true,
-          pdfBytes: new TextEncoder().encode("%PDF-1.4\n"),
-          pageCount: 3,
-          source: "key2pdf-renderer",
-        });
+        return Promise.resolve(delegatedResult);
       },
     },
   };
@@ -283,14 +305,14 @@ Deno.test("IworkPdfRenderer.renderKeyToPdf: Key2Pdf サブモジュールエン�
     assert.equal(res.ok, true);
     assert.equal(res.pageCount, 3);
     assert.equal(res.source, "key2pdf-renderer");
-    assert.equal(receivedOptions.maxRenderWidth, 1920);
+    assert.equal(receivedOptions?.maxRenderWidth, 1920);
   } finally {
     globalThis.ManabaExtIworkParser = originalParser;
     globalThis.Key2Pdf = originalKey2Pdf;
   }
 });
 
-Deno.test("IworkPdfRenderer.renderKeyToPdf: 負サイズの roundRect と OffscreenCanvas 失敗時の HTMLCanvas フォールバックに対応する", async () => {
+test("IworkPdfRenderer.renderKeyToPdf: 負サイズの roundRect と OffscreenCanvas 失敗時の HTMLCanvas フォールバックに対応する", async () => {
   const originalParser = globalThis.ManabaExtIworkParser;
   const originalOffscreenCanvas = globalThis.OffscreenCanvas;
   const originalDocument = globalThis.document;
@@ -312,11 +334,11 @@ Deno.test("IworkPdfRenderer.renderKeyToPdf: 負サイズの roundRect と Offscr
     convertToBlob() {
       return Promise.reject(new Error("OffscreenCanvas disabled"));
     }
-  };
+  } as unknown as typeof OffscreenCanvas;
 
   let htmlCanvasUsed = false;
   globalThis.document = {
-    createElement: (tag) => {
+    createElement: (tag: string) => {
       if (tag !== "canvas") return {};
       htmlCanvasUsed = true;
       return {
@@ -329,7 +351,7 @@ Deno.test("IworkPdfRenderer.renderKeyToPdf: 負サイズの roundRect と Offscr
           translate() {},
           rotate() {},
           beginPath() {},
-          roundRect(_x, _y, _w, _h, r) {
+          roundRect(_x: number, _y: number, _w: number, _h: number, r: number) {
             if (r < 0) throw new RangeError("Negative radius");
           },
           rect() {},
@@ -337,13 +359,13 @@ Deno.test("IworkPdfRenderer.renderKeyToPdf: 負サイズの roundRect と Offscr
           stroke() {},
           fillRect() {},
           strokeRect() {},
-          measureText: (t) => ({ width: String(t).length * 10 }),
+          measureText: (t: string) => ({ width: String(t).length * 10 }),
           fillText() {},
         }),
         toDataURL: () => `data:image/jpeg;base64,${sampleJpegBase64}`,
       };
     },
-  };
+  } as unknown as Document;
 
   globalThis.ManabaExtIworkParser = {
     parseIworkDocument() {
@@ -354,9 +376,7 @@ Deno.test("IworkPdfRenderer.renderKeyToPdf: 負サイズの roundRect と Offscr
             id: "s1",
             width: 1280,
             height: 720,
-            objects: [
-              { kind: "shape", x: 10, y: 10, width: -120, height: -40, angle: 0.25 },
-            ],
+            objects: [{ kind: "shape", x: 10, y: 10, width: -120, height: -40, angle: 0.25 }],
             tables: [],
             blocks: [],
           },
@@ -374,14 +394,14 @@ Deno.test("IworkPdfRenderer.renderKeyToPdf: 負サイズの roundRect と Offscr
     globalThis.ManabaExtIworkParser = originalParser;
     globalThis.OffscreenCanvas = originalOffscreenCanvas;
     if (originalDocument === undefined) {
-      delete globalThis.document;
+      delete (globalThis as { document?: Document }).document;
     } else {
       globalThis.document = originalDocument;
     }
   }
 });
 
-Deno.test("IworkPdfRenderer.renderKeyToPdf: lineHeight正規化・自動サイズfallback配置・度数法回転・重複shape文字抑止を行う", async () => {
+test("IworkPdfRenderer.renderKeyToPdf: lineHeight正規化・自動サイズfallback配置・度数法回転・重複shape文字抑止を行う", async () => {
   const originalParser = globalThis.ManabaExtIworkParser;
   const originalOffscreenCanvas = globalThis.OffscreenCanvas;
   const { MockCanvas, ops } = createMockCanvasClass();
@@ -463,24 +483,33 @@ Deno.test("IworkPdfRenderer.renderKeyToPdf: lineHeight正規化・自動サイ�
     const apiOp = ops.find((o) => o.type === "fillText" && o.text === "API");
     assert.ok(apiOp);
     assert.equal(apiOp.x, 960);
-    assert.equal(apiOp.y < 540, true);
+    assert.equal((apiOp.y ?? 0) < 540, true);
 
     // 2. lineHeight 0.3 は 1.25 (=50px) に正規化され、height=48 でクリップされない
     const line1 = ops.find((o) => o.type === "fillText" && o.text === "1行目");
     const line2 = ops.find((o) => o.type === "fillText" && o.text === "2行目");
     const line3 = ops.find((o) => o.type === "fillText" && o.text === "3行目");
     assert.ok(line1 && line2 && line3);
-    assert.equal(line2.y - line1.y, 50);
-    assert.equal(line3.y - line2.y, 50);
+    assert.equal((line2.y ?? 0) - (line1.y ?? 0), 50);
+    assert.equal((line3.y ?? 0) - (line2.y ?? 0), 50);
     assert.equal(line1.fillStyle, "rgba(77, 77, 77, 1)");
-    assert.equal(ops.some((o) => o.type === "rect" && o.h === 48), false);
+    assert.equal(
+      ops.some((o) => o.type === "rect" && o.h === 48),
+      false,
+    );
 
     // 3. angle=180° はラジアン (-Math.PI) 変換され、1D 水平線は moveTo/lineTo で描画される
     const rotateOp = ops.find((o) => o.type === "rotate");
     assert.ok(rotateOp);
-    assert.equal(Math.abs(rotateOp.rad - -Math.PI) < 1e-6, true);
-    assert.equal(ops.some((o) => o.type === "moveTo" && o.x === 100 && o.y === 200), true);
-    assert.equal(ops.some((o) => o.type === "lineTo" && o.x === 500 && o.y === 200), true);
+    assert.equal(Math.abs((rotateOp.rad ?? 0) - -Math.PI) < 1e-6, true);
+    assert.equal(
+      ops.some((o) => o.type === "moveTo" && o.x === 100 && o.y === 200),
+      true,
+    );
+    assert.equal(
+      ops.some((o) => o.type === "lineTo" && o.x === 500 && o.y === 200),
+      true,
+    );
 
     // 4. shape と block で同じ text ("一覧") を持つ場合は1度しか描画しない
     const duplicateTexts = ops.filter((o) => o.type === "fillText" && o.text === "一覧");
@@ -491,22 +520,23 @@ Deno.test("IworkPdfRenderer.renderKeyToPdf: lineHeight正規化・自動サイ�
   }
 });
 
-Deno.test("IworkPdfRenderer.renderKeyToPdf: Key2Pdf サブモジュールエンジン利用可能時は優先委譲する", async () => {
+test("IworkPdfRenderer.renderKeyToPdf: Key2Pdf サブモジュールエンジン利用可能時は優先委譲する", async () => {
   const originalParser = globalThis.ManabaExtIworkParser;
   const originalKey2Pdf = globalThis.Key2Pdf;
 
-  let receivedOptions = null;
+  let receivedOptions: { maxRenderWidth?: number; jpegQuality?: number } | undefined;
   globalThis.ManabaExtIworkParser = { __decodeRaw: () => Promise.resolve({}) };
+  const delegatedResult: IworkRenderResult = {
+    ok: true,
+    pdfBytes: new TextEncoder().encode("%PDF-1.4\n"),
+    pageCount: 3,
+    source: "key2pdf-renderer",
+  };
   globalThis.Key2Pdf = {
     Key2Pdf: {
       renderKeyToPdf(_bytes, opts) {
         receivedOptions = opts;
-        return Promise.resolve({
-          ok: true,
-          pdfBytes: new TextEncoder().encode("%PDF-1.4\n"),
-          pageCount: 3,
-          source: "key2pdf-renderer",
-        });
+        return Promise.resolve(delegatedResult);
       },
     },
   };
@@ -516,7 +546,7 @@ Deno.test("IworkPdfRenderer.renderKeyToPdf: Key2Pdf サブモジュールエン�
     assert.equal(res.ok, true);
     assert.equal(res.pageCount, 3);
     assert.equal(res.source, "key2pdf-renderer");
-    assert.equal(receivedOptions.maxRenderWidth, 1920);
+    assert.equal(receivedOptions?.maxRenderWidth, 1920);
   } finally {
     globalThis.ManabaExtIworkParser = originalParser;
     globalThis.Key2Pdf = originalKey2Pdf;

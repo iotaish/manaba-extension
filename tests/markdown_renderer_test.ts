@@ -1,18 +1,15 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
+import { MarkdownRenderer } from "../src/shared/markdown_renderer.ts";
 
-globalThis.__MANABA_EXT_TEST__ = true;
-await import("../source_code/shared/markdown_renderer.js");
-
-const { MarkdownRenderer } = globalThis.ManabaExt;
-
-Deno.test("MarkdownRenderer.escapeHtml: HTML 特殊文字をすべてエスケープする", () => {
+test("MarkdownRenderer.escapeHtml: HTML 特殊文字をすべてエスケープする", () => {
   assert.equal(
     MarkdownRenderer.escapeHtml(`<script>alert("x")</script>&'`),
     "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&amp;&#39;",
   );
 });
 
-Deno.test("MarkdownRenderer.sanitizeLinkUrl: 安全なスキームのみ許可し危険なものは拒否する", () => {
+test("MarkdownRenderer.sanitizeLinkUrl: 安全なスキームのみ許可し危険なものは拒否する", () => {
   assert.equal(
     MarkdownRenderer.sanitizeLinkUrl("https://example.com/a?b=1"),
     "https://example.com/a?b=1",
@@ -35,7 +32,7 @@ Deno.test("MarkdownRenderer.sanitizeLinkUrl: 安全なスキームのみ許可�
   assert.equal(MarkdownRenderer.sanitizeLinkUrl("   "), "");
 });
 
-Deno.test("MarkdownRenderer.renderMarkdown: XSS ペイロードを完全に無害化する", () => {
+test("MarkdownRenderer.renderMarkdown: XSS ペイロードを完全に無害化する", () => {
   const malicious = [
     '<script>alert("xss")</script>',
     "<img src=x onerror=alert(1)>",
@@ -59,7 +56,7 @@ Deno.test("MarkdownRenderer.renderMarkdown: XSS ペイロードを完全に無�
   assert.equal(html.includes("<strong>bold</strong>"), true);
 });
 
-Deno.test("MarkdownRenderer.renderMarkdown: 見出し・リスト・引用・コードブロック・テーブル・水平線を描画する", () => {
+test("MarkdownRenderer.renderMarkdown: 見出し・リスト・引用・コードブロック・テーブル・水平線を描画する", () => {
   const markdown = [
     "# 見出し1",
     "## 見出し2",
@@ -117,7 +114,7 @@ Deno.test("MarkdownRenderer.renderMarkdown: 見出し・リスト・引用・コ
   );
 });
 
-Deno.test("MarkdownRenderer.renderCode: 行番号用の行スパンを持ち内容を完全エスケープする", () => {
+test("MarkdownRenderer.renderCode: 行番号用の行スパンを持ち内容を完全エスケープする", () => {
   const html = MarkdownRenderer.renderCode("line1\n<script>line2</script>\n", "py");
   assert.equal(html.startsWith('<pre class="manaba-ext-code" data-language="py"><code>'), true);
   assert.equal(html.includes("</code></pre>"), true);
@@ -126,7 +123,7 @@ Deno.test("MarkdownRenderer.renderCode: 行番号用の行スパンを持ち内�
   assert.equal(html.includes("<script>"), false);
 });
 
-Deno.test("MarkdownRenderer.detectKind: 拡張子から markdown / code / text を判定する", () => {
+test("MarkdownRenderer.detectKind: 拡張子から markdown / code / text を判定する", () => {
   assert.equal(MarkdownRenderer.detectKind("readme.md"), "markdown");
   assert.equal(MarkdownRenderer.detectKind("readme.markdown"), "markdown");
   assert.equal(MarkdownRenderer.detectKind("dir/第1回.MD"), "markdown");
@@ -140,7 +137,7 @@ Deno.test("MarkdownRenderer.detectKind: 拡張子から markdown / code / text �
   assert.equal(MarkdownRenderer.detectKind("no-extension"), "text");
 });
 
-Deno.test("MarkdownRenderer.buildPreviewHtmlDocument: CSP・セマンティック要素・テーマを備え <div> を使わない", () => {
+test("MarkdownRenderer.buildPreviewHtmlDocument: CSP・セマンティック要素・テーマを備え <div> を使わない", () => {
   const html = MarkdownRenderer.buildPreviewHtmlDocument({
     filename: '第1回 "資料" <script>.md',
     text: "# タイトル\n\n本文 <img src=x onerror=alert(1)>",

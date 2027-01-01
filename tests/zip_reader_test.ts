@@ -1,10 +1,9 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-import "../source_code/shared/zip_reader.js";
-import { buildTestZip } from "./helpers/zip_builder.js";
+import { ZipReader } from "../src/shared/zip_reader.ts";
+import { buildTestZip } from "./helpers/zip_builder.ts";
 
-const { ZipReader } = globalThis.ManabaExt;
-
-Deno.test("ZipReader: Stored / Deflate / Data Descriptor の各エントリを展開できる", async () => {
+test("ZipReader: Stored / Deflate / Data Descriptor の各エントリを展開できる", async () => {
   const encoder = new TextEncoder();
   const samplePdf = encoder.encode("%PDF-1.4\n%sample keynote preview\n%%EOF");
   const sampleMeta = encoder.encode('{"version":"13.0"}');
@@ -26,6 +25,6 @@ Deno.test("ZipReader: Stored / Deflate / Data Descriptor の各エントリを�
   assert.equal(missing, null);
 });
 
-Deno.test("ZipReader: 不正なバイト列では明示的にエラーを投げる", () => {
+test("ZipReader: 不正なバイト列では明示的にエラーを投げる", () => {
   assert.throws(() => new ZipReader(new Uint8Array([1, 2, 3, 4])));
 });

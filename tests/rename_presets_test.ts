@@ -1,47 +1,37 @@
-globalThis.__MANABA_EXT_TEST__ = true;
-
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-import "../source_code/shared/filename_utils.js";
-import "../source_code/shared/rename_presets.js";
+import { RenamePresets } from "../src/shared/rename_presets.ts";
 
-const { RenamePresets } = globalThis.ManabaExt;
-
-Deno.test("RenamePresets.extractExpectedExtensions: 文脈語と組み合わせて提出指定の拡張子を抽出する", () => {
-  assert.deepEqual(
-    RenamePresets.extractExpectedExtensions("pdfファイルで提出してください"),
-    [".pdf"],
-  );
-  assert.deepEqual(
-    RenamePresets.extractExpectedExtensions("Word(.docx)またはPDF形式"),
-    [".docx", ".pdf"],
-  );
+test("RenamePresets.extractExpectedExtensions: 文脈語と組み合わせて提出指定の拡張子を抽出する", () => {
+  assert.deepEqual(RenamePresets.extractExpectedExtensions("pdfファイルで提出してください"), [
+    ".pdf",
+  ]);
+  assert.deepEqual(RenamePresets.extractExpectedExtensions("Word(.docx)またはPDF形式"), [
+    ".docx",
+    ".pdf",
+  ]);
   assert.deepEqual(RenamePresets.extractExpectedExtensions(".zipで提出"), [".zip"]);
-  assert.deepEqual(
-    RenamePresets.extractExpectedExtensions("docxまたはpdf形式で提出すること"),
-    [".docx", ".pdf"],
-  );
-  assert.deepEqual(
-    RenamePresets.extractExpectedExtensions("提出は .zip と .txt のみ"),
-    [".zip", ".txt"],
-  );
-  assert.deepEqual(
-    RenamePresets.extractExpectedExtensions("提出してください。形式はPDFです。"),
-    [".pdf"],
-  );
+  assert.deepEqual(RenamePresets.extractExpectedExtensions("docxまたはpdf形式で提出すること"), [
+    ".docx",
+    ".pdf",
+  ]);
+  assert.deepEqual(RenamePresets.extractExpectedExtensions("提出は .zip と .txt のみ"), [
+    ".zip",
+    ".txt",
+  ]);
+  assert.deepEqual(RenamePresets.extractExpectedExtensions("提出してください。形式はPDFです。"), [
+    ".pdf",
+  ]);
 });
 
-Deno.test("RenamePresets.extractExpectedExtensions: 重複・大文字を正規化する", () => {
-  assert.deepEqual(
-    RenamePresets.extractExpectedExtensions("PDFとPDF形式で提出"),
-    [".pdf"],
-  );
-  assert.deepEqual(
-    RenamePresets.extractExpectedExtensions("PDFファイルとpdf形式の両方で提出"),
-    [".pdf"],
-  );
+test("RenamePresets.extractExpectedExtensions: 重複・大文字を正規化する", () => {
+  assert.deepEqual(RenamePresets.extractExpectedExtensions("PDFとPDF形式で提出"), [".pdf"]);
+  assert.deepEqual(RenamePresets.extractExpectedExtensions("PDFファイルとpdf形式の両方で提出"), [
+    ".pdf",
+  ]);
 });
 
-Deno.test("RenamePresets.extractExpectedExtensions: 文脈語のない拡張子らしき文字列は拾わない", () => {
+test("RenamePresets.extractExpectedExtensions: 文脈語のない拡張子らしき文字列は拾わない", () => {
   assert.deepEqual(RenamePresets.extractExpectedExtensions("example.com"), []);
   assert.deepEqual(RenamePresets.extractExpectedExtensions("詳しくはexample.pdfを参照"), []);
   assert.deepEqual(
@@ -54,7 +44,7 @@ Deno.test("RenamePresets.extractExpectedExtensions: 文脈語のない拡張子�
   assert.deepEqual(RenamePresets.extractExpectedExtensions(null), []);
 });
 
-Deno.test("RenamePresets.checkExtensionMismatch: 拡張子の不一致を検知する", () => {
+test("RenamePresets.checkExtensionMismatch: 拡張子の不一致を検知する", () => {
   assert.deepEqual(RenamePresets.checkExtensionMismatch("report.pdf", [".pdf"]), {
     mismatch: false,
     currentExt: ".pdf",
@@ -72,7 +62,7 @@ Deno.test("RenamePresets.checkExtensionMismatch: 拡張子の不一致を検知�
   });
 });
 
-Deno.test("RenamePresets.checkExtensionMismatch: .jpeg/.jpg は同義扱いし期待値が空なら不一致にしない", () => {
+test("RenamePresets.checkExtensionMismatch: .jpeg/.jpg は同義扱いし期待値が空なら不一致にしない", () => {
   assert.equal(RenamePresets.checkExtensionMismatch("photo.jpeg", [".jpg"]).mismatch, false);
   assert.equal(RenamePresets.checkExtensionMismatch("photo.jpg", [".jpeg"]).mismatch, false);
   assert.deepEqual(RenamePresets.checkExtensionMismatch("report.pdf", []), {
@@ -88,7 +78,7 @@ Deno.test("RenamePresets.checkExtensionMismatch: .jpeg/.jpg は同義扱いし�
   });
 });
 
-Deno.test("RenamePresets.expandTemplate: プレースホルダを展開する", () => {
+test("RenamePresets.expandTemplate: プレースホルダを展開する", () => {
   const now = new Date(2026, 0, 2, 3, 4, 5);
   assert.equal(
     RenamePresets.expandTemplate("{date}_{stem}{ext}", { stem: "report", ext: ".pdf", now }),
@@ -118,7 +108,7 @@ Deno.test("RenamePresets.expandTemplate: プレースホルダを展開する", 
   );
 });
 
-Deno.test("RenamePresets.expandTemplate: filename から stem/ext を導出し日時文字列を上書きできる", () => {
+test("RenamePresets.expandTemplate: filename から stem/ext を導出し日時文字列を上書きできる", () => {
   const now = new Date(2026, 0, 2, 3, 4, 5);
   assert.equal(
     RenamePresets.expandTemplate("{date}_{stem}{ext}", { filename: "report.pdf", now }),
@@ -131,7 +121,7 @@ Deno.test("RenamePresets.expandTemplate: filename から stem/ext を導出し�
   );
 });
 
-Deno.test("RenamePresets.expandTemplate: FilenameUtils でサニタイズし未知のプレースホルダは残す", () => {
+test("RenamePresets.expandTemplate: FilenameUtils でサニタイズし未知のプレースホルダは残す", () => {
   const now = new Date(2026, 0, 2, 3, 4, 5);
   // 禁止文字「/」は「_」に置換される
   assert.equal(
@@ -144,13 +134,10 @@ Deno.test("RenamePresets.expandTemplate: FilenameUtils でサニタイズし未�
     "_report.pdf",
   );
   // 未知のプレースホルダはそのまま残る
-  assert.equal(
-    RenamePresets.expandTemplate("{unknown}_{stem}", { stem: "a", now }),
-    "{unknown}_a",
-  );
+  assert.equal(RenamePresets.expandTemplate("{unknown}_{stem}", { stem: "a", now }), "{unknown}_a");
 });
 
-Deno.test("RenamePresets.recordHistory: 重複を先頭へ移動・上限適用・元配列を破壊しない", () => {
+test("RenamePresets.recordHistory: 重複を先頭へ移動・上限適用・元配列を破壊しない", () => {
   const original = ["a", "b", "c"];
   const next = RenamePresets.recordHistory(original, "b");
   assert.deepEqual(next, ["b", "a", "c"]);
@@ -161,13 +148,19 @@ Deno.test("RenamePresets.recordHistory: 重複を先頭へ移動・上限適用�
   assert.deepEqual(RenamePresets.recordHistory(["a"], ""), ["a"]);
   assert.deepEqual(RenamePresets.recordHistory(null, "x"), ["x"]);
   assert.deepEqual(RenamePresets.recordHistory(["a", "a", "b"], "c"), ["c", "a", "b"]);
-  assert.deepEqual(
-    RenamePresets.recordHistory(["1", "2", "3", "4", "5", "6", "7", "8"], "9"),
-    ["9", "1", "2", "3", "4", "5", "6", "7"],
-  );
+  assert.deepEqual(RenamePresets.recordHistory(["1", "2", "3", "4", "5", "6", "7", "8"], "9"), [
+    "9",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+  ]);
 });
 
-Deno.test("RenamePresets.getDefaultPresets: 汎用プリセットを呼び出し毎に新しい配列で返す", () => {
+test("RenamePresets.getDefaultPresets: 汎用プリセットを呼び出し毎に新しい配列で返す", () => {
   const presets = RenamePresets.getDefaultPresets();
   assert.equal(presets.length, 3);
   assert.deepEqual(presets[0], { label: "日付＋元ファイル名", pattern: "{date}_{stem}{ext}" });
