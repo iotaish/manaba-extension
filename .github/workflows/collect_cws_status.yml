@@ -22,10 +22,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Deno
-        uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
 
       - name: Authenticate to Google Cloud (Workload Identity Federation)
         id: cws-auth
@@ -43,7 +41,7 @@ jobs:
           CWS_ITEM_ID: ${{ secrets.CWS_ITEM_ID }}
           CWS_ACCESS_TOKEN: ${{ steps.cws-auth.outputs.access_token }}
         run: |
-          STATUS_JSON=$(deno run --allow-net --allow-env scripts/cws_publish.js status)
+          STATUS_JSON=$(bun scripts/cws_publish.ts status)
           echo "$STATUS_JSON"
           {
             echo "### Chrome Web Store Status"

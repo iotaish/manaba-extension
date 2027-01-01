@@ -13,14 +13,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
+      - uses: oven-sh/setup-bun@v2
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
       - name: Verify key2pdf submodule sync
-        run: sh scripts/sync_key2pdf.sh --check
-      - name: Check formatting
-        run: deno task fmt:check
-      - name: Run linter
-        run: deno task lint
+        run: bun run sync:key2pdf:check
+      - name: Check formatting and lint
+        run: bun run biome:check
+      - name: Typecheck
+        run: bun run typecheck
+      - name: Build extension
+        run: bun run build
       - name: Run tests
-        run: deno task test
+        run: bun run test
