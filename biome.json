@@ -53,6 +53,12 @@
           }
         }
       }
+    },
+    {
+      "includes": ["src/content/ui.html", "src/popup/popup.html"],
+      "linter": {
+        "enabled": false
+      }
     }
   ]
 }

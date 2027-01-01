@@ -1,6 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
+import { buildExtension } from "../scripts/build.ts";
 import { DomAdapter } from "../src/content/dom_adapter.ts";
 import { RenameTransaction } from "../src/content/rename_tx.ts";
 import type { ExtensionConfig, ExtensionManifest } from "../src/types/config.ts";
@@ -565,8 +566,9 @@ test("RenameTransaction.executeSubmittedRename: 再提出確定失敗時は緊�
 });
 
 test("manifest.json: 宣言された全スクリプト・リソースファイルが実在する", async () => {
-  const manifestUrl = new URL("../source_code/manifest.json", import.meta.url);
-  const manifest = JSON.parse(await readFile(manifestUrl, "utf8")) as ExtensionManifest;
+  const { firefoxDir } = await buildExtension();
+  const manifestPath = `${firefoxDir}/manifest.json`;
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as ExtensionManifest;
   const action = manifest.action as { default_popup?: string } | undefined;
   const icons = (manifest.icons ?? {}) as Record<string, string>;
   const warList = (manifest.web_accessible_resources ?? []) as Array<{ resources?: string[] }>;
@@ -583,7 +585,7 @@ test("manifest.json: 宣言された全スクリプト・リソースファイ�
   ];
 
   for (const relPath of files) {
-    const fileStat = await stat(new URL(`../source_code/${relPath}`, import.meta.url));
-    assert.equal(fileStat.isFile(), true, `Missing manifest asset: ${relPath}`);
+    const fileStat = await stat(`${firefoxDir}/${relPath}`);
+    assert.equal(fileStat.isFile(), true, `Missing built manifest asset: ${relPath}`);
   }
 });

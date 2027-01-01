@@ -1,57 +1,55 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { buildChromiumManifest } from "../scripts/store_manifest.js";
+import { readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { buildExtension } from "../scripts/build.ts";
+import { buildChromiumManifest, generateBackgroundSw } from "../scripts/store_manifest.ts";
+import { ManabaBackgroundService } from "../src/background.ts";
+import type { ExtensionConfig, ExtensionManifest } from "../src/types/config.ts";
+import type { WebExtensionDownloadItem } from "../src/types/webextension.ts";
 
-globalThis.__MANABA_EXT_TEST__ = true;
-await import("../source_code/shared/browser_api.js");
-await import("../source_code/shared/filename_utils.js");
-await import("../source_code/shared/zip_reader.js");
-await import("../source_code/shared/pdf_builder.js");
-await import("../source_code/shared/iwork_pdf_renderer.js");
-await import("../source_code/shared/key_converter.js");
-await import("../source_code/shared/config_loader.js");
-await import("../source_code/background.js");
-
-const { ManabaBackgroundService } = globalThis.ManabaExt;
-
-Deno.test("buildChromiumManifest: Chrome/Edge MV3 向けに service_worker 構成へ変換し gecko 設定を除外する", async () => {
-  const manifestUrl = new URL("../source_code/manifest.json", import.meta.url);
-  const firefoxManifest = JSON.parse(await Deno.readTextFile(manifestUrl));
+test("buildChromiumManifest: Chrome/Edge MV3 向けに service_worker 構成へ変換し gecko 設定を除外する", async () => {
+  const manifestUrl = new URL("../src/manifest.json", import.meta.url);
+  const firefoxManifest = JSON.parse(await readFile(manifestUrl, "utf8")) as ExtensionManifest;
   const chromiumManifest = buildChromiumManifest(firefoxManifest);
 
   assert.equal(chromiumManifest.manifest_version, 3);
   assert.equal("browser_specific_settings" in chromiumManifest, false);
   assert.equal(
-    firefoxManifest.browser_specific_settings.gecko.update_url,
+    firefoxManifest.browser_specific_settings?.gecko?.update_url,
     "https://raw.githubusercontent.com/iotaish/manaba-extension/main/updates.json",
   );
-  assert.equal("scripts" in chromiumManifest.background, false);
-  assert.equal(chromiumManifest.background.service_worker, "background_sw.js");
+  assert.equal("scripts" in (chromiumManifest.background ?? {}), false);
+  assert.equal(chromiumManifest.background?.service_worker, "background_sw.js");
   assert.equal(chromiumManifest.version, firefoxManifest.version);
 
-  const swStat = await Deno.stat(
-    new URL(`../source_code/${chromiumManifest.background.service_worker}`, import.meta.url),
-  );
-  assert.equal(swStat.isFile, true);
+  const swText = generateBackgroundSw(firefoxManifest);
+  const imported = Array.from(swText.matchAll(/"([^"]+\.js)"/g), (m) => m[1]);
+  assert.deepEqual(imported, firefoxManifest.background?.scripts);
 });
 
-Deno.test("manifest.json: gecko.update_url がリポジトリ直下の updates.json を指す", async () => {
-  const manifestUrl = new URL("../source_code/manifest.json", import.meta.url);
-  const manifest = JSON.parse(await Deno.readTextFile(manifestUrl));
-  const updateUrl = manifest.browser_specific_settings.gecko.update_url;
+test("manifest.json: gecko.update_url がリポジトリ直下の updates.json を指す", async () => {
+  const manifestUrl = new URL("../src/manifest.json", import.meta.url);
+  const manifest = JSON.parse(await readFile(manifestUrl, "utf8")) as ExtensionManifest;
+  const updateUrl = manifest.browser_specific_settings?.gecko?.update_url;
 
   assert.equal(typeof updateUrl, "string");
+  assert.ok(updateUrl);
   const parsed = new URL(updateUrl);
   assert.equal(parsed.hostname, "raw.githubusercontent.com");
   assert.equal(parsed.pathname, "/iotaish/manaba-extension/main/updates.json");
 });
 
-Deno.test("updates.json: addon ID と manifest.version に対応する .xpi リリース URL エントリを含む", async () => {
-  const manifestUrl = new URL("../source_code/manifest.json", import.meta.url);
-  const manifest = JSON.parse(await Deno.readTextFile(manifestUrl));
+test("updates.json: addon ID と manifest.version に対応する .xpi リリース URL エントリを含む", async () => {
+  const manifestUrl = new URL("../src/manifest.json", import.meta.url);
+  const manifest = JSON.parse(await readFile(manifestUrl, "utf8")) as ExtensionManifest;
   const updatesUrl = new URL("../updates.json", import.meta.url);
-  const updates = JSON.parse(await Deno.readTextFile(updatesUrl));
+  const updates = JSON.parse(await readFile(updatesUrl, "utf8")) as {
+    addons?: Record<string, { updates?: Array<{ version: string; update_link: string }> }>;
+  };
 
-  const addonId = manifest.browser_specific_settings.gecko.id;
+  const addonId = manifest.browser_specific_settings?.gecko?.id;
+  assert.ok(addonId);
   const addonEntry = updates.addons?.[addonId];
   assert.ok(addonEntry, `updates.json に addons["${addonId}"] が必要です`);
   assert.ok(Array.isArray(addonEntry.updates), "addons 配下に updates 配列が必要です");
@@ -72,36 +70,82 @@ Deno.test("updates.json: addon ID と manifest.version に対応する .xpi リ�
   );
 });
 
-Deno.test("background_sw.js: importScripts のスクリプト順が Firefox manifest.background.scripts と一致する", async () => {
-  const manifestUrl = new URL("../source_code/manifest.json", import.meta.url);
-  const manifest = JSON.parse(await Deno.readTextFile(manifestUrl));
-  const swText = await Deno.readTextFile(
-    new URL("../source_code/background_sw.js", import.meta.url),
-  );
+test("scripts/build.ts: dist/firefox と dist/chromium に IIFE バンドルと整合したマニフェストを生成する", async () => {
+  const { firefoxDir, chromiumDir, manifest } = await buildExtension();
 
-  const imported = Array.from(swText.matchAll(/"([^"]+\.js)"/g), (m) => m[1]);
-  assert.deepEqual(imported, manifest.background.scripts);
+  for (const rel of [
+    "manifest.json",
+    "config.json",
+    "background.js",
+    "content.js",
+    "popup/popup.html",
+    "popup/popup.css",
+    "popup/popup.js",
+    "content/content.css",
+    "content/ui.html",
+    "vendor/key2pdf.bundle.js",
+  ]) {
+    const ffStat = await stat(join(firefoxDir, rel));
+    const crStat = await stat(join(chromiumDir, rel));
+    assert.equal(ffStat.isFile(), true, `dist/firefox/${rel} must exist`);
+    assert.equal(crStat.isFile(), true, `dist/chromium/${rel} must exist`);
+  }
+
+  const crSw = await readFile(join(chromiumDir, "background_sw.js"), "utf8");
+  const imported = Array.from(crSw.matchAll(/"([^"]+\.js)"/g), (m) => m[1]);
+  assert.deepEqual(imported, manifest.background?.scripts);
+
+  for (const bundleRel of ["background.js", "content.js", "popup/popup.js"]) {
+    const code = await readFile(join(firefoxDir, bundleRel), "utf8");
+    assert.equal(
+      /^export\s+/m.test(code),
+      false,
+      `${bundleRel} must be bundled as IIFE without top-level export statements`,
+    );
+  }
 });
 
-Deno.test("ManabaBackgroundService: 依存モジュール欠落なく初期化・リスナー登録できる", () => {
-  let installedListener = null;
-  let messageListener = null;
-  let headersListener = null;
-  let downloadCreatedListener = null;
+test("ManabaBackgroundService: 依存モジュール欠落なく初期化・リスナー登録できる", () => {
+  let installedListener: (() => void) | null = null;
+  let messageListener:
+    | ((
+        message: Record<string, unknown>,
+        sender: Record<string, unknown>,
+        sendResponse: (response: unknown) => void,
+      ) => boolean | undefined)
+    | null = null;
+  let headersListener: ((details: { url: string }) => void) | null = null;
+  let downloadCreatedListener: ((item: WebExtensionDownloadItem) => void) | null = null;
 
   const origBrowser = globalThis.browser;
   const origChrome = globalThis.chrome;
   globalThis.browser = undefined;
   globalThis.chrome = {
     runtime: {
-      onInstalled: { addListener: (fn) => (installedListener = fn) },
-      onMessage: { addListener: (fn) => (messageListener = fn) },
+      onInstalled: {
+        addListener: (fn) => {
+          installedListener = fn;
+        },
+      },
+      onMessage: {
+        addListener: (fn) => {
+          messageListener = fn;
+        },
+      },
     },
     webRequest: {
-      onHeadersReceived: { addListener: (fn) => (headersListener = fn) },
+      onHeadersReceived: {
+        addListener: (fn) => {
+          headersListener = fn;
+        },
+      },
     },
     downloads: {
-      onCreated: { addListener: (fn) => (downloadCreatedListener = fn) },
+      onCreated: {
+        addListener: (fn) => {
+          downloadCreatedListener = fn;
+        },
+      },
       onChanged: { addListener: () => {} },
     },
   };
@@ -119,12 +163,35 @@ Deno.test("ManabaBackgroundService: 依存モジュール欠落なく初期化�
   }
 });
 
-async function withMockedBackgroundEnv(options, fn) {
+interface MockBackgroundCalls {
+  canceled: number[];
+  erased: Array<{ id: number }>;
+  downloaded: Array<Record<string, unknown>>;
+  fetched: string[];
+  tabMessages: Array<{ tabId: number; payload: Record<string, unknown> }>;
+  createdTabs: Array<Record<string, unknown>>;
+  onTabRemoved?: (tabId: number) => void;
+}
+
+async function withMockedBackgroundEnv(
+  options: {
+    fetchHandler: (url: string) => Response;
+    onCreateTab?: (opts: Record<string, unknown>, cb?: (tab?: { id?: number }) => void) => void;
+  },
+  fn: (ctx: {
+    calls: MockBackgroundCalls;
+    fireDownloadCreated: (item: WebExtensionDownloadItem) => Promise<void>;
+    sendMessage: (
+      msg: Record<string, unknown>,
+      sender?: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>;
+  }) => Promise<void>,
+): Promise<void> {
   const origBrowser = globalThis.browser;
   const origChrome = globalThis.chrome;
   const origFetch = globalThis.fetch;
 
-  const calls = {
+  const calls: MockBackgroundCalls = {
     canceled: [],
     erased: [],
     downloaded: [],
@@ -132,13 +199,17 @@ async function withMockedBackgroundEnv(options, fn) {
     tabMessages: [],
     createdTabs: [],
   };
-  let downloadCreatedListener = null;
-  let messageListener = null;
+  let downloadCreatedListener: ((item: WebExtensionDownloadItem) => void) | null = null;
+  let messageListener:
+    | ((
+        message: Record<string, unknown>,
+        sender: Record<string, unknown>,
+        sendResponse: (response: unknown) => void,
+      ) => boolean | undefined)
+    | null = null;
 
-  const configText = await Deno.readTextFile(
-    new URL("../source_code/config.json", import.meta.url),
-  );
-  const config = JSON.parse(configText);
+  const configText = await readFile(new URL("../src/config.json", import.meta.url), "utf8");
+  const config = JSON.parse(configText) as ExtensionConfig;
 
   globalThis.browser = undefined;
   globalThis.chrome = {
@@ -146,11 +217,15 @@ async function withMockedBackgroundEnv(options, fn) {
       id: "ext-test-id",
       getURL: (path) => `chrome-extension://ext-test-id/${path}`,
       onInstalled: { addListener: () => {} },
-      onMessage: { addListener: (listener) => (messageListener = listener) },
+      onMessage: {
+        addListener: (listener) => {
+          messageListener = listener;
+        },
+      },
     },
     storage: {
       local: {
-        get: (_keys, cb) => cb({}),
+        get: (_keys, cb) => cb?.({}),
         set: (_items, cb) => cb?.(),
         remove: (_keys, cb) => cb?.(),
       },
@@ -160,7 +235,7 @@ async function withMockedBackgroundEnv(options, fn) {
     },
     tabs: {
       sendMessage: (tabId, payload) => {
-        calls.tabMessages.push({ tabId, payload });
+        calls.tabMessages.push({ tabId, payload: payload as Record<string, unknown> });
         return Promise.resolve();
       },
       onRemoved: {
@@ -169,16 +244,20 @@ async function withMockedBackgroundEnv(options, fn) {
         },
       },
       create: (opts, cb) => {
-        calls.createdTabs.push(opts);
+        calls.createdTabs.push(opts as unknown as Record<string, unknown>);
         if (options.onCreateTab) {
-          options.onCreateTab(opts, cb);
+          options.onCreateTab(opts as unknown as Record<string, unknown>, cb);
           return;
         }
         cb?.({ id: 100 + calls.createdTabs.length });
       },
     },
     downloads: {
-      onCreated: { addListener: (listener) => (downloadCreatedListener = listener) },
+      onCreated: {
+        addListener: (listener) => {
+          downloadCreatedListener = listener;
+        },
+      },
       onChanged: { addListener: () => {} },
       cancel: (id, cb) => {
         calls.canceled.push(id);
@@ -189,36 +268,39 @@ async function withMockedBackgroundEnv(options, fn) {
         cb?.();
       },
       download: (opts, cb) => {
-        calls.downloaded.push(opts);
+        calls.downloaded.push(opts as unknown as Record<string, unknown>);
         cb?.(calls.downloaded.length);
       },
     },
   };
 
-  globalThis.fetch = (input) => {
-    const url = String(input);
-    if (url.endsWith("/config.json")) {
-      return Promise.resolve(
-        new Response(JSON.stringify(config), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        }),
-      );
-    }
-    calls.fetched.push(url);
-    return Promise.resolve(options.fetchHandler(url));
-  };
+  globalThis.fetch = Object.assign(
+    (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/config.json")) {
+        return Promise.resolve(
+          new Response(JSON.stringify(config), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      calls.fetched.push(url);
+      return Promise.resolve(options.fetchHandler(url));
+    },
+    { preconnect: () => {} },
+  ) as unknown as typeof fetch;
 
   try {
     const service = new ManabaBackgroundService();
     service.init();
-    const fireDownloadCreated = async (item) => {
-      downloadCreatedListener(item);
+    const fireDownloadCreated = async (item: WebExtensionDownloadItem) => {
+      downloadCreatedListener?.(item);
       await new Promise((resolve) => setTimeout(resolve, 20));
     };
-    const sendMessage = (msg, sender = {}) =>
-      new Promise((resolve) => {
-        messageListener(msg, sender, resolve);
+    const sendMessage = (msg: Record<string, unknown>, sender: Record<string, unknown> = {}) =>
+      new Promise<Record<string, unknown>>((resolve) => {
+        messageListener?.(msg, sender, (res) => resolve(res as Record<string, unknown>));
       });
     await fn({ calls, fireDownloadCreated, sendMessage });
   } finally {
@@ -228,7 +310,7 @@ async function withMockedBackgroundEnv(options, fn) {
   }
 }
 
-Deno.test("ManabaBackgroundService: 起動時の履歴再通知（完了済み・中断済み・古い開始時刻・自己起動・HTML MIME）は無視する", async () => {
+test("ManabaBackgroundService: 起動時の履歴再通知（完了済み・中断済み・古い開始時刻・自己起動・HTML MIME）は無視する", async () => {
   await withMockedBackgroundEnv(
     {
       fetchHandler: () => new Response("should not fetch", { status: 200 }),
@@ -238,24 +320,9 @@ Deno.test("ManabaBackgroundService: 起動時の履歴再通知（完了済み�
       const freshIso = new Date().toISOString();
       const staleIso = new Date(Date.now() - 5 * 60_000).toISOString();
 
-      await fireDownloadCreated({
-        id: 1,
-        url: keyUrl,
-        state: "complete",
-        startTime: freshIso,
-      });
-      await fireDownloadCreated({
-        id: 2,
-        url: keyUrl,
-        state: "interrupted",
-        startTime: freshIso,
-      });
-      await fireDownloadCreated({
-        id: 3,
-        url: keyUrl,
-        state: "in_progress",
-        startTime: staleIso,
-      });
+      await fireDownloadCreated({ id: 1, url: keyUrl, state: "complete", startTime: freshIso });
+      await fireDownloadCreated({ id: 2, url: keyUrl, state: "interrupted", startTime: freshIso });
+      await fireDownloadCreated({ id: 3, url: keyUrl, state: "in_progress", startTime: staleIso });
       await fireDownloadCreated({
         id: 4,
         url: keyUrl,
@@ -279,7 +346,7 @@ Deno.test("ManabaBackgroundService: 起動時の履歴再通知（完了済み�
   );
 });
 
-Deno.test("ManabaBackgroundService: 新規 .key ダウンロードがログイン画面 HTML を返した場合はフォールバック再ダウンロードしない", async () => {
+test("ManabaBackgroundService: 新規 .key ダウンロードがログイン画面 HTML を返した場合はフォールバック再ダウンロードしない", async () => {
   await withMockedBackgroundEnv(
     {
       fetchHandler: () =>
@@ -303,13 +370,13 @@ Deno.test("ManabaBackgroundService: 新規 .key ダウンロードがログイ�
       assert.deepEqual(calls.fetched, [keyUrl]);
       assert.deepEqual(calls.downloaded, []);
       assert.equal(calls.tabMessages.length, 1);
-      assert.equal(calls.tabMessages[0].payload.ok, false);
-      assert.equal(calls.tabMessages[0].payload.reason, "html_response");
+      assert.equal(calls.tabMessages[0]?.payload.ok, false);
+      assert.equal(calls.tabMessages[0]?.payload.reason, "html_response");
     },
   );
 });
 
-Deno.test("ManabaBackgroundService: Content-Type が octet-stream でも本文が HTML ならフォールバック再ダウンロードしない", async () => {
+test("ManabaBackgroundService: Content-Type が octet-stream でも本文が HTML ならフォールバック再ダウンロードしない", async () => {
   await withMockedBackgroundEnv(
     {
       fetchHandler: () =>
@@ -329,12 +396,12 @@ Deno.test("ManabaBackgroundService: Content-Type が octet-stream でも本文�
       });
 
       assert.deepEqual(calls.downloaded, []);
-      assert.equal(calls.tabMessages[0].payload.reason, "html_response");
+      assert.equal(calls.tabMessages[0]?.payload.reason, "html_response");
     },
   );
 });
 
-Deno.test("ManabaBackgroundService: bypassUrls は url と finalUrl が異なる場合でも一致して再処理を抑制する", async () => {
+test("ManabaBackgroundService: bypassUrls は url と finalUrl が異なる場合でも一致して再処理を抑制する", async () => {
   await withMockedBackgroundEnv(
     {
       fetchHandler: () => new Response("should not fetch", { status: 200 }),
@@ -359,7 +426,7 @@ Deno.test("ManabaBackgroundService: bypassUrls は url と finalUrl が異なる
   );
 });
 
-Deno.test("ManabaBackgroundService: 通常のバイナリ .key ダウンロードが変換失敗した場合は従来どおり元ファイルへフォールバックする", async () => {
+test("ManabaBackgroundService: 通常のバイナリ .key ダウンロードが変換失敗した場合は従来どおり元ファイルへフォールバックする", async () => {
   await withMockedBackgroundEnv(
     {
       fetchHandler: () =>
@@ -381,13 +448,13 @@ Deno.test("ManabaBackgroundService: 通常のバイナリ .key ダウンロー�
       assert.deepEqual(calls.canceled, [13]);
       assert.deepEqual(calls.erased, [{ id: 13 }]);
       assert.equal(calls.downloaded.length, 1);
-      assert.equal(calls.downloaded[0].url, keyUrl);
-      assert.equal(calls.tabMessages[0].payload.ok, false);
+      assert.equal(calls.downloaded[0]?.url, keyUrl);
+      assert.equal(calls.tabMessages[0]?.payload.ok, false);
     },
   );
 });
 
-Deno.test("ManabaBackgroundService: DOWNLOAD_FILE は manaba 添付を別タブ無しで保存し、HTML応答と非manabaホストを拒否する", async () => {
+test("ManabaBackgroundService: DOWNLOAD_FILE は manaba 添付を別タブ無しで保存し、HTML応答と非manabaホストを拒否する", async () => {
   await withMockedBackgroundEnv(
     {
       fetchHandler: (url) => {
@@ -416,7 +483,6 @@ Deno.test("ManabaBackgroundService: DOWNLOAD_FILE は manaba 添付を別タブ�
       },
     },
     async ({ calls, sendMessage }) => {
-      // 通常の PDF ダウンロード
       const okRes = await sendMessage({
         type: "DOWNLOAD_FILE",
         url: "https://cit.manaba.jp/ct/page_1_2_3/handout.pdf?view=full",
@@ -424,12 +490,11 @@ Deno.test("ManabaBackgroundService: DOWNLOAD_FILE は manaba 添付を別タブ�
       assert.equal(okRes.ok, true);
       assert.equal(calls.downloaded.length, 1);
       assert.equal(
-        calls.downloaded[0].url,
+        calls.downloaded[0]?.url,
         "https://cit.manaba.jp/ct/page_1_2_3/handout.pdf?view=full",
       );
-      assert.equal(calls.downloaded[0].filename, undefined);
+      assert.equal(calls.downloaded[0]?.filename, undefined);
 
-      // HTML ページ応答（ログインリダイレクト等）は保存を中止
       const htmlRes = await sendMessage({
         type: "DOWNLOAD_FILE",
         url: "https://cit.manaba.jp/ct/page_1_2_3/login_redirect.pdf?view=full",
@@ -438,7 +503,6 @@ Deno.test("ManabaBackgroundService: DOWNLOAD_FILE は manaba 添付を別タブ�
       assert.equal(htmlRes.reason, "html_response");
       assert.equal(calls.downloaded.length, 1);
 
-      // Content-Disposition: attachment の HTML ファイルは保存を許可
       const attachHtmlRes = await sendMessage({
         type: "DOWNLOAD_FILE",
         url: "https://cit.manaba.jp/ct/page_1_2_3/attachment_html.html?view=full",
@@ -446,7 +510,6 @@ Deno.test("ManabaBackgroundService: DOWNLOAD_FILE は manaba 添付を別タブ�
       assert.equal(attachHtmlRes.ok, true);
       assert.equal(calls.downloaded.length, 2);
 
-      // HEAD 405 非対応時はそのまま downloads API へ委ねる
       const head405Res = await sendMessage({
         type: "DOWNLOAD_FILE",
         url: "https://cit.manaba.jp/ct/page_1_2_3/head_not_allowed.zip?view=full",
@@ -454,7 +517,6 @@ Deno.test("ManabaBackgroundService: DOWNLOAD_FILE は manaba 添付を別タブ�
       assert.equal(head405Res.ok, true);
       assert.equal(calls.downloaded.length, 3);
 
-      // 非 manaba ホストは拒否
       const extRes = await sendMessage({
         type: "DOWNLOAD_FILE",
         url: "https://example.com/evil.pdf",
@@ -466,12 +528,12 @@ Deno.test("ManabaBackgroundService: DOWNLOAD_FILE は manaba 添付を別タブ�
   );
 });
 
-Deno.test("ManabaBackgroundService: OPEN_BACKGROUND_TAB は active: false で別タブを開き、openerTabId 失敗時は無しで再試行する", async () => {
+test("ManabaBackgroundService: OPEN_BACKGROUND_TAB は active: false で別タブを開き、openerTabId 失敗時は無しで再試行する", async () => {
   await withMockedBackgroundEnv(
     {
       fetchHandler: () => new Response(null, { status: 200 }),
       onCreateTab: (opts, cb) => {
-        if (opts.openerTabId === 999) {
+        if (opts.openerTabId === 999 && globalThis.chrome?.runtime) {
           globalThis.chrome.runtime.lastError = { message: "No tab with id: 999" };
           cb?.(undefined);
           delete globalThis.chrome.runtime.lastError;
@@ -481,7 +543,6 @@ Deno.test("ManabaBackgroundService: OPEN_BACKGROUND_TAB は active: false で別
       },
     },
     async ({ calls, sendMessage }) => {
-      // 通常の背面タブ起動（openerTabId 引き継ぎ）
       const okRes = await sendMessage(
         {
           type: "OPEN_BACKGROUND_TAB",
@@ -496,7 +557,6 @@ Deno.test("ManabaBackgroundService: OPEN_BACKGROUND_TAB は active: false で別
         openerTabId: 42,
       });
 
-      // openerTabId が無効な場合は openerTabId なしで再試行
       const retryRes = await sendMessage(
         {
           type: "OPEN_BACKGROUND_TAB",
@@ -515,7 +575,6 @@ Deno.test("ManabaBackgroundService: OPEN_BACKGROUND_TAB は active: false で別
         active: false,
       });
 
-      // 非 manaba ホストは拒否
       const extRes = await sendMessage({
         type: "OPEN_BACKGROUND_TAB",
         url: "https://example.com/other.pdf",
@@ -524,7 +583,6 @@ Deno.test("ManabaBackgroundService: OPEN_BACKGROUND_TAB は active: false で別
       assert.equal(extRes.error, "unsupported_host");
       assert.equal(calls.createdTabs.length, 3);
 
-      // blob:https://*.manaba.jp は許可し、非 manaba の blob: は拒否
       const manabaBlobUrl = "blob:https://cit.manaba.jp/550e8400-e29b-41d4-a716-446655440000";
       const blobOk = await sendMessage(
         { type: "OPEN_BACKGROUND_TAB", url: manabaBlobUrl },
@@ -547,10 +605,10 @@ Deno.test("ManabaBackgroundService: OPEN_BACKGROUND_TAB は active: false で別
   );
 });
 
-Deno.test("ManabaBackgroundService: OPEN_CONVERTED_PDF_TAB は拡張機能側 blob: URL を背面タブで開き閉鎖時に解放する", async () => {
+test("ManabaBackgroundService: OPEN_CONVERTED_PDF_TAB は拡張機能側 blob: URL を背面タブで開き閉鎖時に解放する", async () => {
   const origRevoke = URL.revokeObjectURL;
-  const revoked = [];
-  URL.revokeObjectURL = (url) => {
+  const revoked: string[] = [];
+  URL.revokeObjectURL = (url: string) => {
     revoked.push(url);
   };
   try {
@@ -572,13 +630,13 @@ Deno.test("ManabaBackgroundService: OPEN_CONVERTED_PDF_TAB は拡張機能側 bl
         assert.equal(res.tabId, 321);
         assert.equal(res.filename, "slides.pdf");
         assert.equal(calls.createdTabs.length, 1);
-        assert.equal(calls.createdTabs[0].active, false);
-        assert.equal(calls.createdTabs[0].openerTabId, 12);
-        assert.ok(calls.createdTabs[0].url.startsWith("blob:"));
+        assert.equal(calls.createdTabs[0]?.active, false);
+        assert.equal(calls.createdTabs[0]?.openerTabId, 12);
+        const createdUrl = String(calls.createdTabs[0]?.url || "");
+        assert.ok(createdUrl.startsWith("blob:"));
 
-        // タブ閉鎖時に objectURL を解放する
         calls.onTabRemoved?.(321);
-        assert.deepEqual(revoked, [calls.createdTabs[0].url]);
+        assert.deepEqual(revoked, [createdUrl]);
       },
     );
   } finally {
@@ -586,7 +644,7 @@ Deno.test("ManabaBackgroundService: OPEN_CONVERTED_PDF_TAB は拡張機能側 bl
   }
 });
 
-Deno.test("ManabaBackgroundService: DOWNLOAD_BYTES は .zip / .ics の拡張子を維持して保存し空バイトを拒否する", async () => {
+test("ManabaBackgroundService: DOWNLOAD_BYTES は .zip / .ics の拡張子を維持して保存し空バイトを拒否する", async () => {
   await withMockedBackgroundEnv(
     {
       fetchHandler: () => new Response(null, { status: 200 }),
@@ -600,7 +658,7 @@ Deno.test("ManabaBackgroundService: DOWNLOAD_BYTES は .zip / .ics の拡張子�
       });
       assert.equal(zipRes.ok, true);
       assert.equal(zipRes.filename, "materials.zip");
-      assert.equal(calls.downloaded[0].filename, "materials.zip");
+      assert.equal(calls.downloaded[0]?.filename, "materials.zip");
 
       const icsRes = await sendMessage({
         type: "DOWNLOAD_BYTES",
@@ -610,7 +668,7 @@ Deno.test("ManabaBackgroundService: DOWNLOAD_BYTES は .zip / .ics の拡張子�
       });
       assert.equal(icsRes.ok, true);
       assert.equal(icsRes.filename, "manaba-deadlines.ics");
-      assert.equal(calls.downloaded[1].filename, "manaba-deadlines.ics");
+      assert.equal(calls.downloaded[1]?.filename, "manaba-deadlines.ics");
 
       const emptyRes = await sendMessage({
         type: "DOWNLOAD_BYTES",
@@ -624,11 +682,11 @@ Deno.test("ManabaBackgroundService: DOWNLOAD_BYTES は .zip / .ics の拡張子�
   );
 });
 
-Deno.test("ManabaBackgroundService: OPEN_PREVIEW_HTML_TAB は blob URL タブを開き閉鎖時に解放し非対応環境ではフォールバック応答を返す", async () => {
+test("ManabaBackgroundService: OPEN_PREVIEW_HTML_TAB は blob URL タブを開き閉鎖時に解放し非対応環境ではフォールバック応答を返す", async () => {
   const origCreate = URL.createObjectURL;
   const origRevoke = URL.revokeObjectURL;
-  const revoked = [];
-  URL.revokeObjectURL = (url) => {
+  const revoked: string[] = [];
+  URL.revokeObjectURL = (url: string) => {
     revoked.push(url);
   };
   try {
@@ -648,12 +706,13 @@ Deno.test("ManabaBackgroundService: OPEN_PREVIEW_HTML_TAB は blob URL タブを
         );
         assert.equal(res.ok, true);
         assert.equal(res.tabId, 654);
-        assert.equal(calls.createdTabs[0].active, true);
-        assert.equal(calls.createdTabs[0].openerTabId, 15);
-        assert.ok(calls.createdTabs[0].url.startsWith("blob:"));
+        assert.equal(calls.createdTabs[0]?.active, true);
+        assert.equal(calls.createdTabs[0]?.openerTabId, 15);
+        const createdUrl = String(calls.createdTabs[0]?.url || "");
+        assert.ok(createdUrl.startsWith("blob:"));
 
         calls.onTabRemoved?.(654);
-        assert.deepEqual(revoked, [calls.createdTabs[0].url]);
+        assert.deepEqual(revoked, [createdUrl]);
 
         const emptyRes = await sendMessage({
           type: "OPEN_PREVIEW_HTML_TAB",
@@ -665,7 +724,7 @@ Deno.test("ManabaBackgroundService: OPEN_PREVIEW_HTML_TAB は blob URL タブを
       },
     );
 
-    URL.createObjectURL = undefined;
+    (URL as unknown as { createObjectURL?: unknown }).createObjectURL = undefined;
     await withMockedBackgroundEnv(
       {
         fetchHandler: () => new Response(null, { status: 200 }),
