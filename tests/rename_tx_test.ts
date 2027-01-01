@@ -1,50 +1,61 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-import "../source_code/shared/browser_api.js";
-import "../source_code/shared/filename_utils.js";
-import "../source_code/shared/deadline_guard.js";
-import "../source_code/content/file_renamer.js";
-import "../source_code/content/dom_adapter.js";
-import "../source_code/content/rename_tx.js";
+import { readFile, stat } from "node:fs/promises";
+import { DomAdapter } from "../src/content/dom_adapter.ts";
+import { RenameTransaction } from "../src/content/rename_tx.ts";
+import type { ExtensionConfig, ExtensionManifest } from "../src/types/config.ts";
 
-const { DomAdapter, RenameTransaction } = globalThis.ManabaExt;
+const configText = await readFile(new URL("../src/config.json", import.meta.url), "utf8");
+const config = JSON.parse(configText) as ExtensionConfig;
 
-const configText = await Deno.readTextFile(
-  new URL("../source_code/config.json", import.meta.url),
-);
-const config = JSON.parse(configText);
+interface RecordedCall {
+  url: string | URL | Request;
+  method: string;
+  body: FormData;
+}
 
-function createMockReportDom({ deadlineText = "2099-12-01 23:59", files = ["main.pdf"] }) {
+function createMockReportDom({
+  deadlineText = "2099-12-01 23:59",
+  files = ["main.pdf"],
+}: {
+  deadlineText?: string;
+  files?: string[];
+}) {
   const hiddenInputs = [
-    { name: "manaba-form", value: "1", getAttribute: (n) => (n === "name" ? "manaba-form" : null) },
+    {
+      name: "manaba-form",
+      value: "1",
+      getAttribute: (n: string) => (n === "name" ? "manaba-form" : null),
+    },
     {
       name: "SessionValue1",
       value: "TOKEN_1",
-      getAttribute: (n) => (n === "name" ? "SessionValue1" : null),
+      getAttribute: (n: string) => (n === "name" ? "SessionValue1" : null),
     },
     {
       name: "SessionValue",
       value: "@1",
-      getAttribute: (n) => (n === "name" ? "SessionValue" : null),
+      getAttribute: (n: string) => (n === "name" ? "SessionValue" : null),
     },
   ];
 
   const fileInput = {
     name: "RptSubmitFile",
-    getAttribute: (n) => {
+    getAttribute: (n: string) => {
       if (n === "name") return "RptSubmitFile";
       if (n === "onchange") {
         return "if(this.form && this.value){manaba.submit_with_button(this.form,'action_ReportStudent_submitdone');}";
       }
       return null;
     },
-  };
+  } as unknown as HTMLInputElement;
 
   const form = {
     action: "https://cit.manaba.jp/ct/course_1_report_2",
-    getAttribute: (n) => (n === "action" ? "course_1_report_2" : null),
-    querySelectorAll: (sel) => (sel.includes('type="hidden"') ? hiddenInputs : []),
+    getAttribute: (n: string) => (n === "action" ? "course_1_report_2" : null),
+    querySelectorAll: (sel: string) => (sel.includes('type="hidden"') ? hiddenInputs : []),
     querySelector: () => null,
-  };
+  } as unknown as HTMLFormElement;
 
   const deleteControl = {
     tagName: "INPUT",
@@ -53,34 +64,34 @@ function createMockReportDom({ deadlineText = "2099-12-01 23:59", files = ["main
     value: "",
     dataset: {},
     querySelector: () => null,
-    getAttribute: (n) => {
+    getAttribute: (n: string) => {
       if (n === "type") return "image";
       if (n === "name") return "action_ReportStudent_datadelete_rptdata100";
       if (n === "title") return "削除";
       return null;
     },
-  };
+  } as unknown as Element;
 
   const rows = files.map((fname) => {
+    const rowObj: { querySelectorAll: (sel: string) => unknown[] } = {
+      querySelectorAll: (sel: string) => {
+        if (sel === "a[href]") return [link];
+        return [link, deleteControl];
+      },
+    };
     const link = {
       textContent: fname,
       href: `https://cit.manaba.jp/ct/course_1_report_2_100/${fname}`,
       dataset: {},
-      getAttribute: (n) => (n === "href" ? `course_1_report_2_100/${fname}` : null),
+      getAttribute: (n: string) => (n === "href" ? `course_1_report_2_100/${fname}` : null),
       closest: () => rowObj,
-    };
-    const rowObj = {
-      querySelectorAll: (sel) => {
-        if (sel === "a[href]") return [link];
-        return [link, deleteControl];
-      },
     };
     return rowObj;
   });
 
   const tableRows = [
     {
-      querySelector: (sel) => {
+      querySelector: (sel: string) => {
         if (sel === "th") return { textContent: "受付終了日時" };
         if (sel === "td") return { textContent: deadlineText };
         return null;
@@ -89,18 +100,18 @@ function createMockReportDom({ deadlineText = "2099-12-01 23:59", files = ["main
   ];
 
   const doc = {
-    querySelector: (sel) => {
+    querySelector: (sel: string) => {
       if (sel.includes("form")) return form;
       return null;
     },
-    querySelectorAll: (sel) => {
+    querySelectorAll: (sel: string) => {
       if (sel.includes("stdlist")) {
         return [{ querySelectorAll: () => tableRows }];
       }
       if (sel.includes(".report-form")) {
         return [
           {
-            querySelectorAll: (subSel) => {
+            querySelectorAll: (subSel: string) => {
               if (subSel === "a[href]") {
                 return rows.flatMap((r) => r.querySelectorAll("a[href]"));
               }
@@ -111,29 +122,30 @@ function createMockReportDom({ deadlineText = "2099-12-01 23:59", files = ["main
       }
       return [];
     },
-  };
+  } as unknown as Document;
 
   return { doc, form, fileInput, deleteControl };
 }
 
-Deno.test("RenameTransaction: 新ファイル先出しアップロード -> 存在検証 -> 新トークンで旧削除の順序で実行する", async () => {
+test("RenameTransaction: 新ファイル先出しアップロード -> 存在検証 -> 新トークンで旧削除の順序で実行する", async () => {
   const { doc, form, fileInput, deleteControl } = createMockReportDom({
     files: ["main.pdf"],
   });
 
-  const calls = [];
+  const calls: RecordedCall[] = [];
   let reloaded = false;
   const origParseHtml = DomAdapter.parseHtml;
   const origExtractUploaded = DomAdapter.extractUploadedFiles;
 
-  DomAdapter.parseHtml = (html) => ({
-    _html: html,
-    querySelector: () => ({
-      querySelectorAll: () => [
-        { name: "SessionValue1", value: "TOKEN_2", getAttribute: () => "SessionValue1" },
-      ],
-    }),
-  });
+  DomAdapter.parseHtml = (html: string) =>
+    ({
+      _html: html,
+      querySelector: () => ({
+        querySelectorAll: () => [
+          { name: "SessionValue1", value: "TOKEN_2", getAttribute: () => "SessionValue1" },
+        ],
+      }),
+    }) as unknown as Document;
   DomAdapter.extractUploadedFiles = () => [
     { filename: "main.pdf", href: "old" },
     { filename: "renamed.pdf", href: "new" },
@@ -145,7 +157,7 @@ Deno.test("RenameTransaction: 新ファイル先出しアップロード -> 存�
         reloaded = true;
       },
       fetchImpl: (url, init = {}) => {
-        calls.push({ url, method: init.method || "GET", body: init.body });
+        calls.push({ url, method: init.method || "GET", body: init.body as FormData });
         if (calls.length === 1) {
           return Promise.resolve(new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }));
         }
@@ -173,28 +185,28 @@ Deno.test("RenameTransaction: 新ファイル先出しアップロード -> 存�
     // Step 3: POST new file first
     assert.equal(calls[1].method, "POST");
     assert.equal(calls[1].body.get("action_ReportStudent_submitdone"), "1");
-    assert.equal(calls[1].body.get("RptSubmitFile").name, "renamed.pdf");
+    assert.equal((calls[1].body.get("RptSubmitFile") as File).name, "renamed.pdf");
     // Step 4: POST delete old with fresh TOKEN_2 (.x/.y のみ・空 file フィールド付き)
     assert.equal(calls[2].method, "POST");
     assert.equal(calls[2].body.get("SessionValue1"), "TOKEN_2");
     assert.equal(calls[2].body.get("action_ReportStudent_datadelete_rptdata100.x"), "1");
     assert.equal(calls[2].body.get("action_ReportStudent_datadelete_rptdata100.y"), "1");
     assert.equal(calls[2].body.get("action_ReportStudent_datadelete_rptdata100"), null);
-    assert.equal(calls[2].body.get("RptSubmitFile").name, "");
+    assert.equal((calls[2].body.get("RptSubmitFile") as File).name, "");
   } finally {
     DomAdapter.parseHtml = origParseHtml;
     DomAdapter.extractUploadedFiles = origExtractUploaded;
   }
 });
 
-Deno.test("RenameTransaction: 締切直前ならリクエスト前に中止し旧ファイルを一切触らない", async () => {
+test("RenameTransaction: 締切直前ならリクエスト前に中止し旧ファイルを一切触らない", async () => {
   const nearDeadline = new Date(Date.now() + 10_000);
-  const pad = (n) => String(n).padStart(2, "0");
-  const deadlineStr = `${nearDeadline.getFullYear()}-${pad(nearDeadline.getMonth() + 1)}-${
-    pad(nearDeadline.getDate())
-  } ${pad(nearDeadline.getHours())}:${pad(nearDeadline.getMinutes())}:${
-    pad(nearDeadline.getSeconds())
-  }`;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const deadlineStr = `${nearDeadline.getFullYear()}-${pad(nearDeadline.getMonth() + 1)}-${pad(
+    nearDeadline.getDate(),
+  )} ${pad(nearDeadline.getHours())}:${pad(nearDeadline.getMinutes())}:${pad(
+    nearDeadline.getSeconds(),
+  )}`;
 
   const { doc, form, fileInput, deleteControl } = createMockReportDom({
     deadlineText: deadlineStr,
@@ -223,7 +235,7 @@ Deno.test("RenameTransaction: 締切直前ならリクエスト前に中止し�
   assert.equal(fetchCalled, false);
 });
 
-Deno.test("RenameTransaction: 削除先行フォールバック後の再アップロード失敗時は backup_download を発動する", async () => {
+test("RenameTransaction: 削除先行フォールバック後の再アップロード失敗時は backup_download を発動する", async () => {
   const { doc, form, fileInput, deleteControl } = createMockReportDom({
     files: ["main.pdf"],
   });
@@ -235,7 +247,7 @@ Deno.test("RenameTransaction: 削除先行フォールバック後の再アッ�
   const origParseHtml = DomAdapter.parseHtml;
   const origExtractUploaded = DomAdapter.extractUploadedFiles;
 
-  DomAdapter.parseHtml = () => ({ querySelector: () => null });
+  DomAdapter.parseHtml = () => ({ querySelector: () => null }) as unknown as Document;
   // 先出しアップロードでは新ファイルが反映されなかったケースを模擬
   DomAdapter.extractUploadedFiles = () => [{ filename: "main.pdf", href: "old" }];
 
@@ -284,7 +296,7 @@ Deno.test("RenameTransaction: 削除先行フォールバック後の再アッ�
   }
 });
 
-Deno.test("RenameTransaction: 削除レスポンスHTMLに旧ファイル削除キーが残っていれば失敗として通知する", async () => {
+test("RenameTransaction: 削除レスポンスHTMLに旧ファイル削除キーが残っていれば失敗として通知する", async () => {
   const { doc, form, fileInput, deleteControl } = createMockReportDom({
     files: ["main.pdf"],
   });
@@ -292,10 +304,11 @@ Deno.test("RenameTransaction: 削除レスポンスHTMLに旧ファイル削除�
   const origParseHtml = DomAdapter.parseHtml;
   const origExtractUploaded = DomAdapter.extractUploadedFiles;
 
-  DomAdapter.parseHtml = (html) => ({
-    _html: html,
-    querySelector: () => null,
-  });
+  DomAdapter.parseHtml = (html: string) =>
+    ({
+      _html: html,
+      querySelector: () => null,
+    }) as unknown as Document;
   DomAdapter.extractUploadedFiles = () => [
     { filename: "main.pdf", href: "old" },
     { filename: "renamed.pdf", href: "new" },
@@ -346,7 +359,7 @@ Deno.test("RenameTransaction: 削除レスポンスHTMLに旧ファイル削除�
   }
 });
 
-Deno.test("RenameTransaction.executeSubmittedRename: 元Blob確保 -> 提出取消 -> 新アップロード -> 旧削除 -> 再提出まで自動実行する", async () => {
+test("RenameTransaction.executeSubmittedRename: 元Blob確保 -> 提出取消 -> 新アップロード -> 旧削除 -> 再提出まで自動実行する", async () => {
   const { doc, form, fileInput, deleteControl } = createMockReportDom({
     files: ["26G1012.pdf"],
   });
@@ -355,22 +368,22 @@ Deno.test("RenameTransaction.executeSubmittedRename: 元Blob確保 -> 提出取�
     tagName: "INPUT",
     name: "action_ReportStudent_submitcancel",
     value: "提出取消(再提出する)",
-    getAttribute: (n) => {
+    getAttribute: (n: string) => {
       if (n === "name") return "action_ReportStudent_submitcancel";
       if (n === "value") return "提出取消(再提出する)";
       return null;
     },
-  };
+  } as unknown as Element;
   const commitControl = {
     tagName: "INPUT",
     name: "action_ReportStudent_commitdone",
     value: "提出",
-    getAttribute: (n) => {
+    getAttribute: (n: string) => {
       if (n === "name") return "action_ReportStudent_commitdone";
       if (n === "value") return "提出";
       return null;
     },
-  };
+  } as unknown as Element;
 
   const origParseHtml = DomAdapter.parseHtml;
   const origExtractUploaded = DomAdapter.extractUploadedFiles;
@@ -378,18 +391,18 @@ Deno.test("RenameTransaction.executeSubmittedRename: 元Blob確保 -> 提出取�
   const origFindCommit = DomAdapter.findCommitSubmitControl;
   const origFindCancel = DomAdapter.findCancelSubmitControl;
 
-  const makeMockHtmlDoc = (stage) => {
+  const makeMockHtmlDoc = (stage: string) => {
     const token = `TOKEN_${stage}`;
     const mockForm = {
       action: "https://cit.manaba.jp/ct/course_1_report_2",
-      getAttribute: (n) => (n === "action" ? "course_1_report_2" : null),
-      querySelectorAll: (sel) => {
+      getAttribute: (n: string) => (n === "action" ? "course_1_report_2" : null),
+      querySelectorAll: (sel: string) => {
         if (sel.includes('type="hidden"')) {
           return [{ name: "SessionValue1", value: token, getAttribute: () => "SessionValue1" }];
         }
         return [];
       },
-      querySelector: (sel) => {
+      querySelector: (sel: string) => {
         if (sel.includes('type="file"')) return fileInput;
         return null;
       },
@@ -398,21 +411,21 @@ Deno.test("RenameTransaction.executeSubmittedRename: 元Blob確保 -> 提出取�
       _stage: stage,
       querySelector: () => mockForm,
       querySelectorAll: () => [],
-    };
+    } as unknown as Document;
   };
 
-  DomAdapter.parseHtml = (html) => makeMockHtmlDoc(html);
+  DomAdapter.parseHtml = (html: string) => makeMockHtmlDoc(html);
   DomAdapter.findDeleteControlForFilename = () => deleteControl;
   DomAdapter.findCommitSubmitControl = (scope) =>
-    scope?._stage === "RESUBMITTED" ? null : commitControl;
+    (scope as unknown as { _stage?: string })?._stage === "RESUBMITTED" ? null : commitControl;
   DomAdapter.findCancelSubmitControl = (scope) =>
-    scope?._stage === "RESUBMITTED" ? cancelControl : null;
+    (scope as unknown as { _stage?: string })?._stage === "RESUBMITTED" ? cancelControl : null;
   DomAdapter.extractUploadedFiles = () => [
     { filename: "26G1012.pdf", href: "old" },
     { filename: "26G1012_renamed.pdf", href: "new" },
   ];
 
-  const requests = [];
+  const requests: RecordedCall[] = [];
   let reloaded = false;
 
   try {
@@ -422,7 +435,7 @@ Deno.test("RenameTransaction.executeSubmittedRename: 元Blob確保 -> 提出取�
       },
       confirmSubmittedRename: () => true,
       fetchImpl: (url, init = {}) => {
-        requests.push({ url, method: init.method || "GET", body: init.body });
+        requests.push({ url, method: init.method || "GET", body: init.body as FormData });
         if (requests.length === 1) {
           return Promise.resolve(new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }));
         }
@@ -451,7 +464,7 @@ Deno.test("RenameTransaction.executeSubmittedRename: 元Blob確保 -> 提出取�
     assert.equal(reloaded, true);
     assert.equal(requests.length, 5);
     assert.equal(requests[1].body.get("action_ReportStudent_submitcancel"), "提出取消(再提出する)");
-    assert.equal(requests[2].body.get("RptSubmitFile").name, "26G1012_renamed.pdf");
+    assert.equal((requests[2].body.get("RptSubmitFile") as File).name, "26G1012_renamed.pdf");
     assert.equal(requests[3].body.get("action_ReportStudent_datadelete_rptdata100.x"), "1");
     assert.equal(requests[4].body.get("action_ReportStudent_commitdone"), "提出");
     assert.equal(requests[4].body.get("SessionValue1"), "TOKEN_AFTER_DELETE");
@@ -464,7 +477,7 @@ Deno.test("RenameTransaction.executeSubmittedRename: 元Blob確保 -> 提出取�
   }
 });
 
-Deno.test("RenameTransaction.executeSubmittedRename: 再提出確定失敗時は緊急退避し partialDraft を返す", async () => {
+test("RenameTransaction.executeSubmittedRename: 再提出確定失敗時は緊急退避し partialDraft を返す", async () => {
   const { doc, form, fileInput, deleteControl } = createMockReportDom({
     files: ["26G1012.pdf"],
   });
@@ -473,16 +486,15 @@ Deno.test("RenameTransaction.executeSubmittedRename: 再提出確定失敗時は
     tagName: "INPUT",
     name: "action_ReportStudent_submitcancel",
     value: "提出取消(再提出する)",
-    getAttribute: (
-      n,
-    ) => (n === "name" ? "action_ReportStudent_submitcancel" : "提出取消(再提出する)"),
-  };
+    getAttribute: (n: string) =>
+      n === "name" ? "action_ReportStudent_submitcancel" : "提出取消(再提出する)",
+  } as unknown as Element;
   const commitControl = {
     tagName: "INPUT",
     name: "action_ReportStudent_commitdone",
     value: "提出",
-    getAttribute: (n) => (n === "name" ? "action_ReportStudent_commitdone" : "提出"),
-  };
+    getAttribute: (n: string) => (n === "name" ? "action_ReportStudent_commitdone" : "提出"),
+  } as unknown as Element;
 
   const origParseHtml = DomAdapter.parseHtml;
   const origExtractUploaded = DomAdapter.extractUploadedFiles;
@@ -490,14 +502,15 @@ Deno.test("RenameTransaction.executeSubmittedRename: 再提出確定失敗時は
   const origFindCommit = DomAdapter.findCommitSubmitControl;
   const origFindCancel = DomAdapter.findCancelSubmitControl;
 
-  DomAdapter.parseHtml = () => ({
-    querySelector: () => ({
-      action: "https://cit.manaba.jp/ct/course_1_report_2",
-      getAttribute: () => "course_1_report_2",
-      querySelectorAll: () => [],
-      querySelector: () => fileInput,
-    }),
-  });
+  DomAdapter.parseHtml = () =>
+    ({
+      querySelector: () => ({
+        action: "https://cit.manaba.jp/ct/course_1_report_2",
+        getAttribute: () => "course_1_report_2",
+        querySelectorAll: () => [],
+        querySelector: () => fileInput,
+      }),
+    }) as unknown as Document;
   DomAdapter.findDeleteControlForFilename = () => deleteControl;
   DomAdapter.findCommitSubmitControl = () => commitControl;
   DomAdapter.findCancelSubmitControl = () => null;
@@ -551,23 +564,26 @@ Deno.test("RenameTransaction.executeSubmittedRename: 再提出確定失敗時は
   }
 });
 
-Deno.test("manifest.json: 宣言された全スクリプト・リソースファイルが実在する", async () => {
+test("manifest.json: 宣言された全スクリプト・リソースファイルが実在する", async () => {
   const manifestUrl = new URL("../source_code/manifest.json", import.meta.url);
-  const manifest = JSON.parse(await Deno.readTextFile(manifestUrl));
+  const manifest = JSON.parse(await readFile(manifestUrl, "utf8")) as ExtensionManifest;
+  const action = manifest.action as { default_popup?: string } | undefined;
+  const icons = (manifest.icons ?? {}) as Record<string, string>;
+  const warList = (manifest.web_accessible_resources ?? []) as Array<{ resources?: string[] }>;
   const bgFiles = [
     ...(manifest.background?.scripts || []),
     ...(manifest.background?.service_worker ? [manifest.background.service_worker] : []),
   ];
   const files = [
     ...bgFiles,
-    manifest.action.default_popup,
-    ...Object.values(manifest.icons),
-    ...manifest.content_scripts.flatMap((cs) => [...(cs.css || []), ...(cs.js || [])]),
-    ...manifest.web_accessible_resources.flatMap((war) => war.resources || []),
+    ...(action?.default_popup ? [action.default_popup] : []),
+    ...Object.values(icons),
+    ...(manifest.content_scripts ?? []).flatMap((cs) => [...(cs.css || []), ...(cs.js || [])]),
+    ...warList.flatMap((war) => war.resources || []),
   ];
 
   for (const relPath of files) {
-    const stat = await Deno.stat(new URL(`../source_code/${relPath}`, import.meta.url));
-    assert.equal(stat.isFile, true, `Missing manifest asset: ${relPath}`);
+    const fileStat = await stat(new URL(`../source_code/${relPath}`, import.meta.url));
+    assert.equal(fileStat.isFile(), true, `Missing manifest asset: ${relPath}`);
   }
 });

@@ -1,12 +1,13 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-import "../source_code/shared/filename_utils.js";
-import "../source_code/content/download_manager.js";
-
-const { ManabaDownloadManager } = globalThis.ManabaExt;
+import { readFile } from "node:fs/promises";
+import { ManabaDownloadManager } from "../src/content/download_manager.ts";
+import type { ExtensionConfig } from "../src/types/config.ts";
+import type { BackgroundRequestMessage } from "../src/types/messages.ts";
 
 const CONFIG = JSON.parse(
-  await Deno.readTextFile(new URL("../source_code/config.json", import.meta.url)),
-);
+  await readFile(new URL("../src/config.json", import.meta.url), "utf8"),
+) as ExtensionConfig;
 
 function makeAnchor({
   href,
@@ -15,26 +16,33 @@ function makeAnchor({
   onclick = "",
   dataset = {},
   closestMatches = [],
-}) {
+}: {
+  href: string;
+  text?: string;
+  download?: string | null;
+  onclick?: string;
+  dataset?: Record<string, string>;
+  closestMatches?: string[];
+}): Element {
   return {
     href,
     textContent: text,
     dataset: { ...dataset },
-    hasAttribute: (name) => name === "download" && download !== null,
-    getAttribute: (name) => {
+    hasAttribute: (name: string) => name === "download" && download !== null,
+    getAttribute: (name: string) => {
       if (name === "href") return href;
       if (name === "download") return download;
       if (name === "onclick") return onclick;
       return null;
     },
-    closest: (selector) => {
+    closest: (selector: string) => {
       if (selector === "a[href]") return null;
       return closestMatches.some((token) => selector.includes(token)) ? {} : null;
     },
-  };
+  } as unknown as Element;
 }
 
-Deno.test("ManabaDownloadManager.normalizeDownloadOpenMode: 有効値のみ許可し不正値は background-tab に正規化する", () => {
+test("ManabaDownloadManager.normalizeDownloadOpenMode: 有効値のみ許可し不正値は background-tab に正規化する", () => {
   assert.equal(ManabaDownloadManager.normalizeDownloadOpenMode("background-tab"), "background-tab");
   assert.equal(ManabaDownloadManager.normalizeDownloadOpenMode("silent"), "silent");
   assert.equal(ManabaDownloadManager.normalizeDownloadOpenMode("default"), "default");
@@ -43,7 +51,7 @@ Deno.test("ManabaDownloadManager.normalizeDownloadOpenMode: 有効値のみ許�
   assert.equal(ManabaDownloadManager.normalizeDownloadOpenMode(null), "background-tab");
 });
 
-Deno.test("ManabaDownloadManager.resolveDownloadTarget: manaba の各種添付ファイルリンクを検出し、非対象・プレビュー・.key を除外する", () => {
+test("ManabaDownloadManager.resolveDownloadTarget: manaba の各種添付ファイルリンクを検出し、非対象・プレビュー・.key を除外する", () => {
   const pageUrl = "https://cit.manaba.jp/ct/page_1856555c1673781";
 
   // 1. コースコンテンツ ?view=full PDF
@@ -55,8 +63,7 @@ Deno.test("ManabaDownloadManager.resolveDownloadTarget: manaba の各種添付�
   assert.deepEqual(
     ManabaDownloadManager.resolveDownloadTarget(pagePdf, pageUrl, { skipKeyFiles: true }),
     {
-      url:
-        "https://cit.manaba.jp/ct/page_1856555c1673781_2148599192_537934485/schedule.pdf?view=full",
+      url: "https://cit.manaba.jp/ct/page_1856555c1673781_2148599192_537934485/schedule.pdf?view=full",
       displayName: "schedule.pdf",
       requestedFilename: "",
     },
@@ -75,8 +82,7 @@ Deno.test("ManabaDownloadManager.resolveDownloadTarget: manaba の各種添付�
       { skipKeyFiles: true },
     ),
     {
-      url:
-        "https://cit.manaba.jp/ct/course_1671612_news_1945572__2417063741/12%E6%9C%887%E6%97%A5.pdf?view=full",
+      url: "https://cit.manaba.jp/ct/course_1671612_news_1945572__2417063741/12%E6%9C%887%E6%97%A5.pdf?view=full",
       displayName: "12月7日.pdf",
       requestedFilename: "",
     },
@@ -196,33 +202,34 @@ Deno.test("ManabaDownloadManager.resolveDownloadTarget: manaba の各種添付�
     text: "custom.bin",
     download: "custom.bin",
   });
-  assert.deepEqual(
-    ManabaDownloadManager.resolveDownloadTarget(downloadAttrAnchor, pageUrl),
-    {
-      url: "https://cit.manaba.jp/ct/page_1_2_3/raw.bin",
-      displayName: "custom.bin",
-      requestedFilename: "custom.bin",
-    },
-  );
+  assert.deepEqual(ManabaDownloadManager.resolveDownloadTarget(downloadAttrAnchor, pageUrl), {
+    url: "https://cit.manaba.jp/ct/page_1_2_3/raw.bin",
+    displayName: "custom.bin",
+    requestedFilename: "custom.bin",
+  });
 });
 
-Deno.test("ManabaDownloadManager: 3モード（background-tab / silent / default）と修飾キーを正しく切り替える", async () => {
-  let clickListener = null;
+test("ManabaDownloadManager: 3モード（background-tab / silent / default）と修飾キーを正しく切り替える", async () => {
+  let clickListener: ((event: MouseEvent) => void) | null = null;
   const mockDoc = {
     body: null,
-    addEventListener: (_evt, fn) => {
+    addEventListener: (_evt: string, fn: (event: MouseEvent) => void) => {
       clickListener = fn;
     },
     removeEventListener: () => {
       clickListener = null;
     },
-  };
+  } as unknown as Document;
 
-  const sentMessages = [];
-  const toasts = [];
+  const sentMessages: BackgroundRequestMessage[] = [];
+  const toasts: Array<{
+    tpl: string | undefined;
+    vars: Record<string, string | number> | undefined;
+    tone: string | undefined;
+  }> = [];
   const manager = new ManabaDownloadManager(CONFIG, {
     documentRef: mockDoc,
-    locationRef: { href: "https://cit.manaba.jp/ct/page_1856555c1673781" },
+    locationRef: { href: "https://cit.manaba.jp/ct/page_1856555c1673781" } as Location,
     uiManager: {
       showFormattedToast: (tpl, vars, tone) => {
         toasts.push({ tpl, vars, tone });
@@ -239,8 +246,8 @@ Deno.test("ManabaDownloadManager: 3モード（background-tab / silent / default
     textContent: "handout.pdf",
     dataset: {},
     hasAttribute: () => false,
-    getAttribute: (n) => (n === "href" ? "page_1_2_3/handout.pdf?view=full" : null),
-    closest: (sel) => (sel === "a[href]" ? pdfAnchor : null),
+    getAttribute: (n: string) => (n === "href" ? "page_1_2_3/handout.pdf?view=full" : null),
+    closest: (sel: string) => (sel === "a[href]" ? pdfAnchor : null),
   };
 
   // デフォルト（background-tab）では OPEN_BACKGROUND_TAB を送信
@@ -249,8 +256,8 @@ Deno.test("ManabaDownloadManager: 3モード（background-tab / silent / default
 
   let prevented = 0;
   let stopped = 0;
-  const fireClick = (extra = {}) => {
-    clickListener({
+  const fireClick = (extra: Partial<MouseEvent> = {}) => {
+    clickListener?.({
       defaultPrevented: false,
       button: 0,
       metaKey: false,
@@ -258,10 +265,14 @@ Deno.test("ManabaDownloadManager: 3モード（background-tab / silent / default
       shiftKey: false,
       altKey: false,
       target: pdfAnchor,
-      preventDefault: () => prevented++,
-      stopPropagation: () => stopped++,
+      preventDefault: () => {
+        prevented++;
+      },
+      stopPropagation: () => {
+        stopped++;
+      },
       ...extra,
-    });
+    } as unknown as MouseEvent);
   };
 
   fireClick();
@@ -304,12 +315,20 @@ Deno.test("ManabaDownloadManager: 3モード（background-tab / silent / default
   assert.equal(clickListener, null);
 });
 
-Deno.test("ManabaDownloadManager: openInBackgroundTab / downloadInBackground のフォールバックと HTML 応答抑止", async () => {
-  const toasts = [];
+test("ManabaDownloadManager: openInBackgroundTab / downloadInBackground のフォールバックと HTML 応答抑止", async () => {
+  const toasts: Array<{
+    tpl: string | undefined;
+    vars: Record<string, string | number> | undefined;
+    tone: string | undefined;
+  }> = [];
   let fallbackClicked = false;
-  let fallbackDownloadAttr = null;
-  let fallbackHref = null;
-  const openedFallback = [];
+  let fallbackDownloadAttr: string | null = null;
+  let fallbackHref: string | null = null;
+  const openedFallback: Array<{
+    url: string | URL | undefined;
+    name: string | undefined;
+    features: string | undefined;
+  }> = [];
 
   const mockDoc = {
     body: {
@@ -317,10 +336,10 @@ Deno.test("ManabaDownloadManager: openInBackgroundTab / downloadInBackground の
     },
     createElement: () => ({
       dataset: {},
-      set href(v) {
+      set href(v: string) {
         fallbackHref = v;
       },
-      set download(v) {
+      set download(v: string) {
         fallbackDownloadAttr = v;
       },
       click: () => {
@@ -328,7 +347,7 @@ Deno.test("ManabaDownloadManager: openInBackgroundTab / downloadInBackground の
       },
       remove: () => {},
     }),
-  };
+  } as unknown as Document;
 
   const target = {
     url: "https://cit.manaba.jp/ct/page_1_2_3/doc.pdf?view=full",
@@ -340,25 +359,27 @@ Deno.test("ManabaDownloadManager: openInBackgroundTab / downloadInBackground の
   const bgTabManager = new ManabaDownloadManager(CONFIG, {
     documentRef: mockDoc,
     uiManager: {
-      showFormattedToast: (tpl, vars, tone) => toasts.push({ tpl, vars, tone }),
+      showFormattedToast: (tpl, vars, tone) => {
+        toasts.push({ tpl, vars, tone });
+      },
     },
     sendMessage: () => Promise.reject(new Error("Extension context invalidated")),
     openWindow: (url, name, features) => {
       openedFallback.push({ url, name, features });
-      return {};
+      return {} as Window;
     },
   });
   const bgTabRes = await bgTabManager.openInBackgroundTab(target);
   assert.equal(bgTabRes.fallback, true);
-  assert.deepEqual(openedFallback, [
-    { url: target.url, name: "_blank", features: "noopener" },
-  ]);
+  assert.deepEqual(openedFallback, [{ url: target.url, name: "_blank", features: "noopener" }]);
 
   // DOWNLOAD_FILE が html_response の場合は警告トーストのみで保存しない
   const htmlManager = new ManabaDownloadManager(CONFIG, {
     documentRef: mockDoc,
     uiManager: {
-      showFormattedToast: (tpl, vars, tone) => toasts.push({ tpl, vars, tone }),
+      showFormattedToast: (tpl, vars, tone) => {
+        toasts.push({ tpl, vars, tone });
+      },
     },
     sendMessage: () => Promise.resolve({ ok: false, reason: "html_response" }),
   });
@@ -372,7 +393,9 @@ Deno.test("ManabaDownloadManager: openInBackgroundTab / downloadInBackground の
   const errorManager = new ManabaDownloadManager(CONFIG, {
     documentRef: mockDoc,
     uiManager: {
-      showFormattedToast: (tpl, vars, tone) => toasts.push({ tpl, vars, tone }),
+      showFormattedToast: (tpl, vars, tone) => {
+        toasts.push({ tpl, vars, tone });
+      },
     },
     sendMessage: () => Promise.reject(new Error("Extension context invalidated")),
   });

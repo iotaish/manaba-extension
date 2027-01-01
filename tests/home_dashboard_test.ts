@@ -1,21 +1,36 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-
-globalThis.__MANABA_EXT_TEST__ = true;
-await import("../source_code/shared/deadline_utils.js");
-await import("../source_code/shared/browser_api.js");
-await import("../source_code/content/home_dashboard.js");
-
-const { ManabaHomeDashboard } = globalThis.ManabaExt;
+import { ManabaHomeDashboard } from "../src/content/home_dashboard.ts";
+import type { ExtensionConfig } from "../src/types/config.ts";
+import type { BackgroundRequestMessage, BackgroundResponse } from "../src/types/messages.ts";
 
 // ---- 最小 DOM モック --------------------------------------------------------
-// Deno には DOM / DOMParser が無いため、home_dashboard.js が使用する API だけを再現する。
-// テンプレートのツリーは source_code/content/fragments/home_dashboard.html と同一構造で組み立てる。
+// Bun には DOM / DOMParser が無いため、home_dashboard.ts が使用する API だけを再現する。
+// テンプレートのツリーは src/content/ui.html と同一構造で組み立てる。
 
-function dataAttributeName(prop) {
-  return "data-" + String(prop).replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+function dataAttributeName(prop: string): string {
+  return `data-${String(prop).replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
 }
 
-function makeEvent(type, props = {}) {
+interface MockEvent {
+  type: string;
+  target: MockElement | null;
+  key?: string;
+  defaultPrevented: boolean;
+  __propagationStopped: boolean;
+  preventDefault: () => void;
+  stopPropagation: () => void;
+}
+
+function makeEvent(
+  type: string,
+  props: {
+    key?: string;
+    target?: MockElement | null;
+    preventDefault?: () => void;
+    stopPropagation?: () => void;
+  } = {},
+): MockEvent {
   return {
     type,
     target: null,
@@ -31,8 +46,25 @@ function makeEvent(type, props = {}) {
   };
 }
 
+type MockListener = (event: MockEvent) => void;
+
 class MockElement {
-  constructor(tagName) {
+  tagName: string;
+  attributes: Map<string, string>;
+  children: MockElement[];
+  parentElement: MockElement | null;
+  listeners: Map<string, MockListener[]>;
+  _text: string;
+  value: string;
+  title: string;
+  readyState: string;
+  focused: boolean;
+  clicked: boolean;
+  content: { firstElementChild: MockElement } | null;
+  dataset: Record<string, string | undefined>;
+  createElement?: (tag: string) => MockElement;
+
+  constructor(tagName: string) {
     this.tagName = String(tagName).toUpperCase();
     this.attributes = new Map();
     this.children = [];
@@ -40,20 +72,24 @@ class MockElement {
     this.listeners = new Map();
     this._text = "";
     this.value = "";
+    this.title = "";
+    this.readyState = "complete";
     this.focused = false;
     this.clicked = false;
     this.content = null;
-    this.dataset = new Proxy({}, {
+    this.dataset = new Proxy({} as Record<string, string | undefined>, {
       get: (_, prop) => {
         if (typeof prop !== "string") return undefined;
         const value = this.getAttribute(dataAttributeName(prop));
         return value === null ? undefined : value;
       },
       set: (_, prop, value) => {
+        if (typeof prop !== "string") return false;
         this.setAttribute(dataAttributeName(prop), String(value));
         return true;
       },
       deleteProperty: (_, prop) => {
+        if (typeof prop !== "string") return false;
         this.removeAttribute(dataAttributeName(prop));
         return true;
       },
@@ -61,46 +97,50 @@ class MockElement {
     });
   }
 
-  getAttribute(name) {
-    return this.attributes.has(name) ? this.attributes.get(name) : null;
+  getAttribute(name: string): string | null {
+    return this.attributes.has(name) ? (this.attributes.get(name) ?? null) : null;
   }
 
-  setAttribute(name, value) {
+  setAttribute(name: string, value: string): void {
     this.attributes.set(name, String(value));
   }
 
-  removeAttribute(name) {
+  removeAttribute(name: string): void {
     this.attributes.delete(name);
   }
 
-  hasAttribute(name) {
+  hasAttribute(name: string): boolean {
     return this.attributes.has(name);
   }
 
-  get nextSibling() {
+  get firstChild(): MockElement | null {
+    return this.children[0] ?? null;
+  }
+
+  get nextSibling(): MockElement | null {
     if (!this.parentElement) return null;
     const index = this.parentElement.children.indexOf(this);
     return this.parentElement.children[index + 1] ?? null;
   }
 
-  get textContent() {
+  get textContent(): string {
     return this._text + this.children.map((child) => child.textContent).join("");
   }
 
-  set textContent(value) {
+  set textContent(value: string | null) {
     this._text = String(value ?? "");
     for (const child of this.children) child.parentElement = null;
     this.children = [];
   }
 
-  appendChild(child) {
+  appendChild(child: MockElement): MockElement {
     if (child.parentElement) child.parentElement.removeChild(child);
     this.children.push(child);
     child.parentElement = this;
     return child;
   }
 
-  insertBefore(node, ref) {
+  insertBefore(node: MockElement, ref: MockElement | null): MockElement {
     if (ref == null) return this.appendChild(node);
     const index = this.children.indexOf(ref);
     if (index < 0) throw new Error("insertBefore: reference node not found");
@@ -110,7 +150,7 @@ class MockElement {
     return node;
   }
 
-  removeChild(child) {
+  removeChild(child: MockElement): MockElement {
     const index = this.children.indexOf(child);
     if (index >= 0) {
       this.children.splice(index, 1);
@@ -119,40 +159,40 @@ class MockElement {
     return child;
   }
 
-  remove() {
+  remove(): void {
     this.parentElement?.removeChild(this);
   }
 
-  addEventListener(type, handler) {
+  addEventListener(type: string, handler: MockListener): void {
     const list = this.listeners.get(type) || [];
     list.push(handler);
     this.listeners.set(type, list);
   }
 
-  removeEventListener(type, handler) {
+  removeEventListener(type: string, handler: MockListener): void {
     const list = this.listeners.get(type) || [];
     const index = list.indexOf(handler);
     if (index >= 0) list.splice(index, 1);
   }
 
-  listenerCount(type) {
+  listenerCount(type: string): number {
     return (this.listeners.get(type) || []).length;
   }
 
-  dispatchEvent(event) {
+  dispatchEvent(event: MockEvent): boolean {
     return dispatchFrom(this, event);
   }
 
-  click() {
+  click(): void {
     this.clicked = true;
     this.dispatchEvent(makeEvent("click"));
   }
 
-  focus() {
+  focus(): void {
     this.focused = true;
   }
 
-  cloneNode(deep = false) {
+  cloneNode(deep = false): MockElement {
     const clone = new MockElement(this.tagName);
     for (const [name, value] of this.attributes) clone.setAttribute(name, value);
     clone._text = this._text;
@@ -163,14 +203,14 @@ class MockElement {
     return clone;
   }
 
-  querySelector(selector) {
+  querySelector(selector: string): MockElement | null {
     return this.querySelectorAll(selector)[0] ?? null;
   }
 
-  querySelectorAll(selector) {
+  querySelectorAll(selector: string): MockElement[] {
     const groups = parseSelector(selector);
-    const results = [];
-    const walk = (node) => {
+    const results: MockElement[] = [];
+    const walk = (node: MockElement) => {
       for (const child of node.children) {
         if (groups.some((chain) => matchesChain(child, chain))) results.push(child);
         walk(child);
@@ -180,14 +220,14 @@ class MockElement {
     return results;
   }
 
-  closest(selector) {
+  closest(selector: string): MockElement | null {
     return closestFrom(this, selector);
   }
 }
 
-function dispatchFrom(startNode, event) {
+function dispatchFrom(startNode: MockElement, event: MockEvent): boolean {
   if (!event.target) event.target = startNode;
-  let node = startNode;
+  let node: MockElement | null = startNode;
   while (node) {
     for (const handler of [...(node.listeners.get(event.type) || [])]) {
       handler.call(node, event);
@@ -198,24 +238,30 @@ function dispatchFrom(startNode, event) {
   return !event.defaultPrevented;
 }
 
-function closestFrom(startNode, selector) {
+function closestFrom(startNode: MockElement, selector: string): MockElement | null {
   const groups = parseSelector(selector);
-  let node = startNode;
+  let node: MockElement | null = startNode;
   while (node) {
-    if (groups.some((chain) => matchesChain(node, chain))) return node;
+    if (groups.some((chain) => matchesChain(node as MockElement, chain))) return node;
     node = node.parentElement;
   }
   return null;
 }
 
-function parseSelector(selector) {
-  return String(selector).split(",").map((group) =>
-    group.trim().split(/\s+/).filter(Boolean).map(parseCompound)
-  );
+interface ParsedCompound {
+  tag: string;
+  classes: string[];
+  attrs: Array<{ name: string; op: string; value: string }>;
 }
 
-function parseCompound(text) {
-  const compound = { tag: "", classes: [], attrs: [] };
+function parseSelector(selector: string): ParsedCompound[][] {
+  return String(selector)
+    .split(",")
+    .map((group) => group.trim().split(/\s+/).filter(Boolean).map(parseCompound));
+}
+
+function parseCompound(text: string): ParsedCompound {
+  const compound: ParsedCompound = { tag: "", classes: [], attrs: [] };
   let rest = text;
   const tagMatch = rest.match(/^[a-zA-Z][\w-]*/);
   if (tagMatch) {
@@ -240,7 +286,7 @@ function parseCompound(text) {
   return compound;
 }
 
-function matchesCompound(element, compound) {
+function matchesCompound(element: MockElement, compound: ParsedCompound): boolean {
   if (compound.tag && element.tagName !== compound.tag) return false;
   if (compound.classes.length > 0) {
     const classes = (element.getAttribute("class") || "").split(/\s+/).filter(Boolean);
@@ -260,7 +306,7 @@ function matchesCompound(element, compound) {
   return true;
 }
 
-function matchesChain(element, chain) {
+function matchesChain(element: MockElement, chain: ParsedCompound[]): boolean {
   if (chain.length === 0) return false;
   if (!matchesCompound(element, chain[chain.length - 1])) return false;
   let ancestor = element.parentElement;
@@ -274,20 +320,34 @@ function matchesChain(element, chain) {
   return true;
 }
 
-function h(tag, attrs = {}, ...children) {
+type ChildInput = MockElement | null | undefined | ChildInput[];
+
+function appendChildren(node: MockElement, items: readonly ChildInput[]): void {
+  for (const child of items) {
+    if (Array.isArray(child)) {
+      appendChildren(node, child);
+    } else if (child) {
+      node.appendChild(child);
+    }
+  }
+}
+
+function h(
+  tag: string,
+  attrs: Record<string, string> = {},
+  ...children: ChildInput[]
+): MockElement {
   const node = new MockElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
     if (key === "text") node._text = String(value);
     else if (key === "value") node.value = String(value);
     else node.setAttribute(key, String(value));
   }
-  for (const child of children.flat(Infinity)) {
-    if (child) node.appendChild(child);
-  }
+  appendChildren(node, children);
   return node;
 }
 
-function makeTemplate(className, child) {
+function makeTemplate(className: string, child: MockElement): MockElement {
   const template = new MockElement("template");
   template.setAttribute("class", className);
   template.content = { firstElementChild: child };
@@ -296,7 +356,7 @@ function makeTemplate(className, child) {
 
 // ---- テンプレート（home_dashboard.html と同一構造） --------------------------
 
-function buildTemplates() {
+function buildTemplates(): MockElement[] {
   return [
     makeTemplate(
       "manaba-ext-deadline-widget-tpl",
@@ -436,8 +496,10 @@ const LIBRARY_QUERY_HREF = "https://cit.manaba.jp/ct/home_library_query";
 const NOW_MONDAY = new Date(2026, 0, 5, 12, 0, 0).getTime(); // 2026-01-05 (月) 12:00 ローカル
 const NOW_SUNDAY = new Date(2026, 0, 4, 12, 0, 0).getTime(); // 2026-01-04 (日) 12:00 ローカル
 
-const CONFIG = {
+const CONFIG: Partial<ExtensionConfig> = {
   storageKeys: {
+    settings: "manabaExtSettings",
+    pendingRename: "manabaExtPendingRename",
     homeUiState: "manabaExtHomeUiState",
     hiddenNotices: "manabaExtHiddenNotices",
   },
@@ -662,7 +724,15 @@ function buildHomeDoc() {
 function buildLibraryQueryDoc() {
   const doc = new MockElement("#document");
   doc.readyState = "complete";
-  const makeRow = (cls, titleHref, title, courseHref, courseName, start, end) =>
+  const makeRow = (
+    cls: string,
+    titleHref: string,
+    title: string,
+    courseHref: string,
+    courseName: string,
+    start: string,
+    end: string,
+  ) =>
     h(
       "tr",
       { class: cls },
@@ -710,46 +780,78 @@ function buildLibraryQueryDoc() {
 
 // ---- テストユーティリティ -----------------------------------------------------
 
-function makeStorage(initial = {}) {
-  const store = JSON.parse(JSON.stringify(initial));
+interface StoredUiState {
+  collapsed: Record<string, boolean>;
+  hiddenCourses: string[];
+}
+
+function makeStorage(initial: Record<string, unknown> = {}) {
+  const store = JSON.parse(JSON.stringify(initial)) as Record<string, unknown>;
   return {
     store,
-    storageGet: (keys) => {
+    storageGet: (keys: string | string[]) => {
       const list = Array.isArray(keys) ? keys : [keys];
-      const out = {};
+      const out: Record<string, unknown> = {};
       for (const key of list) {
         if (key in store) out[key] = store[key];
       }
       return Promise.resolve(out);
     },
-    storageSet: (items) => {
+    storageSet: (items: Record<string, unknown>) => {
       Object.assign(store, JSON.parse(JSON.stringify(items)));
       return Promise.resolve();
     },
   };
 }
 
-function okHtml(html) {
+interface MockFetchResponse {
+  ok: boolean;
+  status?: number;
+  text: () => Promise<string>;
+}
+
+interface FetchCall {
+  url: string;
+  options: RequestInit | undefined;
+}
+
+function okHtml(html: string): MockFetchResponse {
   return { ok: true, text: () => Promise.resolve(html) };
 }
 
-function makeFetchMock(handler) {
-  const calls = [];
-  const fetchImpl = (url, options) => {
+function makeFetchMock(handler: (url: string, options?: RequestInit) => MockFetchResponse) {
+  const calls: FetchCall[] = [];
+  const fetchImpl = (url: string, options?: RequestInit) => {
     calls.push({ url: String(url), options });
     return Promise.resolve(handler(String(url), options));
   };
   return { calls, fetchImpl };
 }
 
-function defaultFetchHandler(url) {
+function defaultFetchHandler(url: string): MockFetchResponse {
   if (url.endsWith("/ct/home_library_query")) return okHtml(LIBRARY_QUERY_HTML);
   if (url.endsWith("/ct/course_1671612_news")) return okHtml(NEWS_HTML_1671612);
   if (url.endsWith("/ct/course_1857339_news")) return okHtml(NEWS_HTML_1857339);
   return { ok: false, status: 404, text: () => Promise.resolve("") };
 }
 
-function makeDashboard({ doc, href, fetchImpl, storage, nowMs, sendMessage, uiManager }) {
+function makeDashboard({
+  doc,
+  href,
+  fetchImpl,
+  storage,
+  nowMs,
+  sendMessage,
+  uiManager,
+}: {
+  doc: MockElement;
+  href: string;
+  fetchImpl: (url: string, options?: RequestInit) => Promise<MockFetchResponse>;
+  storage: ReturnType<typeof makeStorage>;
+  nowMs: number;
+  sendMessage?: (msg: BackgroundRequestMessage) => Promise<BackgroundResponse>;
+  uiManager?: { templatesRoot: MockElement } | null;
+}) {
   return new ManabaHomeDashboard(CONFIG, {
     documentRef: doc,
     locationRef: { href },
@@ -762,30 +864,24 @@ function makeDashboard({ doc, href, fetchImpl, storage, nowMs, sendMessage, uiMa
   });
 }
 
-function tick() {
+function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-function assertNoIndividualContentFetch(calls) {
+function assertNoIndividualContentFetch(calls: FetchCall[]): void {
   for (const call of calls) {
-    assert.ok(
-      !/_news_\d+/.test(call.url),
-      `個別ニュース URL が fetch されました: ${call.url}`,
-    );
-    assert.ok(
-      !/_topics_\d+/.test(call.url),
-      `個別スレッド URL が fetch されました: ${call.url}`,
-    );
+    assert.ok(!/_news_\d+/.test(call.url), `個別ニュース URL が fetch されました: ${call.url}`);
+    assert.ok(!/_topics_\d+/.test(call.url), `個別スレッド URL が fetch されました: ${call.url}`);
   }
 }
 
-function directLinkAnchors(doc) {
+function directLinkAnchors(doc: MockElement): MockElement[] {
   return doc.querySelectorAll('[data-manaba-ext-direct-link="true"]');
 }
 
 // ---- 静的パーサのテスト -------------------------------------------------------
 
-Deno.test("detectStatusIconType: 5 種のステータスアイコンをファイル名から判定する", () => {
+test("detectStatusIconType: 5 種のステータスアイコンをファイル名から判定する", () => {
   assert.equal(
     ManabaHomeDashboard.detectStatusIconType(`${IMG_BASE}icon_coursenews_on.png`),
     "coursenews",
@@ -813,13 +909,11 @@ Deno.test("detectStatusIconType: 5 種のステータスアイコンをファイ
   assert.equal(ManabaHomeDashboard.detectStatusIconType(`${IMG_BASE}other.png`), "");
 });
 
-Deno.test("parseAssignmentsFromHtml: 未提出課題一覧 HTML から締切（末尾の日時）付きで抽出する", () => {
-  const assignments = ManabaHomeDashboard.parseAssignmentsFromHtml(
-    LIBRARY_QUERY_HTML,
-    HOME_HREF,
-  );
+test("parseAssignmentsFromHtml: 未提出課題一覧 HTML から締切（末尾の日時）付きで抽出する", () => {
+  const assignments = ManabaHomeDashboard.parseAssignmentsFromHtml(LIBRARY_QUERY_HTML, HOME_HREF);
   assert.equal(assignments.length, 3);
   const a = assignments.find((entry) => entry.assignmentId === "1001");
+  assert.ok(a);
   assert.equal(a.courseId, "1671612");
   assert.equal(a.courseName, "コースA");
   assert.equal(a.title, "課題A");
@@ -828,11 +922,12 @@ Deno.test("parseAssignmentsFromHtml: 未提出課題一覧 HTML から締切（�
   assert.ok(Number.isFinite(a.deadlineMs));
   assert.equal(a.url, "https://cit.manaba.jp/ct/course_1671612_report_1001");
   const b = assignments.find((entry) => entry.assignmentId === "1002");
+  assert.ok(b);
   assert.equal(b.courseId, "1857339");
   assert.equal(b.deadline, "2026-01-06 12:00");
 });
 
-Deno.test("parseUnreadNewsFromHtml: 未読行のみを抽出し、個別記事 URL はリンク情報としてのみ扱う", () => {
+test("parseUnreadNewsFromHtml: 未読行のみを抽出し、個別記事 URL はリンク情報としてのみ扱う", () => {
   const entries = ManabaHomeDashboard.parseUnreadNewsFromHtml(
     NEWS_HTML_1671612,
     HOME_HREF,
@@ -858,7 +953,7 @@ Deno.test("parseUnreadNewsFromHtml: 未読行のみを抽出し、個別記事 U
 
 // ---- F1: 締切ウィジェット ------------------------------------------------------
 
-Deno.test("F1 /ct/home: 未提出課題ウィジェットを h3 と .showmore の間に締切順で表示する", async () => {
+test("F1 /ct/home: 未提出課題ウィジェットを h3 と .showmore の間に締切順で表示する", async () => {
   const { doc, refs } = buildHomeDoc();
   const storage = makeStorage();
   const { calls, fetchImpl } = makeFetchMock(defaultFetchHandler);
@@ -876,7 +971,7 @@ Deno.test("F1 /ct/home: 未提出課題ウィジェットを h3 と .showmore �
   // /ct/home_library_query を read-only で 1 回だけ fetch する
   const libraryCalls = calls.filter((call) => call.url.endsWith("/ct/home_library_query"));
   assert.equal(libraryCalls.length, 1);
-  assert.equal(libraryCalls[0].options.credentials, "include");
+  assert.equal(libraryCalls[0].options?.credentials, "include");
 
   const widget = doc.querySelector('[data-manaba-ext-widget="deadlines"]');
   assert.ok(widget, "締切ウィジェットが表示されること");
@@ -889,37 +984,34 @@ Deno.test("F1 /ct/home: 未提出課題ウィジェットを h3 と .showmore �
   // 締切昇順（課題B → 課題A → 課題C）
   const items = widget.querySelectorAll("li");
   assert.equal(items.length, 3);
-  const titles = items.map((item) =>
-    item.querySelector('[data-manaba-ext-field="title"]').textContent
+  const titles = items.map(
+    (item) => item.querySelector('[data-manaba-ext-field="title"]')?.textContent,
   );
   assert.deepEqual(titles, ["課題B", "課題A", "課題C"]);
   const firstLink = items[0].querySelector('[data-manaba-ext-field="title"]');
   assert.equal(
-    firstLink.getAttribute("href"),
+    firstLink?.getAttribute("href"),
     "https://cit.manaba.jp/ct/course_1857339_report_1002",
   );
-  assert.equal(
-    items[0].querySelector('[data-manaba-ext-field="course"]').textContent,
-    "コースB",
-  );
+  assert.equal(items[0].querySelector('[data-manaba-ext-field="course"]')?.textContent, "コースB");
 
   // 残り時間バッジに data-urgency が付与される
   const urgencies = items.map((item) =>
-    item.querySelector('[data-manaba-ext-field="remaining"]').getAttribute("data-urgency")
+    item.querySelector('[data-manaba-ext-field="remaining"]')?.getAttribute("data-urgency"),
   );
   assert.deepEqual(urgencies, ["urgent", "upcoming", "upcoming"]);
   assert.equal(
-    items[0].querySelector('[data-manaba-ext-field="remaining"]').textContent,
+    items[0].querySelector('[data-manaba-ext-field="remaining"]')?.textContent,
     "あと24時間",
   );
 
   // ICS 保存ボタンがウィジェット内にある
   assert.ok(widget.querySelector('[data-manaba-ext-action="save-ics"]'));
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
-Deno.test("F1 /ct/home: 非表示課題（hiddenNotices）はウィジェットと直行リンクから除外される", async () => {
+test("F1 /ct/home: 非表示課題（hiddenNotices）はウィジェットと直行リンクから除外される", async () => {
   const { doc, refs } = buildHomeDoc();
   const storage = makeStorage({
     manabaExtHiddenNotices: [{ assignmentId: "1002" }],
@@ -936,27 +1028,28 @@ Deno.test("F1 /ct/home: 非表示課題（hiddenNotices）はウィジェット�
   await dashboard.init({});
 
   const widget = doc.querySelector('[data-manaba-ext-widget="deadlines"]');
-  const titles = widget.querySelectorAll("li").map((item) =>
-    item.querySelector('[data-manaba-ext-field="title"]').textContent
-  );
+  assert.ok(widget);
+  const titles = widget
+    .querySelectorAll("li")
+    .map((item) => item.querySelector('[data-manaba-ext-field="title"]')?.textContent);
   assert.deepEqual(titles, ["課題A", "課題C"]);
 
   // 課題B が除外されたため course_1857339 の未提出アイコンは一覧（report）へ誘導する
   const deadlineAnchor = refs.otherDeadlineImg.parentElement;
-  assert.equal(deadlineAnchor.tagName, "A");
+  assert.equal(deadlineAnchor?.tagName, "A");
   assert.equal(
-    deadlineAnchor.getAttribute("href"),
+    deadlineAnchor?.getAttribute("href"),
     "https://cit.manaba.jp/ct/course_1857339_report",
   );
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
-Deno.test("F1 /ct/home_library_query: 追加 fetch せず各行にバッジを付与しテーブル直前に ICS ボタンを置く", async () => {
+test("F1 /ct/home_library_query: 追加 fetch せず各行にバッジを付与しテーブル直前に ICS ボタンを置く", async () => {
   const { doc, main, table } = buildLibraryQueryDoc();
   const storage = makeStorage();
   const { calls, fetchImpl } = makeFetchMock(defaultFetchHandler);
-  const sentMessages = [];
+  const sentMessages: BackgroundRequestMessage[] = [];
   const dashboard = makeDashboard({
     doc,
     href: LIBRARY_QUERY_HREF,
@@ -992,19 +1085,22 @@ Deno.test("F1 /ct/home_library_query: 追加 fetch せず各行にバッジを�
   firstChild.click();
   await tick();
   const downloadMsg = sentMessages.find((msg) => msg.type === "DOWNLOAD_BYTES");
-  assert.ok(downloadMsg, "DOWNLOAD_BYTES メッセージが送信されること");
+  assert.ok(
+    downloadMsg && downloadMsg.type === "DOWNLOAD_BYTES",
+    "DOWNLOAD_BYTES メッセージが送信されること",
+  );
   assert.equal(downloadMsg.filename, "manaba-deadlines.ics");
   assert.equal(typeof downloadMsg.bytesBase64, "string");
-  assert.ok(downloadMsg.bytesBase64.length > 0);
+  assert.ok((downloadMsg.bytesBase64 as string).length > 0);
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
-Deno.test("F1 ICS 保存: DOWNLOAD_BYTES 失敗時は Blob ダウンロードにフォールバックする", async () => {
+test("F1 ICS 保存: DOWNLOAD_BYTES 失敗時は Blob ダウンロードにフォールバックする", async () => {
   const { doc, main } = buildLibraryQueryDoc();
   const storage = makeStorage();
   const { fetchImpl } = makeFetchMock(defaultFetchHandler);
-  const created = [];
+  const created: MockElement[] = [];
   doc.createElement = (tag) => {
     const element = new MockElement(tag);
     created.push(element);
@@ -1029,15 +1125,15 @@ Deno.test("F1 ICS 保存: DOWNLOAD_BYTES 失敗時は Blob ダウンロードに
   const anchor = created[0];
   assert.equal(anchor.tagName, "A");
   assert.equal(anchor.getAttribute("download"), "manaba-deadlines.ics");
-  assert.ok(anchor.getAttribute("href").startsWith("blob:"));
+  assert.ok(anchor.getAttribute("href")?.startsWith("blob:"));
   assert.equal(anchor.clicked, true);
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
 // ---- F2: ステータスアイコン直行リンク ------------------------------------------
 
-Deno.test("F2: 5 種のステータスアイコンを対応するコース内リンクでラップする", async () => {
+test("F2: 5 種のステータスアイコンを対応するコース内リンクでラップする", async () => {
   const { doc, refs } = buildHomeDoc();
   const storage = makeStorage();
   const { calls, fetchImpl } = makeFetchMock(defaultFetchHandler);
@@ -1051,7 +1147,7 @@ Deno.test("F2: 5 種のステータスアイコンを対応するコース内リ
 
   await dashboard.init({});
 
-  const expectations = [
+  const expectations: ReadonlyArray<readonly [MockElement, string]> = [
     [refs.newsImg, "https://cit.manaba.jp/ct/course_1671612_news"],
     // 課題A・課題C の 2 件あるため一覧（report）へ。title に課題名と残り時間が入る
     [refs.deadlineImg, "https://cit.manaba.jp/ct/course_1671612_report"],
@@ -1066,26 +1162,26 @@ Deno.test("F2: 5 種のステータスアイコンを対応するコース内リ
   ];
   for (const [img, expectedHref] of expectations) {
     const anchor = img.parentElement;
-    assert.equal(anchor.tagName, "A", `${expectedHref} のラップ先`);
-    assert.equal(anchor.getAttribute("data-manaba-ext-direct-link"), "true");
-    assert.equal(anchor.getAttribute("href"), expectedHref);
+    assert.equal(anchor?.tagName, "A", `${expectedHref} のラップ先`);
+    assert.equal(anchor?.getAttribute("data-manaba-ext-direct-link"), "true");
+    assert.equal(anchor?.getAttribute("href"), expectedHref);
   }
 
   // 複数課題の title には課題名と残り時間が含まれる
-  const multiTitle = refs.deadlineImg.parentElement.getAttribute("title");
+  const multiTitle = refs.deadlineImg.parentElement?.getAttribute("title") || "";
   assert.ok(multiTitle.includes("課題A"));
   assert.ok(multiTitle.includes("課題C"));
   assert.ok(multiTitle.includes("あと"));
   // 1 件の場合はその課題名と残り時間
-  const singleTitle = refs.otherDeadlineImg.parentElement.getAttribute("title");
+  const singleTitle = refs.otherDeadlineImg.parentElement?.getAttribute("title") || "";
   assert.ok(singleTitle.includes("課題B"));
   assert.ok(singleTitle.includes("あと24時間"));
 
   assertNoIndividualContentFetch(calls);
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
-Deno.test("F2: ラップしたリンクのクリックは stopPropagation で親の manaba.clickChildAnchor を誤発火させない", async () => {
+test("F2: ラップしたリンクのクリックは stopPropagation で親の manaba.clickChildAnchor を誤発火させない", async () => {
   const { doc, refs } = buildHomeDoc();
   const storage = makeStorage();
   const { fetchImpl } = makeFetchMock(defaultFetchHandler);
@@ -1100,7 +1196,7 @@ Deno.test("F2: ラップしたリンクのクリックは stopPropagation で親
   await dashboard.init({});
 
   const anchor = refs.newsImg.parentElement;
-  assert.equal(anchor.tagName, "A");
+  assert.equal(anchor?.tagName, "A");
 
   // 親セル（manaba.clickChildAnchor が発火する位置）のクリックを監視する
   let parentClickCount = 0;
@@ -1115,15 +1211,15 @@ Deno.test("F2: ラップしたリンクのクリックは stopPropagation で親
     stopPropagationCalled = true;
     originalStop.call(event);
   };
-  anchor.dispatchEvent(event);
+  anchor?.dispatchEvent(event);
 
   assert.equal(stopPropagationCalled, true);
   assert.equal(parentClickCount, 0, "親セルのクリックハンドラは発火しないこと");
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
-Deno.test("F2: destroy() / 設定 OFF で img を元の位置に復元しリンクを削除する", async () => {
+test("F2: destroy() / 設定 OFF で img を元の位置に復元しリンクを削除する", async () => {
   const { doc, refs } = buildHomeDoc();
   const storage = makeStorage();
   const { calls, fetchImpl } = makeFetchMock(defaultFetchHandler);
@@ -1142,7 +1238,7 @@ Deno.test("F2: destroy() / 設定 OFF で img を元の位置に復元しリン�
   await dashboard.updateSettings({ homeStatusDirectLinkEnabled: false });
   assert.equal(directLinkAnchors(doc).length, 0);
   assert.equal(refs.newsImg.parentElement, refs.statusDiv);
-  assert.equal(refs.otherNewsImg.parentElement.tagName, "DIV");
+  assert.equal(refs.otherNewsImg.parentElement?.tagName, "DIV");
   // 締切ウィジェットは維持される
   assert.ok(doc.querySelector('[data-manaba-ext-widget="deadlines"]'));
   // 課題一覧の再 fetch はされない（キャッシュを再利用）
@@ -1152,7 +1248,7 @@ Deno.test("F2: destroy() / 設定 OFF で img を元の位置に復元しリン�
   // 再度 ON にするとリンクが復元される
   await dashboard.updateSettings({ homeStatusDirectLinkEnabled: true });
   assert.ok(directLinkAnchors(doc).length > 0);
-  assert.equal(refs.newsImg.parentElement.tagName, "A");
+  assert.equal(refs.newsImg.parentElement?.tagName, "A");
 
   // destroy() ですべて復元される
   dashboard.destroy();
@@ -1164,7 +1260,7 @@ Deno.test("F2: destroy() / 設定 OFF で img を元の位置に復元しリン�
 
 // ---- F3: 時間割整理 ------------------------------------------------------------
 
-Deno.test("F3 今日の列ハイライト: 月曜は月列の th/td に data-manaba-ext-today を付与する", async () => {
+test("F3 今日の列ハイライト: 月曜は月列の th/td に data-manaba-ext-today を付与する", async () => {
   const { doc, refs } = buildHomeDoc();
   const storage = makeStorage();
   const { fetchImpl } = makeFetchMock(defaultFetchHandler);
@@ -1186,12 +1282,12 @@ Deno.test("F3 今日の列ハイライト: 月曜は月列の th/td に data-man
   assert.equal(refs.mondayCell.getAttribute("data-manaba-ext-today"), "true");
   assert.equal(refs.tuesdayCell.getAttribute("data-manaba-ext-today"), null);
 
-  await dashboard.destroy();
+  dashboard.destroy();
   // destroy 後は属性が解除される
   assert.equal(doc.querySelectorAll("[data-manaba-ext-today]").length, 0);
 });
 
-Deno.test("F3 今日の列ハイライト: 日曜はどこにも付与しない", async () => {
+test("F3 今日の列ハイライト: 日曜はどこにも付与しない", async () => {
   const { doc } = buildHomeDoc();
   const storage = makeStorage();
   const { fetchImpl } = makeFetchMock(defaultFetchHandler);
@@ -1205,10 +1301,10 @@ Deno.test("F3 今日の列ハイライト: 日曜はどこにも付与しない"
 
   await dashboard.init({});
   assert.equal(doc.querySelectorAll("[data-manaba-ext-today]").length, 0);
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
-Deno.test("F3 その他の曜日: 折りたたまれ状態を data 属性と storage で永続化する", async () => {
+test("F3 その他の曜日: 折りたたまれ状態を data 属性と storage で永続化する", async () => {
   const { doc, refs } = buildHomeDoc();
   const storage = makeStorage();
   const { fetchImpl } = makeFetchMock(defaultFetchHandler);
@@ -1223,9 +1319,7 @@ Deno.test("F3 その他の曜日: 折りたたまれ状態を data 属性と sto
   await dashboard.init({});
 
   assert.equal(refs.otherTable.getAttribute("data-manaba-ext-collapsed"), "false");
-  const collapseButton = refs.otherHead.querySelector(
-    '[data-manaba-ext-action="toggle-collapse"]',
-  );
+  const collapseButton = refs.otherHead.querySelector('[data-manaba-ext-action="toggle-collapse"]');
   assert.ok(collapseButton, "折りたたみトグルボタンが h3 に追加されること");
   assert.equal(collapseButton.getAttribute("aria-expanded"), "true");
 
@@ -1234,7 +1328,7 @@ Deno.test("F3 その他の曜日: 折りたたまれ状態を data 属性と sto
   assert.equal(refs.otherTable.getAttribute("data-manaba-ext-collapsed"), "true");
   assert.equal(collapseButton.getAttribute("aria-expanded"), "false");
   assert.equal(
-    storage.store.manabaExtHomeUiState.collapsed["other-0"],
+    (storage.store.manabaExtHomeUiState as StoredUiState).collapsed["other-0"],
     true,
     "折りたたみ状態が storage に保存されること",
   );
@@ -1254,18 +1348,18 @@ Deno.test("F3 その他の曜日: 折りたたまれ状態を data 属性と sto
     "true",
     "保存された折りたたみ状態が復元されること",
   );
-  await dashboard2.destroy();
+  dashboard2.destroy();
 
   // もう一度クリックで展開に戻る
   collapseButton.click();
   await tick();
   assert.equal(refs.otherTable.getAttribute("data-manaba-ext-collapsed"), "false");
-  assert.equal(storage.store.manabaExtHomeUiState.collapsed["other-0"], false);
+  assert.equal((storage.store.manabaExtHomeUiState as StoredUiState).collapsed["other-0"], false);
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
-Deno.test("F3 その他の曜日: 個別コースの非表示・件数バッジ・一括切替を永続化する", async () => {
+test("F3 その他の曜日: 個別コースの非表示・件数バッジ・一括切替を永続化する", async () => {
   const { doc, refs } = buildHomeDoc();
   const storage = makeStorage();
   const { fetchImpl } = makeFetchMock(defaultFetchHandler);
@@ -1284,6 +1378,7 @@ Deno.test("F3 その他の曜日: 個別コースの非表示・件数バッジ�
   );
   assert.ok(hideButton, "各コース行に非表示ボタンが追加されること");
   const countBadge = refs.otherHead.querySelector('[data-manaba-ext-field="hidden-count"]');
+  assert.ok(countBadge);
   assert.equal(countBadge.textContent, "0");
 
   hideButton.click();
@@ -1291,19 +1386,22 @@ Deno.test("F3 その他の曜日: 個別コースの非表示・件数バッジ�
   assert.equal(refs.otherRow1.getAttribute("data-manaba-ext-course-hidden"), "true");
   assert.equal(refs.otherRow2.getAttribute("data-manaba-ext-course-hidden"), null);
   assert.equal(countBadge.textContent, "1");
-  assert.deepEqual(storage.store.manabaExtHomeUiState.hiddenCourses, ["1857339"]);
+  assert.deepEqual((storage.store.manabaExtHomeUiState as StoredUiState).hiddenCourses, [
+    "1857339",
+  ]);
   assert.equal(hideButton.getAttribute("data-state"), "hidden");
   assert.equal(hideButton.textContent, "戻す");
 
   // クリック伝播が止められ、親 tr[onclick] への誤発火が起きないこと
   let propagated = false;
-  const mockEvent = {
-    preventDefault() {},
-    stopPropagation() {
-      propagated = true;
-    },
-  };
-  hideButton.dispatchEvent({ type: "click", ...mockEvent });
+  hideButton.dispatchEvent(
+    makeEvent("click", {
+      preventDefault() {},
+      stopPropagation() {
+        propagated = true;
+      },
+    }),
+  );
   await tick();
   assert.equal(propagated, true, "非表示ボタンクリックで stopPropagation されること");
   assert.equal(hideButton.textContent, "×");
@@ -1326,12 +1424,11 @@ Deno.test("F3 その他の曜日: 個別コースの非表示・件数バッジ�
     "非表示コースが storage から復元されること",
   );
   assert.equal(second.refs.otherRow2.getAttribute("data-manaba-ext-course-hidden"), null);
-  await dashboard2.destroy();
+  dashboard2.destroy();
 
   // 一括表示切替: 非表示があれば「すべて再表示」、なければ「すべて非表示」になる
-  const toggleAll = refs.otherHead.querySelector(
-    '[data-manaba-ext-action="toggle-all-hidden"]',
-  );
+  const toggleAll = refs.otherHead.querySelector('[data-manaba-ext-action="toggle-all-hidden"]');
+  assert.ok(toggleAll);
   toggleAll.click();
   await tick();
   assert.equal(refs.otherRow1.getAttribute("data-manaba-ext-course-hidden"), null);
@@ -1344,7 +1441,7 @@ Deno.test("F3 その他の曜日: 個別コースの非表示・件数バッジ�
   assert.equal(refs.otherRow2.getAttribute("data-manaba-ext-course-hidden"), "true");
   assert.equal(countBadge.textContent, "2");
   assert.deepEqual(
-    [...storage.store.manabaExtHomeUiState.hiddenCourses].sort(),
+    [...(storage.store.manabaExtHomeUiState as StoredUiState).hiddenCourses].sort(),
     ["1857339", "999"],
   );
 
@@ -1353,12 +1450,12 @@ Deno.test("F3 その他の曜日: 個別コースの非表示・件数バッジ�
   assert.equal(refs.otherRow1.getAttribute("data-manaba-ext-course-hidden"), null);
   assert.equal(refs.otherRow2.getAttribute("data-manaba-ext-course-hidden"), null);
   assert.equal(countBadge.textContent, "0");
-  assert.deepEqual(storage.store.manabaExtHomeUiState.hiddenCourses, []);
+  assert.deepEqual((storage.store.manabaExtHomeUiState as StoredUiState).hiddenCourses, []);
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
-Deno.test("F3 クイック検索: 入力で match/dim を切替え、クリアで解除し '/' キーでフォーカスする", async () => {
+test("F3 クイック検索: 入力で match/dim を切替え、クリアで解除し '/' キーでフォーカスする", async () => {
   const { doc, refs } = buildHomeDoc();
   const storage = makeStorage();
   const { fetchImpl } = makeFetchMock(defaultFetchHandler);
@@ -1377,10 +1474,7 @@ Deno.test("F3 クイック検索: 入力で match/dim を切替え、クリア�
   assert.equal(searchInput.getAttribute("type"), "search");
   // コース一覧（週時間割テーブル）の直前に配置される
   const searchLabel = searchInput.closest("label");
-  assert.equal(
-    refs.main.children[refs.main.children.indexOf(refs.weeklyTable) - 1],
-    searchLabel,
-  );
+  assert.equal(refs.main.children[refs.main.children.indexOf(refs.weeklyTable) - 1], searchLabel);
 
   searchInput.value = "コースA";
   searchInput.dispatchEvent(makeEvent("input"));
@@ -1407,10 +1501,10 @@ Deno.test("F3 クイック検索: 入力で match/dim を切替え、クリア�
   assert.equal(searchInput.focused, false);
   assert.equal(ignoredEvent.defaultPrevented, false);
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
-Deno.test("F3 回帰テスト: 空き時限行は一切非表示・削除されない", async () => {
+test("F3 回帰テスト: 空き時限行は一切非表示・削除されない", async () => {
   const { doc, refs } = buildHomeDoc();
   const storage = makeStorage();
   const { fetchImpl } = makeFetchMock(defaultFetchHandler);
@@ -1450,12 +1544,12 @@ Deno.test("F3 回帰テスト: 空き時限行は一切非表示・削除され�
     assert.equal(cell.getAttribute("data-manaba-ext-collapsed"), null);
   }
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
 // ---- F10b: 未読ニュースまとめ ---------------------------------------------------
 
-Deno.test("F10b: 未読ニュース一覧ページのみを fetch してまとめを表示する（個別記事は絶対に fetch しない）", async () => {
+test("F10b: 未読ニュース一覧ページのみを fetch してまとめを表示する（個別記事は絶対に fetch しない）", async () => {
   const { doc } = buildHomeDoc();
   const storage = makeStorage();
   const { calls, fetchImpl } = makeFetchMock(defaultFetchHandler);
@@ -1477,40 +1571,37 @@ Deno.test("F10b: 未読ニュース一覧ページのみを fetch してまと�
     "https://cit.manaba.jp/ct/course_1857339_news",
   ]);
   for (const call of newsListCalls) {
-    assert.equal(call.options.credentials, "include");
+    assert.equal(call.options?.credentials, "include");
   }
   // 既読化事故防止: 個別ニュース URL (_news_<nid>) は一切 fetch されない
   assertNoIndividualContentFetch(calls);
 
   const section = doc.querySelector('[data-manaba-ext-widget="unread-summary"]');
   assert.ok(section, "未読まとめセクションが表示されること");
-  assert.equal(
-    section.querySelector('[data-manaba-ext-field="count"]').textContent,
-    "2",
-  );
+  assert.equal(section.querySelector('[data-manaba-ext-field="count"]')?.textContent, "2");
   const items = section.querySelectorAll("li");
   assert.equal(items.length, 2);
-  const titles = items.map((item) =>
-    item.querySelector('[data-manaba-ext-field="title"]').textContent
+  const titles = items.map(
+    (item) => item.querySelector('[data-manaba-ext-field="title"]')?.textContent,
   );
   assert.deepEqual(titles.sort(), ["休講のお知らせ", "課題追加のお知らせ"]);
   const firstTitleLink = items[0].querySelector('[data-manaba-ext-field="title"]');
-  assert.ok(/_news_\d+$/.test(firstTitleLink.getAttribute("href")));
+  assert.ok(/_news_\d+$/.test(firstTitleLink?.getAttribute("href") || ""));
   assert.ok(
-    items[0].querySelector('[data-manaba-ext-field="course"]').textContent.length > 0,
+    (items[0].querySelector('[data-manaba-ext-field="course"]')?.textContent || "").length > 0,
   );
   assert.ok(
-    items[0].querySelector('[data-manaba-ext-field="date"]').textContent.length > 0,
+    (items[0].querySelector('[data-manaba-ext-field="date"]')?.textContent || "").length > 0,
   );
 
   // 締切ウィジェットの直後に挿入される
   const widget = doc.querySelector('[data-manaba-ext-widget="deadlines"]');
-  assert.equal(widget.nextSibling, section);
+  assert.equal(widget?.nextSibling, section);
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
-Deno.test("F10b: 未読ニュースアイコンが無い場合は fetch も表示も行わない", async () => {
+test("F10b: 未読ニュースアイコンが無い場合は fetch も表示も行わない", async () => {
   const { doc, refs } = buildHomeDoc();
   for (const img of refs.newsImgs) img.remove();
   const storage = makeStorage();
@@ -1528,10 +1619,10 @@ Deno.test("F10b: 未読ニュースアイコンが無い場合は fetch も表�
   assert.equal(calls.filter((call) => /_news/.test(call.url)).length, 0);
   assert.equal(doc.querySelector('[data-manaba-ext-widget="unread-summary"]'), null);
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
-Deno.test("F10b: 一覧ページの取得に失敗しても例外を投げず何も表示しない", async () => {
+test("F10b: 一覧ページの取得に失敗しても例外を投げず何も表示しない", async () => {
   const { doc } = buildHomeDoc();
   const storage = makeStorage();
   const { calls, fetchImpl } = makeFetchMock((url) => {
@@ -1548,16 +1639,19 @@ Deno.test("F10b: 一覧ページの取得に失敗しても例外を投げず何
 
   await dashboard.init({});
 
-  assert.ok(calls.some((call) => /_news$/.test(call.url)), "一覧ページの fetch は試行される");
+  assert.ok(
+    calls.some((call) => /_news$/.test(call.url)),
+    "一覧ページの fetch は試行される",
+  );
   assertNoIndividualContentFetch(calls);
   assert.equal(doc.querySelector('[data-manaba-ext-widget="unread-summary"]'), null);
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
 // ---- 共通挙動 ------------------------------------------------------------------
 
-Deno.test("全機能 OFF の設定では何も fetch せず何も注入しない", async () => {
+test("全機能 OFF の設定では何も fetch せず何も注入しない", async () => {
   const { doc } = buildHomeDoc();
   const storage = makeStorage();
   const { calls, fetchImpl } = makeFetchMock(defaultFetchHandler);
@@ -1583,10 +1677,10 @@ Deno.test("全機能 OFF の設定では何も fetch せず何も注入しない
   assert.equal(doc.querySelectorAll("[data-manaba-ext-today]").length, 0);
   assert.equal(doc.querySelector('[data-manaba-ext-action="course-search"]'), null);
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
-Deno.test("document_start (readyState=loading) では DOMContentLoaded 後に適用する", async () => {
+test("document_start (readyState=loading) では DOMContentLoaded 後に適用する", async () => {
   const { doc } = buildHomeDoc();
   doc.readyState = "loading";
   const storage = makeStorage();
@@ -1610,10 +1704,10 @@ Deno.test("document_start (readyState=loading) では DOMContentLoaded 後に適
   await initPromise;
   assert.ok(doc.querySelector('[data-manaba-ext-widget="deadlines"]'));
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
-Deno.test("テンプレートは uiManager.templatesRoot 経由でも取得できる", async () => {
+test("テンプレートは uiManager.templatesRoot 経由でも取得できる", async () => {
   const { doc } = buildHomeDoc();
   // doc からテンプレートを取り除き、別 ROOT にだけ置く
   for (const template of [...doc.querySelectorAll("template")]) template.remove();
@@ -1637,10 +1731,10 @@ Deno.test("テンプレートは uiManager.templatesRoot 経由でも取得で�
     "templatesRoot 経由でもウィジェットが描画されること",
   );
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
-Deno.test("テンプレートが無い環境では安全に何も注入せず例外を投げない", async () => {
+test("テンプレートが無い環境では安全に何も注入せず例外を投げない", async () => {
   const { doc } = buildHomeDoc();
   for (const template of [...doc.querySelectorAll("template")]) template.remove();
   const storage = makeStorage();
@@ -1657,12 +1751,12 @@ Deno.test("テンプレートが無い環境では安全に何も注入せず例
   assert.equal(doc.querySelector('[data-manaba-ext-widget="deadlines"]'), null);
   assert.equal(directLinkAnchors(doc).length, 0);
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
 // ---- ホーム URL バリエーション・過去コースクラス対応 ---------------------------
 
-Deno.test("home_ / 過去コース / 年度指定 / home_course 系 URL でもホーム機能が起動する", async () => {
+test("home_ / 過去コース / 年度指定 / home_course 系 URL でもホーム機能が起動する", async () => {
   const urls = [
     "https://cit.manaba.jp/ct/home_?chglistformat=timetable",
     "https://cit.manaba.jp/ct/home__past?chglistformat=timetable",
@@ -1701,19 +1795,16 @@ Deno.test("home_ / 過去コース / 年度指定 / home_course 系 URL でも�
       doc.querySelector('[data-manaba-ext-action="course-search"]'),
       `${href} でコース検索が注入されること`,
     );
-    assert.ok(
-      directLinkAnchors(doc).length > 0,
-      `${href} で直行リンクが生成されること`,
-    );
+    assert.ok(directLinkAnchors(doc).length > 0, `${href} で直行リンクが生成されること`);
     assert.ok(
       doc.querySelectorAll("[data-manaba-ext-today]").length > 0,
       `${href} で今日の曜日がハイライトされること`,
     );
-    await dashboard.destroy();
+    dashboard.destroy();
   }
 });
 
-Deno.test("home_usermemo 等の別ページ URL ではホーム機能を起動しない", async () => {
+test("home_usermemo 等の別ページ URL ではホーム機能を起動しない", async () => {
   const nonHomeUrls = [
     "https://cit.manaba.jp/ct/home_usermemo",
     "https://cit.manaba.jp/ct/home_coursetable",
@@ -1740,14 +1831,14 @@ Deno.test("home_usermemo 等の別ページ URL ではホーム機能を起動�
     assert.equal(doc.querySelector('[data-manaba-ext-widget="deadlines"]'), null);
     assert.equal(doc.querySelector('[data-manaba-ext-action="course-search"]'), null);
     assert.equal(directLinkAnchors(doc).length, 0);
-    await dashboard.destroy();
+    dashboard.destroy();
   }
 });
 
-Deno.test("未提出課題欄が無い home_course では未読ニュース一覧を取得しない", async () => {
+test("未提出課題欄が無い home_course では未読ニュース一覧を取得しない", async () => {
   const { doc } = buildHomeDoc();
   const submitlog = doc.querySelector(".my-infolist-submitlog");
-  submitlog.remove();
+  submitlog?.remove();
   const storage = makeStorage();
   const { calls, fetchImpl } = makeFetchMock(defaultFetchHandler);
   const dashboard = makeDashboard({
@@ -1769,15 +1860,15 @@ Deno.test("未提出課題欄が無い home_course では未読ニュース一�
   assert.ok(directLinkAnchors(doc).length > 0);
   assert.equal(doc.querySelector('[data-manaba-ext-widget="unread-summary"]'), null);
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });
 
-Deno.test("過去コースのクラス（courselistweekly-r / courselist-r）にも非表示ボタンと検索フィルタが効く", async () => {
+test("過去コースのクラス（courselistweekly-r / courselist-r）にも非表示ボタンと検索フィルタが効く", async () => {
   const { doc, refs } = buildHomeDoc();
-  refs.cellDiv.attributes.class = "courselistweekly-nonborder courselistweekly-r";
-  refs.tuesdayCellDiv.attributes.class = "courselistweekly-nonborder courselistweekly-r";
-  refs.otherRow1.attributes.class = "row1 courselist-r";
-  refs.otherRow2.attributes.class = "row0 courselist-r";
+  refs.cellDiv.setAttribute("class", "courselistweekly-nonborder courselistweekly-r");
+  refs.tuesdayCellDiv.setAttribute("class", "courselistweekly-nonborder courselistweekly-r");
+  refs.otherRow1.setAttribute("class", "row1 courselist-r");
+  refs.otherRow2.setAttribute("class", "row0 courselist-r");
 
   const storage = makeStorage();
   const { fetchImpl } = makeFetchMock(defaultFetchHandler);
@@ -1796,12 +1887,10 @@ Deno.test("過去コースのクラス（courselistweekly-r / courselist-r）に
 
   hideBtns[0].dispatchEvent(makeEvent("click"));
   assert.equal(refs.otherRow1.dataset.manabaExtCourseHidden, "true");
-  assert.equal(
-    doc.querySelector('[data-manaba-ext-field="hidden-count"]').textContent,
-    "1",
-  );
+  assert.equal(doc.querySelector('[data-manaba-ext-field="hidden-count"]')?.textContent, "1");
 
   const searchInput = doc.querySelector('[data-manaba-ext-action="course-search"]');
+  assert.ok(searchInput);
   searchInput.value = "コースB";
   searchInput.dispatchEvent(makeEvent("input"));
   assert.equal(refs.cellDiv.dataset.manabaExtFilterMatch, "dim");
@@ -1816,5 +1905,5 @@ Deno.test("過去コースのクラス（courselistweekly-r / courselist-r）に
   assert.equal(refs.otherRow1.dataset.manabaExtFilterMatch, "dim");
   assert.equal(refs.otherRow2.dataset.manabaExtFilterMatch, "dim");
 
-  await dashboard.destroy();
+  dashboard.destroy();
 });

@@ -1,34 +1,75 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-import "../source_code/content/thread_reader.js";
+import { readFile } from "node:fs/promises";
+import { ManabaThreadReader } from "../src/content/thread_reader.ts";
+import type { ExtensionConfig } from "../src/types/config.ts";
 
-const { ManabaThreadReader } = globalThis.ManabaExt;
-
-async function loadConfig() {
-  const configText = await Deno.readTextFile(
-    new URL("../source_code/config.json", import.meta.url),
-  );
-  return JSON.parse(configText);
+async function loadConfig(): Promise<ExtensionConfig> {
+  const configText = await readFile(new URL("../src/config.json", import.meta.url), "utf8");
+  return JSON.parse(configText) as ExtensionConfig;
 }
 
-function makeEl(
-  {
-    tagName = "DIV",
-    textContent = "",
-    dataset = {},
-    attrs = {},
-    querySelector = null,
-    querySelectorAll = null,
-    closest = null,
-  } = {},
-) {
-  const listeners = new Map();
+interface MockEvent {
+  type: string;
+  preventDefault: () => void;
+  stopPropagation: () => void;
+}
+
+type MockListener = (event: MockEvent) => unknown;
+
+interface MockEl {
+  tagName: string;
+  textContent: string;
+  title: string;
+  disabled: boolean;
+  src: string;
+  alt: string;
+  href?: string;
+  dataset: Record<string, string | undefined>;
+  listeners: Map<string, MockListener[]>;
+  children: MockEl[];
+  parentElement: MockEl | null;
+  removed: boolean;
+  readonly firstChild: MockEl | null;
+  getAttribute: (name: string) => string | null;
+  setAttribute: (name: string, value: string) => void;
+  hasAttribute: (name: string) => boolean;
+  addEventListener: (type: string, fn: MockListener) => void;
+  dispatchEvent: (event: MockEvent) => Promise<void>;
+  appendChild: (child: MockEl) => MockEl;
+  insertBefore: (child: MockEl, ref: MockEl | null) => MockEl;
+  querySelector: (sel: string) => MockEl | null;
+  querySelectorAll: (sel: string) => MockEl[];
+  closest: (sel: string) => MockEl | null;
+  remove: () => void;
+}
+
+function makeEl({
+  tagName = "DIV",
+  textContent = "",
+  dataset = {},
+  attrs = {},
+  querySelector = null,
+  querySelectorAll = null,
+  closest = null,
+}: {
+  tagName?: string;
+  textContent?: string;
+  dataset?: Record<string, string | undefined>;
+  attrs?: Record<string, string>;
+  querySelector?: ((sel: string) => MockEl | null) | null;
+  querySelectorAll?: ((sel: string) => MockEl[]) | null;
+  closest?: ((sel: string) => MockEl | null) | null;
+} = {}): MockEl {
+  const listeners = new Map<string, MockListener[]>();
+  const attrMap: Record<string, string> = { ...attrs };
   return {
     tagName,
     textContent,
     title: "",
     disabled: false,
-    src: attrs.src || "",
-    alt: attrs.alt || "",
+    src: attrMap.src || "",
+    alt: attrMap.alt || "",
     dataset: { ...dataset },
     listeners,
     children: [],
@@ -38,13 +79,13 @@ function makeEl(
       return this.children[0] || null;
     },
     getAttribute(name) {
-      return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null;
+      return Object.hasOwn(attrMap, name) ? attrMap[name] : null;
     },
     setAttribute(name, value) {
-      attrs[name] = value;
+      attrMap[name] = value;
     },
     hasAttribute(name) {
-      return Object.prototype.hasOwnProperty.call(attrs, name);
+      return Object.hasOwn(attrMap, name);
     },
     addEventListener(type, fn) {
       const list = listeners.get(type) || [];
@@ -63,7 +104,7 @@ function makeEl(
       return child;
     },
     insertBefore(child, ref) {
-      const idx = this.children.indexOf(ref);
+      const idx = ref ? this.children.indexOf(ref) : -1;
       if (idx === -1) {
         this.children.push(child);
       } else {
@@ -85,7 +126,7 @@ function makeEl(
   };
 }
 
-function makeAnchor(href, textContent = "") {
+function makeAnchor(href: string, textContent = ""): MockEl {
   const fullHref = href.startsWith("http") ? href : `https://cit.manaba.jp/ct/${href}`;
   const el = makeEl({
     tagName: "A",
@@ -96,11 +137,16 @@ function makeAnchor(href, textContent = "") {
   return el;
 }
 
-function makeButtonFactoryDoc(extraHandlers = {}) {
-  const buttons = [];
+function makeButtonFactoryDoc(
+  extraHandlers: {
+    querySelector?: (sel: string) => MockEl | null;
+    querySelectorAll?: (sel: string) => MockEl[];
+  } = {},
+) {
+  const buttons: MockEl[] = [];
   const doc = {
     body: makeEl({ tagName: "BODY" }),
-    createElement(tag) {
+    createElement(tag: string) {
       const el = makeEl({ tagName: tag.toUpperCase() });
       if (tag.toLowerCase() === "button") {
         buttons.push(el);
@@ -108,8 +154,9 @@ function makeButtonFactoryDoc(extraHandlers = {}) {
       return el;
     },
     querySelector: extraHandlers.querySelector || (() => null),
-    querySelectorAll: extraHandlers.querySelectorAll ||
-      ((sel) => {
+    querySelectorAll:
+      extraHandlers.querySelectorAll ||
+      ((sel: string) => {
         if (sel === '[data-manaba-ext-action="thread-mark-read"]') {
           return buttons.filter((b) => !b.removed);
         }
@@ -119,7 +166,7 @@ function makeButtonFactoryDoc(extraHandlers = {}) {
   return { doc, buttons };
 }
 
-Deno.test("ManabaThreadReader.extractUnreadThreadUrls: ?action=tunread のみ対象コース分を重複なく抽出する", () => {
+test("ManabaThreadReader.extractUnreadThreadUrls: ?action=tunread のみ対象コース分を重複なく抽出する", () => {
   const html = `
     <table class="stdlist">
       <tr>
@@ -142,7 +189,7 @@ Deno.test("ManabaThreadReader.extractUnreadThreadUrls: ?action=tunread のみ対
   ]);
 });
 
-Deno.test("ManabaThreadReader.extractNextTopicPageUrls: start=1 の件数切替を除外し start > 1 を pagelen=50 で抽出する", () => {
+test("ManabaThreadReader.extractNextTopicPageUrls: start=1 の件数切替を除外し start > 1 を pagelen=50 で抽出する", () => {
   const html = `
     <div class="navigator">
       <a href="course_1671612_topics?start=1&amp;pagelen=5">5件</a>
@@ -164,7 +211,7 @@ Deno.test("ManabaThreadReader.extractNextTopicPageUrls: start=1 の件数切替�
   ]);
 });
 
-Deno.test("ManabaThreadReader.extractCourseIdFromThreadIcon: ホームのセル内リンクからコース ID を解決する", () => {
+test("ManabaThreadReader.extractCourseIdFromThreadIcon: ホームのセル内リンクからコース ID を解決する", () => {
   const courseAnchor = makeAnchor("course_1671612", "キャリアデザインⅡ");
   const cell = makeEl({
     tagName: "TD",
@@ -178,9 +225,9 @@ Deno.test("ManabaThreadReader.extractCourseIdFromThreadIcon: ホームのセル�
   assert.equal(ManabaThreadReader.extractCourseIdFromThreadIcon(img), "1671612");
 });
 
-Deno.test("ManabaThreadReader.markCourseThreadsRead: 複数ページの未読スレッドと複数ページ詳細を巡回して DOM も既読化する", async () => {
+test("ManabaThreadReader.markCourseThreadsRead: 複数ページの未読スレッドと複数ページ詳細を巡回して DOM も既読化する", async () => {
   const config = await loadConfig();
-  const visitedUrls = [];
+  const visitedUrls: string[] = [];
   let page1Calls = 0;
   let thread370Calls = 0;
 
@@ -196,9 +243,9 @@ Deno.test("ManabaThreadReader.markCourseThreadsRead: 複数ページの未読ス
     closest: (sel) =>
       sel === "td"
         ? makeEl({
-          tagName: "TD",
-          querySelectorAll: (s) => (s === "a[href]" ? [makeAnchor("course_1671612")] : []),
-        })
+            tagName: "TD",
+            querySelectorAll: (s) => (s === "a[href]" ? [makeAnchor("course_1671612")] : []),
+          })
         : null,
   });
 
@@ -210,7 +257,7 @@ Deno.test("ManabaThreadReader.markCourseThreadsRead: 複数ページの未読ス
     },
   });
 
-  const fetchImpl = (url) => {
+  const fetchImpl = (url: string) => {
     visitedUrls.push(url);
     if (url.endsWith("course_1671612_topics?start=1&pagelen=50")) {
       page1Calls++;
@@ -251,9 +298,10 @@ Deno.test("ManabaThreadReader.markCourseThreadsRead: 複数ページの未読ス
     if (url.startsWith("https://cit.manaba.jp/ct/course_1671612_topics_370_tflat?action=tunread")) {
       thread370Calls++;
       // 1回目のアクセスではページングありを返し、再スキャンを誘発する
-      const body = thread370Calls === 1
-        ? `<a href="course_1671612_topics_370_tflat?start=51&amp;pagelen=50">次へ</a>`
-        : "<div>すべて既読</div>";
+      const body =
+        thread370Calls === 1
+          ? `<a href="course_1671612_topics_370_tflat?start=51&amp;pagelen=50">次へ</a>`
+          : "<div>すべて既読</div>";
       return Promise.resolve({ ok: true, text: () => Promise.resolve(body) });
     }
     return Promise.resolve({ ok: false, text: () => Promise.resolve("") });
@@ -289,7 +337,7 @@ Deno.test("ManabaThreadReader.markCourseThreadsRead: 複数ページの未読ス
   assert.equal(homeThreadIcon.title, "");
 });
 
-Deno.test("ManabaThreadReader: topics 画面でのボタン注入・確認ダイアログ・完了トースト・無効化削除", async () => {
+test("ManabaThreadReader: topics 画面でのボタン注入・確認ダイアログ・完了トースト・無効化削除", async () => {
   const config = await loadConfig();
   const existingNewThread = makeAnchor(
     "course_1671612_topics?action=newthread",
@@ -299,7 +347,7 @@ Deno.test("ManabaThreadReader: topics 画面でのボタン注入・確認ダイ
   rightmostHost.appendChild(existingNewThread);
 
   const unreadAnchor = makeAnchor("course_1671612_topics_369_tflat?action=tunread", "1");
-  let buttonsRef = [];
+  let buttonsRef: MockEl[] = [];
   const { doc, buttons } = makeButtonFactoryDoc({
     querySelector: (sel) => {
       if (sel === 'a[href*="action=tunread"]') return unreadAnchor;
@@ -316,17 +364,22 @@ Deno.test("ManabaThreadReader: topics 画面でのボタン注入・確認ダイ
   });
   buttonsRef = buttons;
 
-  const confirmCalls = [];
-  const toastCalls = [];
+  const confirmCalls: Array<{ title: string; message: string }> = [];
+  const toastCalls: Array<{
+    tpl?: string;
+    vars?: Record<string, string | number>;
+    msg?: string;
+    tone?: string;
+  }> = [];
   const mockUi = {
-    confirmAction(title, message) {
+    confirmAction(title: string, message: string) {
       confirmCalls.push({ title, message });
       return Promise.resolve(true);
     },
-    showFormattedToast(tpl, vars, tone) {
+    showFormattedToast(tpl: string, vars: Record<string, string | number>, tone?: string) {
       toastCalls.push({ tpl, vars, tone });
     },
-    showToast(msg, tone) {
+    showToast(msg: string, tone?: string) {
       toastCalls.push({ msg, tone });
     },
   };
@@ -369,14 +422,17 @@ Deno.test("ManabaThreadReader: topics 画面でのボタン注入・確認ダイ
   assert.equal(unreadAnchor.removed, true);
 
   // OFF にすると残存ボタンも消える（再スキャン後に検証）
-  const dummyBtn = makeEl({ tagName: "BUTTON", dataset: { manabaExtAction: "thread-mark-read" } });
+  const dummyBtn = makeEl({
+    tagName: "BUTTON",
+    dataset: { manabaExtAction: "thread-mark-read" },
+  });
   rightmostHost.appendChild(dummyBtn);
   buttonsRef.push(dummyBtn);
   reader.updateSettings({ threadBulkReadEnabled: false });
   assert.equal(dummyBtn.removed, true);
 });
 
-Deno.test("ManabaThreadReader: ホーム画面での全コース一括既読とトグル再有効化", async () => {
+test("ManabaThreadReader: ホーム画面での全コース一括既読とトグル再有効化", async () => {
   const config = await loadConfig();
   const courseLink = makeAnchor("course_1671612", "キャリアデザインⅡ");
   const cell = makeEl({
@@ -390,7 +446,7 @@ Deno.test("ManabaThreadReader: ホーム画面での全コース一括既読と�
   });
   const headerH2 = makeEl({ tagName: "H2", textContent: "コース一覧" });
 
-  let buttonsRef = [];
+  let buttonsRef: MockEl[] = [];
   const { doc, buttons } = makeButtonFactoryDoc({
     querySelector: (sel) => {
       if (sel === ".my-infolist-header h2") return headerH2;
@@ -406,14 +462,15 @@ Deno.test("ManabaThreadReader: ホーム画面での全コース一括既読と�
   });
   buttonsRef = buttons;
 
-  const confirmMessages = [];
-  const toastCalls = [];
+  const confirmMessages: string[] = [];
+  const toastCalls: Array<{ tpl: string; vars: Record<string, string | number>; tone?: string }> =
+    [];
   const mockUi = {
-    confirmAction(_title, message) {
+    confirmAction(_title: string, message: string) {
       confirmMessages.push(message);
       return Promise.resolve(true);
     },
-    showFormattedToast(tpl, vars, tone) {
+    showFormattedToast(tpl: string, vars: Record<string, string | number>, tone?: string) {
       toastCalls.push({ tpl, vars, tone });
     },
   };
@@ -455,7 +512,7 @@ Deno.test("ManabaThreadReader: ホーム画面での全コース一括既読と�
   assert.equal(homeBtn.removed, true);
 });
 
-Deno.test("ManabaThreadReader: コースTOP画面のボタン注入と一部失敗時の警告トースト・ボタン維持", async () => {
+test("ManabaThreadReader: コースTOP画面のボタン注入と一部失敗時の警告トースト・ボタン維持", async () => {
   const config = await loadConfig();
   const unreadAnchor = makeAnchor("course_1671612_topics_369_tflat?action=tunread", "1");
   const showmore = makeEl({ tagName: "DIV" });
@@ -469,7 +526,7 @@ Deno.test("ManabaThreadReader: コースTOP画面のボタン注入と一部失�
     closest: (sel) => (sel === ".info-list-card-body" ? cardBody : null),
   });
 
-  let buttonsRef = [];
+  let buttonsRef: MockEl[] = [];
   const { doc, buttons } = makeButtonFactoryDoc({
     querySelector: (sel) => {
       if (sel === ".groupthreadlist") return groupList;
@@ -485,10 +542,13 @@ Deno.test("ManabaThreadReader: コースTOP画面のボタン注入と一部失�
   });
   buttonsRef = buttons;
 
-  const toastCalls = [];
+  const toastCalls: Array<{ tpl: string; vars: Record<string, string | number>; tone?: string }> =
+    [];
   const mockUi = {
     confirmAction: () => Promise.resolve(true),
-    showFormattedToast: (tpl, vars, tone) => toastCalls.push({ tpl, vars, tone }),
+    showFormattedToast: (tpl: string, vars: Record<string, string | number>, tone?: string) => {
+      toastCalls.push({ tpl, vars, tone });
+    },
   };
 
   const reader = new ManabaThreadReader(config, mockUi, {
@@ -511,7 +571,7 @@ Deno.test("ManabaThreadReader: コースTOP画面のボタン注入と一部失�
   reader.init({ threadBulkReadEnabled: true });
   assert.equal(showmore.children.length, 1);
   const courseBtn = showmore.children[0];
-  assert.equal(courseBtn.textContent, config.ui.threadBulkReadButtonShortLabel);
+  assert.equal(courseBtn.textContent, config.ui?.threadBulkReadButtonShortLabel);
 
   await courseBtn.dispatchEvent({ type: "click", preventDefault() {}, stopPropagation() {} });
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -524,11 +584,11 @@ Deno.test("ManabaThreadReader: コースTOP画面のボタン注入と一部失�
   assert.equal(courseBtn.dataset.state, "ready");
 });
 
-Deno.test("ManabaThreadReader.markCourseThreadsRead: 140件超の大量未読スレッドを pagelen=50・no-store で 0 件まで連続既読化する", async () => {
+test("ManabaThreadReader.markCourseThreadsRead: 140件超の大量未読スレッドを pagelen=50・no-store で 0 件まで連続既読化する", async () => {
   const config = await loadConfig();
   let remainingUnread = 140;
-  const fetchOptionsSeen = [];
-  const fetchedThreadUrls = [];
+  const fetchOptionsSeen: Array<RequestInit | undefined> = [];
+  const fetchedThreadUrls: string[] = [];
 
   const unreadAnchor = makeAnchor("course_140294_topics_20_tflat?action=tunread", "140");
   const { doc } = makeButtonFactoryDoc({
@@ -570,7 +630,7 @@ Deno.test("ManabaThreadReader.markCourseThreadsRead: 140件超の大量未読ス
   assert.equal(unreadAnchor.removed, true);
 });
 
-Deno.test("ManabaThreadReader.markCourseThreadsRead: 未読件数が減らない場合は停滞を検知して失敗扱いとし DOM を消さない", async () => {
+test("ManabaThreadReader.markCourseThreadsRead: 未読件数が減らない場合は停滞を検知して失敗扱いとし DOM を消さない", async () => {
   const config = await loadConfig();
   const unreadAnchor = makeAnchor("course_140294_topics_20_tflat?action=tunread", "140");
   const { doc } = makeButtonFactoryDoc({

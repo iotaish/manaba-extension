@@ -1,17 +1,42 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
+import { ManabaMaterialBulkDownloader } from "../src/content/material_bulk_downloader.ts";
+import { ZipReader } from "../src/shared/zip_reader.ts";
+import type { BackgroundRequestMessage } from "../src/types/messages.ts";
 
-globalThis.__MANABA_EXT_TEST__ = true;
-await import("../source_code/shared/zip_reader.js");
-await import("../source_code/shared/zip_writer.js");
-await import("../source_code/content/material_bulk_downloader.js");
-
-const { ManabaMaterialBulkDownloader, ZipReader } = globalThis.ManabaExt;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-function makeEl(tagName = "div") {
-  const listeners = new Map();
-  const attrs = new Map();
+interface MockEl {
+  tagName: string;
+  dataset: Record<string, string | undefined>;
+  children: MockEl[];
+  parentElement: MockEl | null;
+  textContent: string;
+  value: string;
+  disabled: boolean;
+  removed: boolean;
+  clicked: number;
+  inserted: MockEl[];
+  href: string;
+  download: string;
+  readonly firstChild: MockEl | null;
+  getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
+  addEventListener(type: string, fn: (event: { type: string }) => unknown): void;
+  dispatchEvent(event: { type: string }): Promise<void>;
+  appendChild(child: MockEl): MockEl;
+  insertAdjacentElement(_position: string, element: MockEl): MockEl;
+  querySelector(): MockEl | null;
+  querySelectorAll(): MockEl[];
+  click(): void;
+  remove(): void;
+}
+
+function makeEl(tagName = "div"): MockEl {
+  const listeners = new Map<string, Array<(event: { type: string }) => unknown>>();
+  const attrs = new Map<string, string>();
   return {
     tagName: tagName.toUpperCase(),
     dataset: {},
@@ -29,7 +54,7 @@ function makeEl(tagName = "div") {
       return this.children[0] ?? null;
     },
     getAttribute(name) {
-      return attrs.has(name) ? attrs.get(name) : null;
+      return attrs.has(name) ? (attrs.get(name) ?? null) : null;
     },
     setAttribute(name, value) {
       attrs.set(name, String(value));
@@ -71,7 +96,7 @@ function makeEl(tagName = "div") {
   };
 }
 
-function makeAnchor(href, text, extraAttrs = {}) {
+function makeAnchor(href: string, text: string, extraAttrs: Record<string, string> = {}): MockEl {
   const el = makeEl("a");
   el.textContent = text;
   el.getAttribute = (name) => {
@@ -82,31 +107,40 @@ function makeAnchor(href, text, extraAttrs = {}) {
   return el;
 }
 
-function makeDoc({ attachmentAnchors = [], pageAnchors = [], header = null, table = null } = {}) {
-  const doc = {
+function makeDoc({
+  attachmentAnchors = [],
+  pageAnchors = [],
+  header = null,
+  table = null,
+}: {
+  attachmentAnchors?: MockEl[];
+  pageAnchors?: MockEl[];
+  header?: MockEl | null;
+  table?: MockEl | null;
+} = {}) {
+  return {
     body: makeEl("body"),
     header,
     table,
-    querySelector(selector) {
+    querySelector(selector: string) {
       if (selector === ".contentsheader") return header;
       if (selector === "table.contentslist") return table;
       return null;
     },
-    querySelectorAll(selector) {
+    querySelectorAll(selector: string) {
       if (selector === ManabaMaterialBulkDownloader.ATTACHMENT_SELECTOR) {
         return attachmentAnchors;
       }
       if (selector === ManabaMaterialBulkDownloader.PAGE_LINK_SELECTOR) return pageAnchors;
       return [];
     },
-    createElement(tagName) {
+    createElement(tagName: string) {
       return makeEl(tagName);
     },
   };
-  return doc;
 }
 
-function base64ToBytes(base64) {
+function base64ToBytes(base64: string): Uint8Array {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
@@ -115,16 +149,23 @@ function base64ToBytes(base64) {
   return bytes;
 }
 
-async function readZipEntries(bytesBase64) {
+async function readZipEntries(bytesBase64: string): Promise<Map<string, Uint8Array>> {
   const reader = new ZipReader(base64ToBytes(bytesBase64));
-  const entries = new Map();
+  const entries = new Map<string, Uint8Array>();
   for (const entry of reader.listEntries()) {
-    entries.set(entry.name, await reader.readEntry(entry.name));
+    const data = await reader.readEntry(entry.name);
+    if (data) entries.set(entry.name, data);
   }
   return entries;
 }
 
-const PAGE_HTML = (title, links) => `
+function decodeEntry(entries: Map<string, Uint8Array>, key: string): string {
+  const data = entries.get(key);
+  assert.ok(data, `Missing ZIP entry: ${key}`);
+  return decoder.decode(data);
+}
+
+const PAGE_HTML = (title: string, links: string) => `
 <html><body>
 <div class="contentsheader"><h1 class="contents"><a href="page_x">${title}</a></h1></div>
 <div class="articlebody">
@@ -133,7 +174,7 @@ ${links}
 </body></html>
 `;
 
-Deno.test("ManabaMaterialBulkDownloader: 個別ページの添付を重複排除して ZIP 保存する", async () => {
+test("ManabaMaterialBulkDownloader: 個別ページの添付を重複排除して ZIP 保存する", async () => {
   const pdfBytes = encoder.encode("%PDF-1.4 sample");
   const textBytes = encoder.encode("hello manaba");
   const anchors = [
@@ -143,16 +184,16 @@ Deno.test("ManabaMaterialBulkDownloader: 個別ページの添付を重複排除
   ];
   const header = makeEl("div");
   const doc = makeDoc({ attachmentAnchors: anchors, header });
-  const sentMessages = [];
-  const progressTexts = [];
-  let button = null;
+  const sentMessages: BackgroundRequestMessage[] = [];
+  const progressTexts: string[] = [];
+  let button: MockEl | null = null;
 
   const downloader = new ManabaMaterialBulkDownloader({}, null, {
-    documentRef: doc,
+    documentRef: doc as unknown as Document,
     locationRef: { href: "https://cit.manaba.jp/ct/page_10c600" },
     fetchImpl: (url) => {
       progressTexts.push(button?.textContent ?? "");
-      if (url.includes("slides.pdf")) {
+      if (String(url).includes("slides.pdf")) {
         return Promise.resolve(
           new Response(pdfBytes, { headers: { "content-type": "application/pdf" } }),
         );
@@ -184,10 +225,10 @@ Deno.test("ManabaMaterialBulkDownloader: 個別ページの添付を重複排除
   assert.equal(sentMessages[0].filename, "manaba-materials-page-10.zip");
   assert.equal(sentMessages[0].mimeType, "application/zip");
 
-  const entries = await readZipEntries(sentMessages[0].bytesBase64);
+  const entries = await readZipEntries(String(sentMessages[0].bytesBase64));
   assert.deepEqual([...entries.keys()].sort(), ["notes.txt", "slides.pdf"]);
-  assert.equal(decoder.decode(entries.get("slides.pdf")), "%PDF-1.4 sample");
-  assert.equal(decoder.decode(entries.get("notes.txt")), "hello manaba");
+  assert.equal(decodeEntry(entries, "slides.pdf"), "%PDF-1.4 sample");
+  assert.equal(decodeEntry(entries, "notes.txt"), "hello manaba");
 
   // 進行状況がボタン文本に反映され、完了後は元に戻る
   assert.equal(progressTexts.includes("1/2 取得中…"), true);
@@ -200,15 +241,15 @@ Deno.test("ManabaMaterialBulkDownloader: 個別ページの添付を重複排除
   assert.equal(button.removed, true);
 });
 
-Deno.test("ManabaMaterialBulkDownloader: 二重クリックでは多重実行しない", async () => {
+test("ManabaMaterialBulkDownloader: 二重クリックでは多重実行しない", async () => {
   const anchors = [makeAnchor("page_11c600_1/a.pdf?view=full", "a.pdf")];
   const header = makeEl("div");
   const doc = makeDoc({ attachmentAnchors: anchors, header });
-  const sentMessages = [];
+  const sentMessages: BackgroundRequestMessage[] = [];
   let fetchCount = 0;
 
   const downloader = new ManabaMaterialBulkDownloader({}, null, {
-    documentRef: doc,
+    documentRef: doc as unknown as Document,
     locationRef: { href: "https://cit.manaba.jp/ct/page_11c600" },
     fetchImpl: () => {
       fetchCount++;
@@ -237,7 +278,7 @@ Deno.test("ManabaMaterialBulkDownloader: 二重クリックでは多重実行し
   assert.equal(sentMessages.length, 1);
 });
 
-Deno.test("ManabaMaterialBulkDownloader: HTML ログイン応答を除外し、全件除外時はトースト通知する", async () => {
+test("ManabaMaterialBulkDownloader: HTML ログイン応答を除外し、全件除外時はトースト通知する", async () => {
   const loginHtml = "<!DOCTYPE html><html><body>login</body></html>";
   const anchors = [
     makeAnchor("page_12c600_1/real.pdf?view=full", "real.pdf"),
@@ -245,15 +286,15 @@ Deno.test("ManabaMaterialBulkDownloader: HTML ログイン応答を除外し、�
   ];
   const header = makeEl("div");
   const doc = makeDoc({ attachmentAnchors: anchors, header });
-  const sentMessages = [];
-  const toasts = [];
-  const ui = { showToast: (message, tone) => toasts.push({ message, tone }) };
+  const sentMessages: BackgroundRequestMessage[] = [];
+  const toasts: Array<{ message: string; tone?: string }> = [];
+  const ui = { showToast: (message: string, tone?: string) => toasts.push({ message, tone }) };
 
   const downloader = new ManabaMaterialBulkDownloader({}, ui, {
-    documentRef: doc,
+    documentRef: doc as unknown as Document,
     locationRef: { href: "https://cit.manaba.jp/ct/page_12c600" },
     fetchImpl: (url) => {
-      if (url.includes("expired.pdf")) {
+      if (String(url).includes("expired.pdf")) {
         return Promise.resolve(
           new Response(loginHtml, { headers: { "content-type": "text/html; charset=utf-8" } }),
         );
@@ -277,7 +318,8 @@ Deno.test("ManabaMaterialBulkDownloader: HTML ログイン応答を除外し、�
 
   // ログイン HTML を返したファイルは ZIP から除外される
   assert.equal(sentMessages.length, 1);
-  const entries = await readZipEntries(sentMessages[0].bytesBase64);
+  assert.equal(sentMessages[0].type, "DOWNLOAD_BYTES");
+  const entries = await readZipEntries(String(sentMessages[0].bytesBase64));
   assert.deepEqual([...entries.keys()], ["real.pdf"]);
 
   // 全件がログイン応答の場合は保存せずトースト通知する
@@ -286,18 +328,16 @@ Deno.test("ManabaMaterialBulkDownloader: HTML ログイン応答を除外し、�
     attachmentAnchors: [makeAnchor("page_12c600_3/x.pdf?view=full", "x.pdf")],
     header: header2,
   });
-  const sentMessages2 = [];
-  const toasts2 = [];
+  const sentMessages2: BackgroundRequestMessage[] = [];
+  const toasts2: Array<{ message: string; tone?: string }> = [];
   const downloader2 = new ManabaMaterialBulkDownloader(
     {},
-    { showToast: (message, tone) => toasts2.push({ message, tone }) },
+    { showToast: (message: string, tone?: string) => toasts2.push({ message, tone }) },
     {
-      documentRef: doc2,
+      documentRef: doc2 as unknown as Document,
       locationRef: { href: "https://cit.manaba.jp/ct/page_12c600" },
       fetchImpl: () =>
-        Promise.resolve(
-          new Response(loginHtml, { headers: { "content-type": "text/html" } }),
-        ),
+        Promise.resolve(new Response(loginHtml, { headers: { "content-type": "text/html" } })),
       converter: null,
       sendMessage: (message) => {
         sentMessages2.push(message);
@@ -314,18 +354,23 @@ Deno.test("ManabaMaterialBulkDownloader: HTML ログイン応答を除外し、�
   assert.equal(header2.inserted[0].dataset.state, "ready");
 });
 
-Deno.test("ManabaMaterialBulkDownloader: .key の PDF 変換成功・失敗フォールバック・変換OFFを切り替える", async () => {
+test("ManabaMaterialBulkDownloader: .key の PDF 変換成功・失敗フォールバック・変換OFFを切り替える", async () => {
   const keyBytes = encoder.encode("keynote-bytes");
   const pdfBytes = encoder.encode("%PDF-1.6 converted");
-  const makeDownloader = (settings, converter) => {
+  const makeDownloader = (
+    settings: { alwaysConvertKeyToPdf?: boolean; keepOriginalKeyOnFail?: boolean },
+    converter: {
+      convert: () => Promise<{ ok?: boolean; pdfBytes?: Uint8Array; reason?: string }>;
+    },
+  ) => {
     const header = makeEl("div");
     const doc = makeDoc({
       attachmentAnchors: [makeAnchor("page_13c600_1/slides.key?view=full", "slides.key")],
       header,
     });
-    const sentMessages = [];
+    const sentMessages: BackgroundRequestMessage[] = [];
     const downloader = new ManabaMaterialBulkDownloader({}, null, {
-      documentRef: doc,
+      documentRef: doc as unknown as Document,
       locationRef: { href: "https://cit.manaba.jp/ct/page_13c600" },
       fetchImpl: () =>
         Promise.resolve(
@@ -345,13 +390,17 @@ Deno.test("ManabaMaterialBulkDownloader: .key の PDF 変換成功・失敗フ�
   };
 
   // 変換成功: .pdf として格納される
-  const success = makeDownloader({ alwaysConvertKeyToPdf: true }, {
-    convert: () => Promise.resolve({ ok: true, pdfBytes }),
-  });
+  const success = makeDownloader(
+    { alwaysConvertKeyToPdf: true },
+    {
+      convert: () => Promise.resolve({ ok: true, pdfBytes }),
+    },
+  );
   await success.header.inserted[0].dispatchEvent({ type: "click" });
-  const successEntries = await readZipEntries(success.sentMessages[0].bytesBase64);
+  assert.equal(success.sentMessages[0].type, "DOWNLOAD_BYTES");
+  const successEntries = await readZipEntries(String(success.sentMessages[0].bytesBase64));
   assert.deepEqual([...successEntries.keys()], ["slides.pdf"]);
-  assert.equal(decoder.decode(successEntries.get("slides.pdf")), "%PDF-1.6 converted");
+  assert.equal(decodeEntry(successEntries, "slides.pdf"), "%PDF-1.6 converted");
 
   // 変換失敗 + keepOriginalKeyOnFail: true → 元の .key を格納
   const kept = makeDownloader(
@@ -359,23 +408,24 @@ Deno.test("ManabaMaterialBulkDownloader: .key の PDF 変換成功・失敗フ�
     { convert: () => Promise.resolve({ ok: false, reason: "unsupported" }) },
   );
   await kept.header.inserted[0].dispatchEvent({ type: "click" });
-  const keptEntries = await readZipEntries(kept.sentMessages[0].bytesBase64);
+  assert.equal(kept.sentMessages[0].type, "DOWNLOAD_BYTES");
+  const keptEntries = await readZipEntries(String(kept.sentMessages[0].bytesBase64));
   assert.deepEqual([...keptEntries.keys()], ["slides.key"]);
-  assert.equal(decoder.decode(keptEntries.get("slides.key")), "keynote-bytes");
+  assert.equal(decodeEntry(keptEntries, "slides.key"), "keynote-bytes");
 
   // 変換失敗 + keepOriginalKeyOnFail: false → スキップしてトースト通知
-  const skippedToasts = [];
+  const skippedToasts: Array<{ message: string; tone?: string }> = [];
   const skippedHeader = makeEl("div");
   const skippedDoc = makeDoc({
     attachmentAnchors: [makeAnchor("page_13c600_1/slides.key?view=full", "slides.key")],
     header: skippedHeader,
   });
-  const skippedMessages = [];
+  const skippedMessages: BackgroundRequestMessage[] = [];
   const skipped = new ManabaMaterialBulkDownloader(
     {},
-    { showToast: (message, tone) => skippedToasts.push({ message, tone }) },
+    { showToast: (message: string, tone?: string) => skippedToasts.push({ message, tone }) },
     {
-      documentRef: skippedDoc,
+      documentRef: skippedDoc as unknown as Document,
       locationRef: { href: "https://cit.manaba.jp/ct/page_13c600" },
       fetchImpl: () =>
         Promise.resolve(
@@ -398,19 +448,23 @@ Deno.test("ManabaMaterialBulkDownloader: .key の PDF 変換成功・失敗フ�
 
   // alwaysConvertKeyToPdf: false → 変換を呼ばず元の .key を格納
   let convertCalls = 0;
-  const off = makeDownloader({ alwaysConvertKeyToPdf: false }, {
-    convert: () => {
-      convertCalls++;
-      return Promise.resolve({ ok: true, pdfBytes });
+  const off = makeDownloader(
+    { alwaysConvertKeyToPdf: false },
+    {
+      convert: () => {
+        convertCalls++;
+        return Promise.resolve({ ok: true, pdfBytes });
+      },
     },
-  });
+  );
   await off.header.inserted[0].dispatchEvent({ type: "click" });
   assert.equal(convertCalls, 0);
-  const offEntries = await readZipEntries(off.sentMessages[0].bytesBase64);
+  assert.equal(off.sentMessages[0].type, "DOWNLOAD_BYTES");
+  const offEntries = await readZipEntries(String(off.sentMessages[0].bytesBase64));
   assert.deepEqual([...offEntries.keys()], ["slides.key"]);
 });
 
-Deno.test("ManabaMaterialBulkDownloader: 一覧ページは回ごとのディレクトリに整理して ZIP 保存する", async () => {
+test("ManabaMaterialBulkDownloader: 一覧ページは回ごとのディレクトリに整理して ZIP 保存する", async () => {
   const page1Html = PAGE_HTML(
     "第1回 ガイダンス",
     '<div class="inlineattachment"><a href="page_1c600_900/slides.pdf?view=full">slides.pdf</a></div>',
@@ -426,19 +480,20 @@ Deno.test("ManabaMaterialBulkDownloader: 一覧ページは回ごとのディレ
   ];
   const table = makeEl("table");
   const doc = makeDoc({ pageAnchors, table });
-  const sentMessages = [];
+  const sentMessages: BackgroundRequestMessage[] = [];
 
   const downloader = new ManabaMaterialBulkDownloader({}, null, {
-    documentRef: doc,
+    documentRef: doc as unknown as Document,
     locationRef: { href: "https://cit.manaba.jp/ct/course_600_page" },
     fetchImpl: (url) => {
-      if (url === "https://cit.manaba.jp/ct/page_1c600") {
+      const urlStr = String(url);
+      if (urlStr === "https://cit.manaba.jp/ct/page_1c600") {
         return Promise.resolve(new Response(page1Html));
       }
-      if (url === "https://cit.manaba.jp/ct/page_2c600") {
+      if (urlStr === "https://cit.manaba.jp/ct/page_2c600") {
         return Promise.resolve(new Response(page2Html));
       }
-      if (url.includes("slides.pdf")) {
+      if (urlStr.includes("slides.pdf")) {
         return Promise.resolve(
           new Response(encoder.encode("%PDF-1.4 p1"), {
             headers: { "content-type": "application/pdf" },
@@ -468,22 +523,25 @@ Deno.test("ManabaMaterialBulkDownloader: 一覧ページは回ごとのディレ
   await button.dispatchEvent({ type: "click" });
 
   assert.equal(sentMessages.length, 1);
+  assert.equal(sentMessages[0].type, "DOWNLOAD_BYTES");
   assert.equal(sentMessages[0].filename, "manaba-materials-course-600.zip");
-  const entries = await readZipEntries(sentMessages[0].bytesBase64);
-  assert.deepEqual(
-    [...entries.keys()].sort(),
-    ["01_第1回 ガイダンス/slides.pdf", "02_第2回 API/notes.txt"],
-  );
-  assert.equal(decoder.decode(entries.get("01_第1回 ガイダンス/slides.pdf")), "%PDF-1.4 p1");
-  assert.equal(decoder.decode(entries.get("02_第2回 API/notes.txt")), "notes body");
+  const entries = await readZipEntries(String(sentMessages[0].bytesBase64));
+  assert.deepEqual([...entries.keys()].sort(), [
+    "01_第1回 ガイダンス/slides.pdf",
+    "02_第2回 API/notes.txt",
+  ]);
+  assert.equal(decodeEntry(entries, "01_第1回 ガイダンス/slides.pdf"), "%PDF-1.4 p1");
+  assert.equal(decodeEntry(entries, "02_第2回 API/notes.txt"), "notes body");
 });
 
-Deno.test("ManabaMaterialBulkDownloader: 背景送信失敗時は <a download> Blob URL フォールバックで保存する", async () => {
+test("ManabaMaterialBulkDownloader: 背景送信失敗時は <a download> Blob URL フォールバックで保存する", async () => {
   const originalCreateObjectURL = globalThis.URL.createObjectURL;
   const originalRevokeObjectURL = globalThis.URL.revokeObjectURL;
-  const revoked = [];
+  const revoked: string[] = [];
   globalThis.URL.createObjectURL = () => "blob:mock-zip-url";
-  globalThis.URL.revokeObjectURL = (url) => revoked.push(url);
+  globalThis.URL.revokeObjectURL = (url) => {
+    revoked.push(url);
+  };
 
   try {
     const header = makeEl("div");
@@ -492,7 +550,7 @@ Deno.test("ManabaMaterialBulkDownloader: 背景送信失敗時は <a download> B
       header,
     });
     const downloader = new ManabaMaterialBulkDownloader({}, null, {
-      documentRef: doc,
+      documentRef: doc as unknown as Document,
       locationRef: { href: "https://cit.manaba.jp/ct/page_14c600" },
       fetchImpl: () =>
         Promise.resolve(
@@ -521,14 +579,14 @@ Deno.test("ManabaMaterialBulkDownloader: 背景送信失敗時は <a download> B
   }
 });
 
-Deno.test("ManabaMaterialBulkDownloader: OFF 設定ではボタンを注入しない", () => {
+test("ManabaMaterialBulkDownloader: OFF 設定ではボタンを注入しない", () => {
   const header = makeEl("div");
   const doc = makeDoc({
     attachmentAnchors: [makeAnchor("page_15c600_1/a.pdf?view=full", "a.pdf")],
     header,
   });
   const downloader = new ManabaMaterialBulkDownloader({}, null, {
-    documentRef: doc,
+    documentRef: doc as unknown as Document,
     locationRef: { href: "https://cit.manaba.jp/ct/page_15c600" },
     fetchImpl: () => Promise.reject(new Error("unused")),
     converter: null,

@@ -1,34 +1,75 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-import "../source_code/content/news_reader.js";
+import { readFile } from "node:fs/promises";
+import { ManabaNewsReader } from "../src/content/news_reader.ts";
+import type { ExtensionConfig } from "../src/types/config.ts";
 
-const { ManabaNewsReader } = globalThis.ManabaExt;
-
-async function loadConfig() {
-  const configText = await Deno.readTextFile(
-    new URL("../source_code/config.json", import.meta.url),
-  );
-  return JSON.parse(configText);
+async function loadConfig(): Promise<ExtensionConfig> {
+  const configText = await readFile(new URL("../src/config.json", import.meta.url), "utf8");
+  return JSON.parse(configText) as ExtensionConfig;
 }
 
-function makeEl(
-  {
-    tagName = "DIV",
-    textContent = "",
-    dataset = {},
-    attrs = {},
-    querySelector = null,
-    querySelectorAll = null,
-    closest = null,
-  } = {},
-) {
-  const listeners = new Map();
+interface MockEvent {
+  type: string;
+  preventDefault: () => void;
+  stopPropagation: () => void;
+}
+
+type MockListener = (event: MockEvent) => unknown;
+
+interface MockEl {
+  tagName: string;
+  textContent: string;
+  title: string;
+  disabled: boolean;
+  src: string;
+  alt: string;
+  href?: string;
+  dataset: Record<string, string | undefined>;
+  listeners: Map<string, MockListener[]>;
+  children: MockEl[];
+  parentElement: MockEl | null;
+  removed: boolean;
+  readonly firstChild: MockEl | null;
+  getAttribute: (name: string) => string | null;
+  setAttribute: (name: string, value: string) => void;
+  hasAttribute: (name: string) => boolean;
+  addEventListener: (type: string, fn: MockListener) => void;
+  dispatchEvent: (event: MockEvent) => Promise<void>;
+  appendChild: (child: MockEl) => MockEl;
+  insertBefore: (child: MockEl, ref: MockEl | null) => MockEl;
+  querySelector: (sel: string) => MockEl | null;
+  querySelectorAll: (sel: string) => MockEl[];
+  closest: (sel: string) => MockEl | null;
+  remove: () => void;
+}
+
+function makeEl({
+  tagName = "DIV",
+  textContent = "",
+  dataset = {},
+  attrs = {},
+  querySelector = null,
+  querySelectorAll = null,
+  closest = null,
+}: {
+  tagName?: string;
+  textContent?: string;
+  dataset?: Record<string, string | undefined>;
+  attrs?: Record<string, string>;
+  querySelector?: ((sel: string) => MockEl | null) | null;
+  querySelectorAll?: ((sel: string) => MockEl[]) | null;
+  closest?: ((sel: string) => MockEl | null) | null;
+} = {}): MockEl {
+  const listeners = new Map<string, MockListener[]>();
+  const attrMap: Record<string, string> = { ...attrs };
   return {
     tagName,
     textContent,
     title: "",
     disabled: false,
-    src: attrs.src || "",
-    alt: attrs.alt || "",
+    src: attrMap.src || "",
+    alt: attrMap.alt || "",
     dataset: { ...dataset },
     listeners,
     children: [],
@@ -38,13 +79,13 @@ function makeEl(
       return this.children[0] || null;
     },
     getAttribute(name) {
-      return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null;
+      return Object.hasOwn(attrMap, name) ? attrMap[name] : null;
     },
     setAttribute(name, value) {
-      attrs[name] = value;
+      attrMap[name] = value;
     },
     hasAttribute(name) {
-      return Object.prototype.hasOwnProperty.call(attrs, name);
+      return Object.hasOwn(attrMap, name);
     },
     addEventListener(type, fn) {
       const list = listeners.get(type) || [];
@@ -63,7 +104,7 @@ function makeEl(
       return child;
     },
     insertBefore(child, ref) {
-      const idx = this.children.indexOf(ref);
+      const idx = ref ? this.children.indexOf(ref) : -1;
       if (idx === -1) {
         this.children.push(child);
       } else {
@@ -85,7 +126,7 @@ function makeEl(
   };
 }
 
-function makeAnchor(href, textContent = "") {
+function makeAnchor(href: string, textContent = ""): MockEl {
   const fullHref = href.startsWith("http") ? href : `https://cit.manaba.jp/ct/${href}`;
   const el = makeEl({
     tagName: "A",
@@ -96,11 +137,16 @@ function makeAnchor(href, textContent = "") {
   return el;
 }
 
-function makeButtonFactoryDoc(extraHandlers = {}) {
-  const buttons = [];
+function makeButtonFactoryDoc(
+  extraHandlers: {
+    querySelector?: (sel: string) => MockEl | null;
+    querySelectorAll?: (sel: string) => MockEl[];
+  } = {},
+) {
+  const buttons: MockEl[] = [];
   const doc = {
     body: makeEl({ tagName: "BODY" }),
-    createElement(tag) {
+    createElement(tag: string) {
       const el = makeEl({ tagName: tag.toUpperCase() });
       if (tag.toLowerCase() === "button") {
         buttons.push(el);
@@ -108,8 +154,9 @@ function makeButtonFactoryDoc(extraHandlers = {}) {
       return el;
     },
     querySelector: extraHandlers.querySelector || (() => null),
-    querySelectorAll: extraHandlers.querySelectorAll ||
-      ((sel) => {
+    querySelectorAll:
+      extraHandlers.querySelectorAll ||
+      ((sel: string) => {
         if (sel === '[data-manaba-ext-action="news-mark-read"]') {
           return buttons.filter((b) => !b.removed);
         }
@@ -119,7 +166,7 @@ function makeButtonFactoryDoc(extraHandlers = {}) {
   return { doc, buttons };
 }
 
-Deno.test("ManabaNewsReader.extractUnreadNewsUrls: .unread セル内の対象コースニュースのみ重複なく抽出する", () => {
+test("ManabaNewsReader.extractUnreadNewsUrls: .unread セル内の対象コースニュースのみ重複なく抽出する", () => {
   const html = `
     <table class="stdlist">
       <tr class="row1">
@@ -150,7 +197,7 @@ Deno.test("ManabaNewsReader.extractUnreadNewsUrls: .unread セル内の対象コ
   ]);
 });
 
-Deno.test("ManabaNewsReader.extractNextNewsPageUrls: start=1 の件数切替を除外し start > 1 を pagelen=50 で抽出する", () => {
+test("ManabaNewsReader.extractNextNewsPageUrls: start=1 の件数切替を除外し start > 1 を pagelen=50 で抽出する", () => {
   const html = `
     <div class="navigator">
       <a href="course_986454_news?start=1&amp;pagelen=5">5</a>
@@ -171,7 +218,7 @@ Deno.test("ManabaNewsReader.extractNextNewsPageUrls: start=1 の件数切替を�
   ]);
 });
 
-Deno.test("ManabaNewsReader.extractCourseIdFromNewsIcon: ホームの td / tr からコース ID を解決する", () => {
+test("ManabaNewsReader.extractCourseIdFromNewsIcon: ホームの td / tr からコース ID を解決する", () => {
   const courseAnchor = makeAnchor("course_986454", "教職課程");
   const row = makeEl({
     tagName: "TR",
@@ -186,10 +233,10 @@ Deno.test("ManabaNewsReader.extractCourseIdFromNewsIcon: ホームの td / tr �
   assert.equal(ManabaNewsReader.extractCourseIdFromNewsIcon(img), "986454");
 });
 
-Deno.test("ManabaNewsReader.markCourseNewsRead: 複数ページの未読ニュースを巡回して DOM とホームアイコンを既読化する", async () => {
+test("ManabaNewsReader.markCourseNewsRead: 複数ページの未読ニュースを巡回して DOM とホームアイコンを既読化する", async () => {
   const config = await loadConfig();
-  const readSet = new Set();
-  const fetchOptionsSeen = [];
+  const readSet = new Set<string>();
+  const fetchOptionsSeen: Array<RequestInit | undefined> = [];
 
   const unreadCell = makeEl({ tagName: "TD" });
   const unreadAnchor = makeAnchor("course_986454_news_1949023", "教員採用選考説明会");
@@ -209,9 +256,9 @@ Deno.test("ManabaNewsReader.markCourseNewsRead: 複数ページの未読ニュ�
     closest: (sel) =>
       sel === "td"
         ? makeEl({
-          tagName: "TD",
-          querySelectorAll: (s) => (s === "a[href]" ? [makeAnchor("course_986454")] : []),
-        })
+            tagName: "TD",
+            querySelectorAll: (s) => (s === "a[href]" ? [makeAnchor("course_986454")] : []),
+          })
         : null,
   });
 
@@ -273,7 +320,7 @@ Deno.test("ManabaNewsReader.markCourseNewsRead: 複数ページの未読ニュ�
   assert.equal(homeNewsIcon.title, "");
 });
 
-Deno.test("ManabaNewsReader: 一覧スキャン失敗や停滞時は無限ループせず失敗扱いとして DOM を維持する", async () => {
+test("ManabaNewsReader: 一覧スキャン失敗や停滞時は無限ループせず失敗扱いとして DOM を維持する", async () => {
   const config = await loadConfig();
   const unreadCell = makeEl({ tagName: "TD" });
   const unreadAnchor = makeAnchor("course_986454_news_1949023", "未読");
@@ -315,14 +362,14 @@ Deno.test("ManabaNewsReader: 一覧スキャン失敗や停滞時は無限ルー
   assert.equal(unreadCell.dataset.manabaExtNewsRead, undefined);
 });
 
-Deno.test("ManabaNewsReader: コースニュース一覧画面でのボタン注入・確認・トースト・無効化削除", async () => {
+test("ManabaNewsReader: コースニュース一覧画面でのボタン注入・確認・トースト・無効化削除", async () => {
   const config = await loadConfig();
   const h1 = makeEl({ tagName: "H1", textContent: "コースニュース一覧" });
   const unreadCell = makeEl({ tagName: "TD" });
   const unreadAnchor = makeAnchor("course_986454_news_1949023", "ニュース1");
   unreadAnchor.closest = (sel) => (sel === ".unread" ? unreadCell : null);
 
-  let buttonsRef = [];
+  let buttonsRef: MockEl[] = [];
   const { doc, buttons } = makeButtonFactoryDoc({
     querySelector: (sel) => {
       if (sel === '.unread a[href*="_news_"]') return unreadAnchor;
@@ -341,14 +388,15 @@ Deno.test("ManabaNewsReader: コースニュース一覧画面でのボタン注
   });
   buttonsRef = buttons;
 
-  const confirmCalls = [];
-  const toastCalls = [];
+  const confirmCalls: Array<{ title: string; message: string }> = [];
+  const toastCalls: Array<{ tpl: string; vars: Record<string, string | number>; tone?: string }> =
+    [];
   const mockUi = {
-    confirmAction(title, message) {
+    confirmAction(title: string, message: string) {
       confirmCalls.push({ title, message });
       return Promise.resolve(true);
     },
-    showFormattedToast(tpl, vars, tone) {
+    showFormattedToast(tpl: string, vars: Record<string, string | number>, tone?: string) {
       toastCalls.push({ tpl, vars, tone });
     },
   };
@@ -397,7 +445,7 @@ Deno.test("ManabaNewsReader: コースニュース一覧画面でのボタン注
   assert.equal(dummyBtn.removed, true);
 });
 
-Deno.test("ManabaNewsReader: ホーム画面・コースTOP画面でのボタン注入と一括既読化", async () => {
+test("ManabaNewsReader: ホーム画面・コースTOP画面でのボタン注入と一括既読化", async () => {
   const config = await loadConfig();
   const courseLink = makeAnchor("course_986454", "教職課程");
   const cell = makeEl({
@@ -411,7 +459,7 @@ Deno.test("ManabaNewsReader: ホーム画面・コースTOP画面でのボタン
   });
   const headerH2 = makeEl({ tagName: "H2", textContent: "コース一覧" });
 
-  let buttonsRef = [];
+  let buttonsRef: MockEl[] = [];
   const { doc, buttons } = makeButtonFactoryDoc({
     querySelector: (sel) => (sel === ".my-infolist-header h2" ? headerH2 : null),
     querySelectorAll: (sel) => {
@@ -424,14 +472,15 @@ Deno.test("ManabaNewsReader: ホーム画面・コースTOP画面でのボタン
   });
   buttonsRef = buttons;
 
-  const confirmMessages = [];
-  const toastCalls = [];
+  const confirmMessages: string[] = [];
+  const toastCalls: Array<{ tpl: string; vars: Record<string, string | number>; tone?: string }> =
+    [];
   const mockUi = {
-    confirmAction(_title, message) {
+    confirmAction(_title: string, message: string) {
       confirmMessages.push(message);
       return Promise.resolve(true);
     },
-    showFormattedToast(tpl, vars, tone) {
+    showFormattedToast(tpl: string, vars: Record<string, string | number>, tone?: string) {
       toastCalls.push({ tpl, vars, tone });
     },
   };
@@ -497,5 +546,5 @@ Deno.test("ManabaNewsReader: ホーム画面・コースTOP画面でのボタン
   });
   courseReader.init({ newsBulkReadEnabled: true });
   assert.equal(showmore.children.length, 1);
-  assert.equal(showmore.children[0].textContent, config.ui.newsBulkReadButtonShortLabel);
+  assert.equal(showmore.children[0].textContent, config.ui?.newsBulkReadButtonShortLabel);
 });

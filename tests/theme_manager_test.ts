@@ -1,29 +1,27 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-
-globalThis.__MANABA_EXT_TEST__ = true;
-await import("../source_code/content/theme_manager.js");
-
-const { ManabaThemeManager } = globalThis.ManabaExt;
+import { ManabaThemeManager, type ThemeMediaQueryListLike } from "../src/content/theme_manager.ts";
+import type { ThemeMode } from "../src/types/config.ts";
 
 function makeDocumentRef() {
-  const dataset = {};
+  const dataset: Record<string, string | undefined> = {};
   return {
     documentElement: { dataset },
     dataset,
   };
 }
 
-function makeLocalStorage(initial = {}) {
+function makeLocalStorage(initial: Record<string, string> = {}) {
   const store = new Map(Object.entries(initial));
   return {
     store,
-    getItem(key) {
-      return store.has(key) ? store.get(key) : null;
+    getItem(key: string): string | null {
+      return store.has(key) ? (store.get(key) ?? null) : null;
     },
-    setItem(key, value) {
+    setItem(key: string, value: string): void {
       store.set(key, String(value));
     },
-    removeItem(key) {
+    removeItem(key: string): void {
       store.delete(key);
     },
   };
@@ -31,21 +29,23 @@ function makeLocalStorage(initial = {}) {
 
 function makeThrowingLocalStorage() {
   return {
-    getItem() {
+    getItem(): string | null {
       throw new Error("SecurityError: access denied");
     },
-    setItem() {
+    setItem(): void {
       throw new Error("SecurityError: access denied");
     },
   };
 }
 
+type MediaListener = (event: MediaQueryListEvent) => void;
+
 function makeMatchMediaMock({ matches = false, legacy = false } = {}) {
   const state = {
     matches,
-    changeListeners: new Set(),
+    changeListeners: new Set<MediaListener>(),
   };
-  const mql = {
+  const mql: ThemeMediaQueryListLike & { media: string } = {
     media: "(prefers-color-scheme: dark)",
     get matches() {
       return state.matches;
@@ -53,8 +53,12 @@ function makeMatchMediaMock({ matches = false, legacy = false } = {}) {
   };
   if (legacy) {
     // 旧式 API のみを持つ MediaQueryList
-    mql.addListener = (fn) => state.changeListeners.add(fn);
-    mql.removeListener = (fn) => state.changeListeners.delete(fn);
+    mql.addListener = (fn) => {
+      state.changeListeners.add(fn);
+    };
+    mql.removeListener = (fn) => {
+      state.changeListeners.delete(fn);
+    };
   } else {
     mql.addEventListener = (type, fn) => {
       if (type === "change") state.changeListeners.add(fn);
@@ -63,16 +67,16 @@ function makeMatchMediaMock({ matches = false, legacy = false } = {}) {
       if (type === "change") state.changeListeners.delete(fn);
     };
   }
-  const fireChange = (nextMatches) => {
+  const fireChange = (nextMatches: boolean) => {
     state.matches = nextMatches;
     for (const fn of [...state.changeListeners]) {
-      fn({ matches: nextMatches, media: mql.media });
+      fn({ matches: nextMatches, media: mql.media } as MediaQueryListEvent);
     }
   };
   return { impl: () => mql, state, mql, fireChange };
 }
 
-Deno.test("ManabaThemeManager.normalizeThemeMode: 有効なモード以外は light に正規化する", () => {
+test("ManabaThemeManager.normalizeThemeMode: 有効なモード以外は light に正規化する", () => {
   assert.equal(ManabaThemeManager.normalizeThemeMode("light"), "light");
   assert.equal(ManabaThemeManager.normalizeThemeMode("dark"), "dark");
   assert.equal(ManabaThemeManager.normalizeThemeMode("system"), "system");
@@ -84,16 +88,19 @@ Deno.test("ManabaThemeManager.normalizeThemeMode: 有効なモード以外は li
   assert.equal(ManabaThemeManager.normalizeThemeMode({}), "light");
 });
 
-Deno.test("ManabaThemeManager.applyCachedSync: キャッシュした dark / light を同期適用する", () => {
+test("ManabaThemeManager.applyCachedSync: キャッシュした dark / light を同期適用する", () => {
   // dark キャッシュ
   {
     const doc = makeDocumentRef();
     const storage = makeLocalStorage({ manabaExtThemeCache: "dark" });
-    const manager = new ManabaThemeManager({}, {
-      documentRef: doc,
-      localStorageRef: storage,
-      matchMediaImpl: () => null,
-    });
+    const manager = new ManabaThemeManager(
+      {},
+      {
+        documentRef: doc,
+        localStorageRef: storage,
+        matchMediaImpl: () => null,
+      },
+    );
     manager.applyCachedSync();
     assert.equal(doc.dataset.manabaExtTheme, "dark");
     assert.equal(manager.getResolvedTheme(), "dark");
@@ -102,11 +109,14 @@ Deno.test("ManabaThemeManager.applyCachedSync: キャッシュした dark / ligh
   {
     const doc = makeDocumentRef();
     const storage = makeLocalStorage({ manabaExtThemeCache: "light" });
-    const manager = new ManabaThemeManager({}, {
-      documentRef: doc,
-      localStorageRef: storage,
-      matchMediaImpl: () => null,
-    });
+    const manager = new ManabaThemeManager(
+      {},
+      {
+        documentRef: doc,
+        localStorageRef: storage,
+        matchMediaImpl: () => null,
+      },
+    );
     manager.applyCachedSync();
     assert.equal(doc.dataset.manabaExtTheme, "light");
     assert.equal(manager.getResolvedTheme(), "light");
@@ -114,35 +124,44 @@ Deno.test("ManabaThemeManager.applyCachedSync: キャッシュした dark / ligh
   // キャッシュなし・不正な値は light
   {
     const doc = makeDocumentRef();
-    const manager = new ManabaThemeManager({}, {
-      documentRef: doc,
-      localStorageRef: makeLocalStorage(),
-      matchMediaImpl: () => null,
-    });
+    const manager = new ManabaThemeManager(
+      {},
+      {
+        documentRef: doc,
+        localStorageRef: makeLocalStorage(),
+        matchMediaImpl: () => null,
+      },
+    );
     manager.applyCachedSync();
     assert.equal(doc.dataset.manabaExtTheme, "light");
 
     const doc2 = makeDocumentRef();
-    const manager2 = new ManabaThemeManager({}, {
-      documentRef: doc2,
-      localStorageRef: makeLocalStorage({ manabaExtThemeCache: "blue" }),
-      matchMediaImpl: () => null,
-    });
+    const manager2 = new ManabaThemeManager(
+      {},
+      {
+        documentRef: doc2,
+        localStorageRef: makeLocalStorage({ manabaExtThemeCache: "blue" }),
+        matchMediaImpl: () => null,
+      },
+    );
     manager2.applyCachedSync();
     assert.equal(doc2.dataset.manabaExtTheme, "light");
   }
 });
 
-Deno.test("ManabaThemeManager.applyCachedSync: system キャッシュは OS の配色設定で解決する", () => {
+test("ManabaThemeManager.applyCachedSync: system キャッシュは OS の配色設定で解決する", () => {
   // OS が dark
   {
     const doc = makeDocumentRef();
     const media = makeMatchMediaMock({ matches: true });
-    const manager = new ManabaThemeManager({}, {
-      documentRef: doc,
-      localStorageRef: makeLocalStorage({ manabaExtThemeCache: "system" }),
-      matchMediaImpl: media.impl,
-    });
+    const manager = new ManabaThemeManager(
+      {},
+      {
+        documentRef: doc,
+        localStorageRef: makeLocalStorage({ manabaExtThemeCache: "system" }),
+        matchMediaImpl: media.impl,
+      },
+    );
     manager.applyCachedSync();
     assert.equal(doc.dataset.manabaExtTheme, "dark");
     assert.equal(manager.getResolvedTheme(), "dark");
@@ -151,24 +170,30 @@ Deno.test("ManabaThemeManager.applyCachedSync: system キャッシュは OS の�
   {
     const doc = makeDocumentRef();
     const media = makeMatchMediaMock({ matches: false });
-    const manager = new ManabaThemeManager({}, {
-      documentRef: doc,
-      localStorageRef: makeLocalStorage({ manabaExtThemeCache: "system" }),
-      matchMediaImpl: media.impl,
-    });
+    const manager = new ManabaThemeManager(
+      {},
+      {
+        documentRef: doc,
+        localStorageRef: makeLocalStorage({ manabaExtThemeCache: "system" }),
+        matchMediaImpl: media.impl,
+      },
+    );
     manager.applyCachedSync();
     assert.equal(doc.dataset.manabaExtTheme, "light");
     assert.equal(manager.getResolvedTheme(), "light");
   }
 });
 
-Deno.test("ManabaThemeManager.applyCachedSync: localStorage の例外を安全に無視する", () => {
+test("ManabaThemeManager.applyCachedSync: localStorage の例外を安全に無視する", () => {
   const doc = makeDocumentRef();
-  const manager = new ManabaThemeManager({}, {
-    documentRef: doc,
-    localStorageRef: makeThrowingLocalStorage(),
-    matchMediaImpl: () => null,
-  });
+  const manager = new ManabaThemeManager(
+    {},
+    {
+      documentRef: doc,
+      localStorageRef: makeThrowingLocalStorage(),
+      matchMediaImpl: () => null,
+    },
+  );
   // 例外が発生しても同期適用は完了する
   manager.applyCachedSync();
   assert.equal(doc.dataset.manabaExtTheme, "light");
@@ -177,14 +202,17 @@ Deno.test("ManabaThemeManager.applyCachedSync: localStorage の例外を安全�
   assert.equal(doc.dataset.manabaExtTheme, "dark");
 });
 
-Deno.test("ManabaThemeManager.updateSettings: テーマ切替とキャッシュ更新を行う", () => {
+test("ManabaThemeManager.updateSettings: テーマ切替とキャッシュ更新を行う", () => {
   const doc = makeDocumentRef();
   const storage = makeLocalStorage();
-  const manager = new ManabaThemeManager({}, {
-    documentRef: doc,
-    localStorageRef: storage,
-    matchMediaImpl: () => null,
-  });
+  const manager = new ManabaThemeManager(
+    {},
+    {
+      documentRef: doc,
+      localStorageRef: storage,
+      matchMediaImpl: () => null,
+    },
+  );
 
   manager.updateSettings({ themeMode: "dark" });
   assert.equal(doc.dataset.manabaExtTheme, "dark");
@@ -196,7 +224,7 @@ Deno.test("ManabaThemeManager.updateSettings: テーマ切替とキャッシュ�
   assert.equal(storage.getItem("manabaExtThemeCache"), "light");
 
   // 不正な値は light に正規化される
-  manager.updateSettings({ themeMode: "blue" });
+  manager.updateSettings({ themeMode: "blue" as ThemeMode });
   assert.equal(doc.dataset.manabaExtTheme, "light");
   assert.equal(storage.getItem("manabaExtThemeCache"), "light");
 
@@ -206,15 +234,18 @@ Deno.test("ManabaThemeManager.updateSettings: テーマ切替とキャッシュ�
   assert.equal(storage.getItem("manabaExtThemeCache"), "dark");
 });
 
-Deno.test("ManabaThemeManager: system モードは OS テーマ変更に追従し他モードでリスナーを解除する", () => {
+test("ManabaThemeManager: system モードは OS テーマ変更に追従し他モードでリスナーを解除する", () => {
   const doc = makeDocumentRef();
   const storage = makeLocalStorage();
   const media = makeMatchMediaMock({ matches: false });
-  const manager = new ManabaThemeManager({}, {
-    documentRef: doc,
-    localStorageRef: storage,
-    matchMediaImpl: media.impl,
-  });
+  const manager = new ManabaThemeManager(
+    {},
+    {
+      documentRef: doc,
+      localStorageRef: storage,
+      matchMediaImpl: media.impl,
+    },
+  );
 
   manager.updateSettings({ themeMode: "system" });
   assert.equal(doc.dataset.manabaExtTheme, "light");
@@ -244,14 +275,17 @@ Deno.test("ManabaThemeManager: system モードは OS テーマ変更に追従�
   assert.equal(doc.dataset.manabaExtTheme, "dark");
 });
 
-Deno.test("ManabaThemeManager: 旧式 addListener のみの matchMedia でも追従と解除が動作する", () => {
+test("ManabaThemeManager: 旧式 addListener のみの matchMedia でも追従と解除が動作する", () => {
   const doc = makeDocumentRef();
   const media = makeMatchMediaMock({ matches: false, legacy: true });
-  const manager = new ManabaThemeManager({}, {
-    documentRef: doc,
-    localStorageRef: makeLocalStorage(),
-    matchMediaImpl: media.impl,
-  });
+  const manager = new ManabaThemeManager(
+    {},
+    {
+      documentRef: doc,
+      localStorageRef: makeLocalStorage(),
+      matchMediaImpl: media.impl,
+    },
+  );
 
   manager.updateSettings({ themeMode: "system" });
   assert.equal(media.state.changeListeners.size, 1);
@@ -266,14 +300,17 @@ Deno.test("ManabaThemeManager: 旧式 addListener のみの matchMedia でも追
   assert.equal(doc.dataset.manabaExtTheme, "light");
 });
 
-Deno.test("ManabaThemeManager.destroy: リスナーを解除し data 属性を削除する", () => {
+test("ManabaThemeManager.destroy: リスナーを解除し data 属性を削除する", () => {
   const doc = makeDocumentRef();
   const media = makeMatchMediaMock({ matches: true });
-  const manager = new ManabaThemeManager({}, {
-    documentRef: doc,
-    localStorageRef: makeLocalStorage(),
-    matchMediaImpl: media.impl,
-  });
+  const manager = new ManabaThemeManager(
+    {},
+    {
+      documentRef: doc,
+      localStorageRef: makeLocalStorage(),
+      matchMediaImpl: media.impl,
+    },
+  );
 
   manager.updateSettings({ themeMode: "system" });
   assert.equal(doc.dataset.manabaExtTheme, "dark");

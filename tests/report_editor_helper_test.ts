@@ -1,10 +1,6 @@
-globalThis.__MANABA_EXT_TEST__ = true;
-
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-import "../source_code/shared/text_metrics.js";
-import "../source_code/content/report_editor_helper.js";
-
-const { ManabaReportEditorHelper } = globalThis.ManabaExt;
+import { ManabaReportEditorHelper } from "../src/content/report_editor_helper.ts";
 
 const PATHNAME = "/ct/course_1_report_2";
 const STORAGE_KEY = "manabaExtReportDrafts";
@@ -12,12 +8,62 @@ const DRAFT_KEY = `draft:${PATHNAME}:RptSubmitText`;
 const NOW_MS = Date.parse("2026-01-02T03:04:05+09:00");
 const NOW_ISO = new Date(NOW_MS).toISOString();
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // --- ミニ DOM（data-manaba-ext-* の単一属性セレクタのみ解釈する） ---
 
-function makeElement(tagName, props = {}) {
-  const el = {
+interface DraftEntry {
+  text: string;
+  updatedAt: string;
+  pathname: string;
+  fieldName: string;
+}
+
+type DraftStore = Record<string, DraftEntry>;
+
+interface MockEvent {
+  type: string;
+  submitter?: MockEl;
+}
+
+interface MockEl {
+  tagName: string;
+  children: MockEl[];
+  parentElement: MockEl | null;
+  dataset: Record<string, string | undefined>;
+  attributes: Map<string, string>;
+  listeners: Map<string, Array<(event: MockEvent) => unknown>>;
+  dispatched: string[];
+  textContent: string;
+  value: string;
+  name: string;
+  readOnly: boolean;
+  disabled: boolean;
+  visibilityState?: string;
+  defaultView?: MockEl;
+  getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): void;
+  addEventListener(type: string, handler: (event: MockEvent) => unknown): void;
+  removeEventListener(type: string, handler: (event: MockEvent) => unknown): void;
+  dispatchEvent(event: MockEvent): boolean;
+  appendChild(child: MockEl): MockEl;
+  insertAdjacentElement(position: string, child: MockEl): MockEl | null;
+  remove(): void;
+  closest(selector: string): MockEl | null;
+  querySelector(selector: string): MockEl | MockTemplate | null;
+  querySelectorAll(selector: string): MockEl[];
+}
+
+interface MockTemplate {
+  content: { firstElementChild: { cloneNode: () => MockEl } };
+}
+
+interface MockTemplatesRoot {
+  querySelector(selector: string): MockTemplate | null;
+}
+
+function makeElement(tagName: string, props: Partial<MockEl> = {}): MockEl {
+  const el: MockEl = {
     tagName: tagName.toUpperCase(),
     children: [],
     parentElement: null,
@@ -30,83 +76,88 @@ function makeElement(tagName, props = {}) {
     name: "",
     readOnly: false,
     disabled: false,
-    ...props,
-  };
-  el.getAttribute = (name) => (el.attributes.has(name) ? el.attributes.get(name) : null);
-  el.setAttribute = (name, value) => {
-    el.attributes.set(name, String(value));
-  };
-  el.addEventListener = (type, handler) => {
-    if (!el.listeners.has(type)) el.listeners.set(type, []);
-    el.listeners.get(type).push(handler);
-  };
-  el.removeEventListener = (type, handler) => {
-    const list = el.listeners.get(type) ?? [];
-    const idx = list.indexOf(handler);
-    if (idx >= 0) list.splice(idx, 1);
-  };
-  el.dispatchEvent = (event) => {
-    el.dispatched.push(event.type);
-    for (const handler of [...(el.listeners.get(event.type) ?? [])]) {
-      handler(event);
-    }
-    return true;
-  };
-  el.appendChild = (child) => {
-    child.parentElement = el;
-    el.children.push(child);
-    return child;
-  };
-  el.insertAdjacentElement = (position, child) => {
-    const parent = el.parentElement;
-    if (!parent) return null;
-    const idx = parent.children.indexOf(el);
-    if (position === "beforebegin") parent.children.splice(idx, 0, child);
-    else if (position === "afterend") parent.children.splice(idx + 1, 0, child);
-    else if (position === "afterbegin") parent.children.unshift(child);
-    else parent.children.push(child);
-    child.parentElement = parent;
-    return child;
-  };
-  el.remove = () => {
-    const parent = el.parentElement;
-    if (parent) {
-      const idx = parent.children.indexOf(el);
-      if (idx >= 0) parent.children.splice(idx, 1);
-      el.parentElement = null;
-    }
-  };
-  el.closest = (selector) => {
-    let node = el.parentElement;
-    while (node) {
-      if (selector === "form" && node.tagName === "FORM") return node;
-      node = node.parentElement;
-    }
-    return null;
-  };
-  el.querySelector = (selector) => el.querySelectorAll(selector)[0] ?? null;
-  el.querySelectorAll = (selector) => {
-    const match = selector.match(/^\[data-manaba-ext-(field|action)="([^"]+)"\]$/);
-    if (!match) return [];
-    const attr = `data-manaba-ext-${match[1]}`;
-    const found = [];
-    const walk = (node) => {
-      for (const child of node.children) {
-        if (child.attributes.get(attr) === match[2]) found.push(child);
-        walk(child);
+    getAttribute(name) {
+      return el.attributes.has(name) ? (el.attributes.get(name) ?? null) : null;
+    },
+    setAttribute(name, value) {
+      el.attributes.set(name, String(value));
+    },
+    addEventListener(type, handler) {
+      const list = el.listeners.get(type) ?? [];
+      list.push(handler);
+      el.listeners.set(type, list);
+    },
+    removeEventListener(type, handler) {
+      const list = el.listeners.get(type) ?? [];
+      const idx = list.indexOf(handler);
+      if (idx >= 0) list.splice(idx, 1);
+    },
+    dispatchEvent(event) {
+      el.dispatched.push(event.type);
+      for (const handler of [...(el.listeners.get(event.type) ?? [])]) {
+        handler(event);
       }
-    };
-    walk(el);
-    return found;
+      return true;
+    },
+    appendChild(child) {
+      child.parentElement = el;
+      el.children.push(child);
+      return child;
+    },
+    insertAdjacentElement(position, child) {
+      const parent = el.parentElement;
+      if (!parent) return null;
+      const idx = parent.children.indexOf(el);
+      if (position === "beforebegin") parent.children.splice(idx, 0, child);
+      else if (position === "afterend") parent.children.splice(idx + 1, 0, child);
+      else if (position === "afterbegin") parent.children.unshift(child);
+      else parent.children.push(child);
+      child.parentElement = parent;
+      return child;
+    },
+    remove() {
+      const parent = el.parentElement;
+      if (parent) {
+        const idx = parent.children.indexOf(el);
+        if (idx >= 0) parent.children.splice(idx, 1);
+        el.parentElement = null;
+      }
+    },
+    closest(selector) {
+      let node = el.parentElement;
+      while (node) {
+        if (selector === "form" && node.tagName === "FORM") return node;
+        node = node.parentElement;
+      }
+      return null;
+    },
+    querySelector(selector) {
+      return el.querySelectorAll(selector)[0] ?? null;
+    },
+    querySelectorAll(selector) {
+      const match = selector.match(/^\[data-manaba-ext-(field|action)="([^"]+)"\]$/);
+      if (!match) return [];
+      const attr = `data-manaba-ext-${match[1]}`;
+      const found: MockEl[] = [];
+      const walk = (node: MockEl) => {
+        for (const child of node.children) {
+          if (child.attributes.get(attr) === match[2]) found.push(child);
+          walk(child);
+        }
+      };
+      walk(el);
+      return found;
+    },
+    ...props,
   };
   return el;
 }
 
-function makeTemplate(render) {
+function makeTemplate(render: () => MockEl): MockTemplate {
   return { content: { firstElementChild: { cloneNode: () => render() } } };
 }
 
-function renderBanner() {
+function renderBanner(): MockEl {
   const banner = makeElement("aside");
   const updated = makeElement("span");
   updated.setAttribute("data-manaba-ext-field", "draft-updated");
@@ -123,7 +174,7 @@ function renderBanner() {
   return banner;
 }
 
-function renderMetricsBar() {
+function renderMetricsBar(): MockEl {
   const bar = makeElement("output");
   for (const key of ["charsWithSpaces", "charsWithoutSpaces", "words", "sentences", "lines"]) {
     const value = makeElement("span");
@@ -133,15 +184,21 @@ function renderMetricsBar() {
   return bar;
 }
 
-function makeTemplatesRoot() {
-  const templates = new Map([
+function makeTemplatesRoot(): MockTemplatesRoot {
+  const templates = new Map<string, MockTemplate>([
     ["template.manaba-ext-draft-banner-tpl", makeTemplate(renderBanner)],
     ["template.manaba-ext-metrics-bar-tpl", makeTemplate(renderMetricsBar)],
   ]);
   return { querySelector: (selector) => templates.get(selector) ?? null };
 }
 
-function makeDocument({ textareas = [], templatesRoot = null } = {}) {
+function makeDocument({
+  textareas = [],
+  templatesRoot = null,
+}: {
+  textareas?: MockEl[];
+  templatesRoot?: MockTemplatesRoot | null;
+} = {}): MockEl {
   const doc = makeElement("#document");
   doc.visibilityState = "visible";
   doc.defaultView = makeElement("window");
@@ -155,19 +212,29 @@ function makeDocument({ textareas = [], templatesRoot = null } = {}) {
   return doc;
 }
 
-function makeForm({ commitButtons = [] } = {}) {
+function makeForm({ commitButtons = [] }: { commitButtons?: MockEl[] } = {}): MockEl {
   const form = makeElement("form");
-  form.querySelectorAll = (selector) => selector.includes("commitdone") ? commitButtons : [];
+  form.querySelectorAll = (selector) => (selector.includes("commitdone") ? commitButtons : []);
   return form;
 }
 
-function makeTextarea({ name = "RptSubmitText", value = "", form = null, props = {} } = {}) {
+function makeTextarea({
+  name = "RptSubmitText",
+  value = "",
+  form = null,
+  props = {},
+}: {
+  name?: string;
+  value?: string;
+  form?: MockEl | null;
+  props?: Partial<MockEl>;
+} = {}): MockEl {
   const textarea = makeElement("textarea", { name, value, ...props });
   if (form) form.appendChild(textarea);
   return textarea;
 }
 
-function makeSubmitButton({ name, value }) {
+function makeSubmitButton({ name, value }: { name: string; value: string }): MockEl {
   const button = makeElement("input");
   button.setAttribute("name", name);
   button.setAttribute("value", value);
@@ -176,37 +243,63 @@ function makeSubmitButton({ name, value }) {
   return button;
 }
 
-function makeStorage(initial = {}) {
-  const data = JSON.parse(JSON.stringify(initial));
-  const setCalls = [];
+interface MockStorage {
+  data: Record<string, DraftStore>;
+  setCalls: Array<Record<string, unknown>>;
+  storageGet: (
+    keys?: string | string[] | Record<string, unknown> | null,
+  ) => Promise<Record<string, unknown>>;
+  storageSet: (items: Record<string, unknown>) => Promise<void>;
+}
+
+function makeStorage(initial: Record<string, unknown> = {}): MockStorage {
+  const data = JSON.parse(JSON.stringify(initial)) as Record<string, DraftStore>;
+  const setCalls: Array<Record<string, unknown>> = [];
   return {
     data,
     setCalls,
     storageGet: (keys) => {
       if (typeof keys === "string") return Promise.resolve({ [keys]: data[keys] });
-      return Promise.resolve(JSON.parse(JSON.stringify(data)));
+      return Promise.resolve(JSON.parse(JSON.stringify(data)) as Record<string, unknown>);
     },
     storageSet: (items) => {
       setCalls.push(items);
-      Object.assign(data, JSON.parse(JSON.stringify(items)));
+      Object.assign(data, JSON.parse(JSON.stringify(items)) as Record<string, unknown>);
       return Promise.resolve();
     },
   };
 }
 
-function makeHelper({ doc, storage, uiManager, debounceMs = 5, config = {} }) {
-  return new ManabaReportEditorHelper(config, {
-    documentRef: doc,
-    locationRef: { pathname: PATHNAME },
-    storageGet: storage.storageGet,
-    storageSet: storage.storageSet,
-    uiManager: uiManager === undefined ? { templatesRoot: makeTemplatesRoot() } : uiManager,
-    nowProvider: () => new Date(NOW_MS),
-    debounceMs,
-  });
+function makeHelper({
+  doc,
+  storage,
+  uiManager,
+  debounceMs = 5,
+}: {
+  doc: MockEl;
+  storage: MockStorage;
+  uiManager?: { templatesRoot: MockTemplatesRoot } | null;
+  debounceMs?: number;
+}) {
+  return new ManabaReportEditorHelper(
+    {},
+    {
+      documentRef: doc as unknown as Document,
+      locationRef: { pathname: PATHNAME },
+      storageGet: storage.storageGet,
+      storageSet: storage.storageSet,
+      uiManager: (uiManager === undefined
+        ? { templatesRoot: makeTemplatesRoot() }
+        : uiManager) as unknown as {
+        templatesRoot?: { querySelector?: (selector: string) => Element | null } | null;
+      } | null,
+      nowProvider: () => new Date(NOW_MS),
+      debounceMs,
+    },
+  );
 }
 
-function seedDraft(text, updatedAt = NOW_ISO) {
+function seedDraft(text: string, updatedAt = NOW_ISO): Record<string, DraftStore> {
   return {
     [STORAGE_KEY]: {
       [DRAFT_KEY]: { text, updatedAt, pathname: PATHNAME, fieldName: "RptSubmitText" },
@@ -214,7 +307,19 @@ function seedDraft(text, updatedAt = NOW_ISO) {
   };
 }
 
-Deno.test("ManabaReportEditorHelper: textarea 直下のメトリクスバーをリアルタイム更新する", async () => {
+function getFieldText(container: MockEl, key: string): string {
+  const node = container.querySelector(`[data-manaba-ext-field="${key}"]`) as MockEl | null;
+  assert.ok(node, `Missing field: ${key}`);
+  return node.textContent;
+}
+
+function getActionEl(container: MockEl, action: string): MockEl {
+  const node = container.querySelector(`[data-manaba-ext-action="${action}"]`) as MockEl | null;
+  assert.ok(node, `Missing action: ${action}`);
+  return node;
+}
+
+test("ManabaReportEditorHelper: textarea 直下のメトリクスバーをリアルタイム更新する", async () => {
   const form = makeForm();
   const textarea = makeTextarea({ form, value: "" });
   const doc = makeDocument({ textareas: [textarea] });
@@ -225,29 +330,29 @@ Deno.test("ManabaReportEditorHelper: textarea 直下のメトリクスバーを�
   assert.equal(form.children.length, 2);
   const bar = form.children[1];
   assert.equal(bar.tagName, "OUTPUT");
-  const valueOf = (key) => bar.querySelector(`[data-manaba-ext-field="${key}"]`).textContent;
-  assert.equal(valueOf("charsWithSpaces"), "0");
+  const metricValue = (key: string) => getFieldText(bar, key);
+  assert.equal(metricValue("charsWithSpaces"), "0");
 
   textarea.value = "こんにちは。";
   textarea.dispatchEvent({ type: "input" });
-  assert.equal(valueOf("charsWithSpaces"), "6");
-  assert.equal(valueOf("charsWithoutSpaces"), "6");
-  assert.equal(valueOf("words"), "0");
-  assert.equal(valueOf("sentences"), "1");
-  assert.equal(valueOf("lines"), "1");
+  assert.equal(metricValue("charsWithSpaces"), "6");
+  assert.equal(metricValue("charsWithoutSpaces"), "6");
+  assert.equal(metricValue("words"), "0");
+  assert.equal(metricValue("sentences"), "1");
+  assert.equal(metricValue("lines"), "1");
 
   textarea.value = "Hello world.\nSecond line.";
   textarea.dispatchEvent({ type: "input" });
-  assert.equal(valueOf("charsWithSpaces"), "25");
-  assert.equal(valueOf("charsWithoutSpaces"), "22");
-  assert.equal(valueOf("words"), "4");
-  assert.equal(valueOf("sentences"), "2");
-  assert.equal(valueOf("lines"), "2");
+  assert.equal(metricValue("charsWithSpaces"), "25");
+  assert.equal(metricValue("charsWithoutSpaces"), "22");
+  assert.equal(metricValue("words"), "4");
+  assert.equal(metricValue("sentences"), "2");
+  assert.equal(metricValue("lines"), "2");
 
   helper.destroy();
 });
 
-Deno.test("ManabaReportEditorHelper: uiManager が無くても documentRef 経由でテンプレートを取得する", async () => {
+test("ManabaReportEditorHelper: uiManager が無くても documentRef 経由でテンプレートを取得する", async () => {
   const form = makeForm();
   const textarea = makeTextarea({ form, value: "abc" });
   const doc = makeDocument({ textareas: [textarea], templatesRoot: makeTemplatesRoot() });
@@ -257,15 +362,12 @@ Deno.test("ManabaReportEditorHelper: uiManager が無くても documentRef 経�
 
   assert.equal(form.children.length, 2);
   const bar = form.children[1];
-  assert.equal(
-    bar.querySelector('[data-manaba-ext-field="charsWithSpaces"]').textContent,
-    "3",
-  );
+  assert.equal(getFieldText(bar, "charsWithSpaces"), "3");
 
   helper.destroy();
 });
 
-Deno.test("ManabaReportEditorHelper: readonly・disabled・data-manaba-ext-ignore の textarea を対象外にする", async () => {
+test("ManabaReportEditorHelper: readonly・disabled・data-manaba-ext-ignore の textarea を対象外にする", async () => {
   const form = makeForm();
   const normal = makeTextarea({ form, name: "f1" });
   const readonly = makeTextarea({ form, name: "f2", props: { readOnly: true } });
@@ -285,7 +387,7 @@ Deno.test("ManabaReportEditorHelper: readonly・disabled・data-manaba-ext-ignor
   helper.destroy();
 });
 
-Deno.test("ManabaReportEditorHelper: 入力をデバウンスして下書きを storage.local に保存する", async () => {
+test("ManabaReportEditorHelper: 入力をデバウンスして下書きを storage.local に保存する", async () => {
   const form = makeForm();
   const textarea = makeTextarea({ form, value: "" });
   const doc = makeDocument({ textareas: [textarea] });
@@ -295,10 +397,12 @@ Deno.test("ManabaReportEditorHelper: 入力をデバウンスして下書きを 
 
   textarea.value = "下書きテキスト";
   textarea.dispatchEvent({ type: "input" });
+  const readDraftStore = (): DraftStore | undefined => storage.data[STORAGE_KEY];
   // デバウンス前は保存されない
-  assert.equal(storage.data[STORAGE_KEY], undefined);
+  assert.equal(readDraftStore(), undefined);
   await sleep(30);
-  const store = storage.data[STORAGE_KEY];
+  const store = readDraftStore();
+  assert.ok(store);
   assert.equal(store[DRAFT_KEY].text, "下書きテキスト");
   assert.equal(store[DRAFT_KEY].pathname, PATHNAME);
   assert.equal(store[DRAFT_KEY].fieldName, "RptSubmitText");
@@ -313,12 +417,12 @@ Deno.test("ManabaReportEditorHelper: 入力をデバウンスして下書きを 
   textarea.dispatchEvent({ type: "input" });
   await sleep(30);
   assert.equal(storage.setCalls.length, 2);
-  assert.equal(storage.data[STORAGE_KEY][DRAFT_KEY].text, "abc");
+  assert.equal(readDraftStore()?.[DRAFT_KEY].text, "abc");
 
   helper.destroy();
 });
 
-Deno.test("ManabaReportEditorHelper: name のない textarea は索引を下書きキーに使う", async () => {
+test("ManabaReportEditorHelper: name のない textarea は索引を下書きキーに使う", async () => {
   const form = makeForm();
   const textarea = makeTextarea({ form, name: "", value: "" });
   const doc = makeDocument({ textareas: [textarea] });
@@ -337,7 +441,7 @@ Deno.test("ManabaReportEditorHelper: name のない textarea は索引を下書�
   helper.destroy();
 });
 
-Deno.test("ManabaReportEditorHelper: 保存済み下書きがあれば復元バーを表示し値を無断上書きしない", async () => {
+test("ManabaReportEditorHelper: 保存済み下書きがあれば復元バーを表示し値を無断上書きしない", async () => {
   const form = makeForm();
   const textarea = makeTextarea({ form, value: "サーバー読込済みの値" });
   const doc = makeDocument({ textareas: [textarea] });
@@ -351,19 +455,13 @@ Deno.test("ManabaReportEditorHelper: 保存済み下書きがあれば復元バ�
   const banner = form.children[0];
   assert.equal(banner.tagName, "ASIDE");
   assert.equal(form.children[1], textarea);
-  assert.equal(
-    banner.querySelector('[data-manaba-ext-field="draft-preview"]').textContent,
-    "保存済みの下書き",
-  );
-  assert.match(
-    banner.querySelector('[data-manaba-ext-field="draft-updated"]').textContent,
-    /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/,
-  );
+  assert.equal(getFieldText(banner, "draft-preview"), "保存済みの下書き");
+  assert.match(getFieldText(banner, "draft-updated"), /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/);
 
   helper.destroy();
 });
 
-Deno.test("ManabaReportEditorHelper: 下書きが現在の値と同一・または空ならバーを表示しない", async () => {
+test("ManabaReportEditorHelper: 下書きが現在の値と同一・または空ならバーを表示しない", async () => {
   const form = makeForm();
   const same = makeTextarea({ form, name: "f1", value: "同じ値" });
   const empty = makeTextarea({ form, name: "f2", value: "何か入力済み" });
@@ -404,7 +502,7 @@ Deno.test("ManabaReportEditorHelper: 下書きが現在の値と同一・また�
   helper.destroy();
 });
 
-Deno.test("ManabaReportEditorHelper: 「復元」で下書きを textarea に反映してバーを閉じる", async () => {
+test("ManabaReportEditorHelper: 「復元」で下書きを textarea に反映してバーを閉じる", async () => {
   const form = makeForm();
   const textarea = makeTextarea({ form, value: "サーバー読込済みの値" });
   const doc = makeDocument({ textareas: [textarea] });
@@ -413,7 +511,7 @@ Deno.test("ManabaReportEditorHelper: 「復元」で下書きを textarea に反
   await helper.init({ reportCharCountEnabled: false });
 
   const banner = form.children[0];
-  const restoreBtn = banner.querySelector('[data-manaba-ext-action="restore-draft"]');
+  const restoreBtn = getActionEl(banner, "restore-draft");
   restoreBtn.dispatchEvent({ type: "click" });
 
   assert.equal(textarea.value, "保存済みの下書き");
@@ -423,7 +521,7 @@ Deno.test("ManabaReportEditorHelper: 「復元」で下書きを textarea に反
   helper.destroy();
 });
 
-Deno.test("ManabaReportEditorHelper: 「破棄」で下書きを storage から削除してバーを閉じる", async () => {
+test("ManabaReportEditorHelper: 「破棄」で下書きを storage から削除してバーを閉じる", async () => {
   const form = makeForm();
   const textarea = makeTextarea({ form, value: "サーバー読込済みの値" });
   const doc = makeDocument({ textareas: [textarea] });
@@ -432,7 +530,7 @@ Deno.test("ManabaReportEditorHelper: 「破棄」で下書きを storage から�
   await helper.init({ reportCharCountEnabled: false });
 
   const banner = form.children[0];
-  const discardBtn = banner.querySelector('[data-manaba-ext-action="discard-draft"]');
+  const discardBtn = getActionEl(banner, "discard-draft");
   discardBtn.dispatchEvent({ type: "click" });
   await sleep(20);
 
@@ -445,7 +543,7 @@ Deno.test("ManabaReportEditorHelper: 「破棄」で下書きを storage から�
   helper.destroy();
 });
 
-Deno.test("ManabaReportEditorHelper: 提出確定時のみ下書きを削除しプレビュー遷移では保持する", async () => {
+test("ManabaReportEditorHelper: 提出確定時のみ下書きを削除しプレビュー遷移では保持する", async () => {
   const commitBtn = makeSubmitButton({
     name: "action_ReportStudent_commitdone",
     value: "提出",
@@ -470,7 +568,7 @@ Deno.test("ManabaReportEditorHelper: 提出確定時のみ下書きを削除し�
   // 再度下書きがある状態にして submit を検証する
   storage.data[STORAGE_KEY] = JSON.parse(
     JSON.stringify(seedDraft("保存済みの下書き")[STORAGE_KEY]),
-  );
+  ) as DraftStore;
   helper.destroy();
   await helper.init({ reportCharCountEnabled: false });
   assert.equal(form.children.length, 2);
@@ -488,8 +586,8 @@ Deno.test("ManabaReportEditorHelper: 提出確定時のみ下書きを削除し�
   helper.destroy();
 });
 
-Deno.test("ManabaReportEditorHelper: 保存時に 30 日 TTL と最大 50 件で古い下書きを掃除する", async () => {
-  const store = {};
+test("ManabaReportEditorHelper: 保存時に 30 日 TTL と最大 50 件で古い下書きを掃除する", async () => {
+  const store: DraftStore = {};
   for (let i = 0; i < 55; i++) {
     store[`draft:/p:f${i}`] = {
       text: `text${i}`,
@@ -524,7 +622,7 @@ Deno.test("ManabaReportEditorHelper: 保存時に 30 日 TTL と最大 50 件で
   helper.destroy();
 });
 
-Deno.test("ManabaReportEditorHelper: beforeunload・visibilitychange(hidden) で保留中の下書きを即時フラッシュする", async () => {
+test("ManabaReportEditorHelper: beforeunload・visibilitychange(hidden) で保留中の下書きを即時フラッシュする", async () => {
   const form = makeForm();
   const textarea = makeTextarea({ form, value: "" });
   const doc = makeDocument({ textareas: [textarea] });
@@ -534,6 +632,7 @@ Deno.test("ManabaReportEditorHelper: beforeunload・visibilitychange(hidden) で
 
   textarea.value = "フラッシュ対象";
   textarea.dispatchEvent({ type: "input" });
+  assert.ok(doc.defaultView);
   doc.defaultView.dispatchEvent({ type: "beforeunload" });
   await sleep(20);
   assert.equal(storage.data[STORAGE_KEY][DRAFT_KEY].text, "フラッシュ対象");
@@ -548,7 +647,7 @@ Deno.test("ManabaReportEditorHelper: beforeunload・visibilitychange(hidden) で
   helper.destroy();
 });
 
-Deno.test("ManabaReportEditorHelper: destroy() で注入要素とリスナーを解除して元の状態に復元する", async () => {
+test("ManabaReportEditorHelper: destroy() で注入要素とリスナーを解除して元の状態に復元する", async () => {
   const form = makeForm();
   const textarea = makeTextarea({ form, value: "サーバー読込済みの値" });
   const doc = makeDocument({ textareas: [textarea] });
@@ -570,6 +669,7 @@ Deno.test("ManabaReportEditorHelper: destroy() で注入要素とリスナーを
   // リスナー解除後は入力しても保存されない
   textarea.value = "destroy 後の入力";
   textarea.dispatchEvent({ type: "input" });
+  assert.ok(doc.defaultView);
   doc.defaultView.dispatchEvent({ type: "beforeunload" });
   await sleep(30);
   assert.equal(storage.setCalls.length, 0);

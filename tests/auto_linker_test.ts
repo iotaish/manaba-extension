@@ -1,37 +1,52 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-
-globalThis.__MANABA_EXT_TEST__ = true;
-await import("../source_code/content/auto_linker.js");
-
-const { ManabaAutoLinker } = globalThis.ManabaExt;
+import { readFile } from "node:fs/promises";
+import { ManabaAutoLinker } from "../src/content/auto_linker.ts";
 
 /* ---------------------------------------------------------------------------
- * 最小モック DOM（auto_linker.js が使用する API のみを実装）
+ * 最小モック DOM（auto_linker.ts が使用する API のみを実装）
  * ------------------------------------------------------------------------- */
 
+type MockNode = MockTextNode | MockElement | MockDocument;
+
 class MockTextNode {
-  constructor(text, ownerDocument) {
+  nodeType: number;
+  nodeValue: string;
+  ownerDocument: MockDocument;
+  parentNode: MockNode | null;
+
+  constructor(text: string, ownerDocument: MockDocument) {
     this.nodeType = 3;
     this.nodeValue = text;
     this.ownerDocument = ownerDocument;
     this.parentNode = null;
   }
 
-  get parentElement() {
-    return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null;
+  get parentElement(): MockElement | null {
+    return this.parentNode && this.parentNode.nodeType === 1
+      ? (this.parentNode as MockElement)
+      : null;
   }
 
-  get textContent() {
+  get textContent(): string {
     return this.nodeValue;
   }
 
-  set textContent(value) {
+  set textContent(value: string) {
     this.nodeValue = value;
   }
 }
 
 class MockElement {
-  constructor(tagName, ownerDocument) {
+  nodeType: number;
+  tagName: string;
+  ownerDocument: MockDocument;
+  parentNode: MockNode | null;
+  childNodes: Array<MockTextNode | MockElement>;
+  attributes: Map<string, string>;
+  normalizeCount: number;
+
+  constructor(tagName: string, ownerDocument: MockDocument) {
     this.nodeType = 1;
     this.tagName = tagName.toUpperCase();
     this.ownerDocument = ownerDocument;
@@ -41,46 +56,53 @@ class MockElement {
     this.normalizeCount = 0;
   }
 
-  get parentElement() {
-    return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null;
+  get parentElement(): MockElement | null {
+    return this.parentNode && this.parentNode.nodeType === 1
+      ? (this.parentNode as MockElement)
+      : null;
   }
 
-  get className() {
+  get className(): string {
     return this.getAttribute("class") || "";
   }
 
-  set className(value) {
+  set className(value: string) {
     this.setAttribute("class", value);
   }
 
-  get textContent() {
+  get textContent(): string {
     return this.childNodes.map((node) => node.textContent).join("");
   }
 
-  set textContent(value) {
+  set textContent(value: string) {
     for (const child of this.childNodes) child.parentNode = null;
     this.childNodes = [];
     if (value) this.appendChild(this.ownerDocument.createTextNode(value));
   }
 
-  getAttribute(name) {
-    return this.attributes.has(name) ? this.attributes.get(name) : null;
+  getAttribute(name: string): string | null {
+    return this.attributes.has(name) ? (this.attributes.get(name) ?? null) : null;
   }
 
-  setAttribute(name, value) {
+  setAttribute(name: string, value: string): void {
     this.attributes.set(name, String(value));
   }
 
-  hasAttribute(name) {
+  hasAttribute(name: string): boolean {
     return this.attributes.has(name);
   }
 
-  appendChild(node) {
+  appendChild(node: MockTextNode | MockElement): MockTextNode | MockElement {
     return this.insertBefore(node, null);
   }
 
-  insertBefore(node, ref) {
-    if (node.parentNode) node.parentNode.removeChild(node);
+  insertBefore(
+    node: MockTextNode | MockElement,
+    ref: MockTextNode | MockElement | null,
+  ): MockTextNode | MockElement {
+    if (node.parentNode && "removeChild" in node.parentNode) {
+      node.parentNode.removeChild(node);
+    }
     const index = ref ? this.childNodes.indexOf(ref) : -1;
     if (index === -1) {
       this.childNodes.push(node);
@@ -91,20 +113,20 @@ class MockElement {
     return node;
   }
 
-  removeChild(node) {
+  removeChild(node: MockTextNode | MockElement): MockTextNode | MockElement {
     const index = this.childNodes.indexOf(node);
     if (index !== -1) this.childNodes.splice(index, 1);
     node.parentNode = null;
     return node;
   }
 
-  normalize() {
+  normalize(): void {
     this.normalizeCount++;
-    const merged = [];
+    const merged: Array<MockTextNode | MockElement> = [];
     for (const node of this.childNodes) {
       const prev = merged[merged.length - 1];
       if (node.nodeType === 3 && prev && prev.nodeType === 3) {
-        prev.nodeValue += node.nodeValue;
+        (prev as MockTextNode).nodeValue += (node as MockTextNode).nodeValue;
         node.parentNode = null;
       } else {
         merged.push(node);
@@ -113,13 +135,14 @@ class MockElement {
     this.childNodes = merged;
   }
 
-  querySelectorAll(selector) {
-    const results = [];
-    const walk = (node) => {
+  querySelectorAll(selector: string): MockElement[] {
+    const results: MockElement[] = [];
+    const walk = (node: MockElement) => {
       for (const child of node.childNodes) {
         if (child.nodeType !== 1) continue;
-        if (matchSelector(child, selector)) results.push(child);
-        walk(child);
+        const el = child as MockElement;
+        if (matchSelector(el, selector)) results.push(el);
+        walk(el);
       }
     };
     walk(this);
@@ -128,6 +151,10 @@ class MockElement {
 }
 
 class MockDocument {
+  nodeType: number;
+  documentElement: MockElement;
+  body: MockElement;
+
   constructor() {
     this.nodeType = 9;
     this.documentElement = new MockElement("html", this);
@@ -136,26 +163,26 @@ class MockDocument {
     this.documentElement.appendChild(this.body);
   }
 
-  createElement(tagName) {
+  createElement(tagName: string): MockElement {
     return new MockElement(tagName, this);
   }
 
-  createTextNode(text) {
+  createTextNode(text: string): MockTextNode {
     return new MockTextNode(text, this);
   }
 
-  querySelectorAll(selector) {
+  querySelectorAll(selector: string): MockElement[] {
     return this.documentElement.querySelectorAll(selector);
   }
 }
 
 /* 最小セレクタエンジン（タグ・.class・[attr]・[attr="value"]・子孫結合・カンマ区切り） */
 
-function matchSelector(el, selector) {
+function matchSelector(el: MockElement, selector: string): boolean {
   return selector.split(",").some((group) => matchGroup(el, group.trim()));
 }
 
-function matchGroup(el, group) {
+function matchGroup(el: MockElement, group: string): boolean {
   const parts = group.split(/\s+/).filter(Boolean);
   if (parts.length === 0) return false;
   if (!matchSimple(el, parts[parts.length - 1])) return false;
@@ -170,12 +197,12 @@ function matchGroup(el, group) {
   return true;
 }
 
-function matchSimple(el, simple) {
-  if (!el || el.nodeType !== 1) return false;
+function matchSimple(el: MockElement, simple: string): boolean {
+  if (el?.nodeType !== 1) return false;
   const re = /(\[[\w-]+(?:="[^"]*")?\])|(\.[\w-]+)|([a-zA-Z][\w-]*)|(\*)/g;
   let matchedAny = false;
-  let match;
-  while ((match = re.exec(simple)) !== null) {
+  let match = re.exec(simple);
+  while (match !== null) {
     matchedAny = true;
     if (match[1]) {
       const inner = match[1].slice(1, -1);
@@ -193,11 +220,20 @@ function matchSimple(el, simple) {
     } else if (match[3]) {
       if (el.tagName !== match[3].toUpperCase()) return false;
     }
+    match = re.exec(simple);
   }
   return matchedAny;
 }
 
-function h(doc, tagName, { class: className, text, attrs } = {}) {
+function h(
+  doc: MockDocument,
+  tagName: string,
+  {
+    class: className,
+    text,
+    attrs,
+  }: { class?: string; text?: string; attrs?: Record<string, string> } = {},
+): MockElement {
   const el = doc.createElement(tagName);
   if (className) el.setAttribute("class", className);
   for (const [name, value] of Object.entries(attrs || {})) {
@@ -211,7 +247,7 @@ function h(doc, tagName, { class: className, text, attrs } = {}) {
  * extractUrlsFromText
  * ------------------------------------------------------------------------- */
 
-Deno.test("ManabaAutoLinker.extractUrlsFromText: 日本語文中の URL を位置付きで検出する", () => {
+test("ManabaAutoLinker.extractUrlsFromText: 日本語文中の URL を位置付きで検出する", () => {
   const text = "詳細はhttps://example.com/pathです。";
   const found = ManabaAutoLinker.extractUrlsFromText(text);
   assert.equal(found.length, 1);
@@ -224,7 +260,7 @@ Deno.test("ManabaAutoLinker.extractUrlsFromText: 日本語文中の URL を位�
   assert.equal(text.slice(found[0].end), "です。");
 });
 
-Deno.test("ManabaAutoLinker.extractUrlsFromText: 複数の URL を検出する", () => {
+test("ManabaAutoLinker.extractUrlsFromText: 複数の URL を検出する", () => {
   const text = "みてhttps://example.com/aとhttps://example.org/b？";
   const found = ManabaAutoLinker.extractUrlsFromText(text);
   assert.deepEqual(
@@ -234,7 +270,7 @@ Deno.test("ManabaAutoLinker.extractUrlsFromText: 複数の URL を検出する",
   assert.equal(text.slice(found[0].end, found[1].start), "と");
 });
 
-Deno.test("ManabaAutoLinker.extractUrlsFromText: 末尾の ASCII 記号を除外する", () => {
+test("ManabaAutoLinker.extractUrlsFromText: 末尾の ASCII 記号を除外する", () => {
   for (const suffix of [".", ",", ";", ":", "!", "?"]) {
     const found = ManabaAutoLinker.extractUrlsFromText(`https://example.com/foo${suffix}`);
     assert.equal(found.length, 1, `suffix: ${suffix}`);
@@ -245,32 +281,30 @@ Deno.test("ManabaAutoLinker.extractUrlsFromText: 末尾の ASCII 記号を除外
   assert.equal(found[0].url, "https://example.com/search?q=a&b=c");
 });
 
-Deno.test("ManabaAutoLinker.extractUrlsFromText: 末尾の日本語句読点・閉じ括弧を除外する", () => {
-  for (
-    const suffix of [
-      "。",
-      "、",
-      "！",
-      "？",
-      "）",
-      "」",
-      "』",
-      "】",
-      "〕",
-      "〉",
-      "》",
-      "”",
-      "’",
-      "・",
-    ]
-  ) {
+test("ManabaAutoLinker.extractUrlsFromText: 末尾の日本語句読点・閉じ括弧を除外する", () => {
+  for (const suffix of [
+    "。",
+    "、",
+    "！",
+    "？",
+    "）",
+    "」",
+    "』",
+    "】",
+    "〕",
+    "〉",
+    "》",
+    "”",
+    "’",
+    "・",
+  ]) {
     const found = ManabaAutoLinker.extractUrlsFromText(`https://example.com/foo${suffix}`);
     assert.equal(found.length, 1, `suffix: ${suffix}`);
     assert.equal(found[0].url, "https://example.com/foo", `suffix: ${suffix}`);
   }
 });
 
-Deno.test("ManabaAutoLinker.extractUrlsFromText: 閉じ括弧は過剰分だけトリムし均衡括弧は保持する", () => {
+test("ManabaAutoLinker.extractUrlsFromText: 閉じ括弧は過剰分だけトリムし均衡括弧は保持する", () => {
   // 仕様例: (https://example.com/a_(b)) → https://example.com/a_(b)
   {
     const found = ManabaAutoLinker.extractUrlsFromText("(https://example.com/a_(b))");
@@ -300,7 +334,7 @@ Deno.test("ManabaAutoLinker.extractUrlsFromText: 閉じ括弧は過剰分だけ�
   }
 });
 
-Deno.test("ManabaAutoLinker.extractUrlsFromText: javascript:/data:/file: を検出しない", () => {
+test("ManabaAutoLinker.extractUrlsFromText: javascript:/data:/file: を検出しない", () => {
   assert.deepEqual(ManabaAutoLinker.extractUrlsFromText("javascript:alert(1)"), []);
   assert.deepEqual(ManabaAutoLinker.extractUrlsFromText("data:text/html;base64,PGI+"), []);
   assert.deepEqual(ManabaAutoLinker.extractUrlsFromText("file:///etc/passwd"), []);
@@ -314,7 +348,7 @@ Deno.test("ManabaAutoLinker.extractUrlsFromText: javascript:/data:/file: を検�
  * コンテナ変換とスキップ
  * ------------------------------------------------------------------------- */
 
-Deno.test("ManabaAutoLinker: 本文コンテナ内のプレーン URL を安全なアンカーへ変換する", () => {
+test("ManabaAutoLinker: 本文コンテナ内のプレーン URL を安全なアンカーへ変換する", () => {
   const doc = new MockDocument();
   const article = h(doc, "div", { class: "articletext" });
   article.appendChild(doc.createTextNode("詳細はhttps://example.com/pathです。"));
@@ -335,11 +369,11 @@ Deno.test("ManabaAutoLinker: 本文コンテナ内のプレーン URL を安全�
   // 前後のテキストが分離され、全体のテキストは変わらない
   assert.equal(article.textContent, "詳細はhttps://example.com/pathです。");
   assert.equal(article.childNodes.length, 3);
-  assert.equal(article.childNodes[0].nodeValue, "詳細は");
-  assert.equal(article.childNodes[2].nodeValue, "です。");
+  assert.equal((article.childNodes[0] as MockTextNode).nodeValue, "詳細は");
+  assert.equal((article.childNodes[2] as MockTextNode).nodeValue, "です。");
 });
 
-Deno.test("ManabaAutoLinker: 走査対象コンテナのセレクタに一致する要素のみを変換する", () => {
+test("ManabaAutoLinker: 走査対象コンテナのセレクタに一致する要素のみを変換する", () => {
   const doc = new MockDocument();
   // 対象コンテナ
   const msgText = h(doc, "div", { class: "msg-text" });
@@ -366,9 +400,9 @@ Deno.test("ManabaAutoLinker: 走査対象コンテナのセレクタに一致す
   const linker = new ManabaAutoLinker({}, { documentRef: doc, observerEnabled: false });
   linker.init({ autoLinkUrlsEnabled: true });
 
-  const hrefs = doc.querySelectorAll('a[data-manaba-ext-autolink="true"]').map((a) =>
-    a.getAttribute("href")
-  );
+  const hrefs = doc
+    .querySelectorAll('a[data-manaba-ext-autolink="true"]')
+    .map((a) => a.getAttribute("href"));
   assert.deepEqual(hrefs.sort(), [
     "https://example.com/in-content",
     "https://example.com/in-msg",
@@ -377,7 +411,7 @@ Deno.test("ManabaAutoLinker: 走査対象コンテナのセレクタに一致す
   assert.equal(outside.textContent, "https://example.com/outside");
 });
 
-Deno.test("ManabaAutoLinker: A / CODE / PRE / TEXTAREA / contenteditable 等をスキップする", () => {
+test("ManabaAutoLinker: A / CODE / PRE / TEXTAREA / contenteditable 等をスキップする", () => {
   const doc = new MockDocument();
   const article = h(doc, "div", { class: "articletext" });
 
@@ -404,20 +438,18 @@ Deno.test("ManabaAutoLinker: A / CODE / PRE / TEXTAREA / contenteditable 等を�
   // 変換される通常テキスト
   const plain = doc.createTextNode("通常https://example.com/plainです");
 
-  for (
-    const node of [
-      existingAnchor,
-      code,
-      pre,
-      textarea,
-      input,
-      script,
-      editable,
-      ignored,
-      nestedCode,
-      plain,
-    ]
-  ) {
+  for (const node of [
+    existingAnchor,
+    code,
+    pre,
+    textarea,
+    input,
+    script,
+    editable,
+    ignored,
+    nestedCode,
+    plain,
+  ]) {
     article.appendChild(node);
   }
   doc.body.appendChild(article);
@@ -440,7 +472,7 @@ Deno.test("ManabaAutoLinker: A / CODE / PRE / TEXTAREA / contenteditable 等を�
   assert.equal(existingAnchor.parentNode, article);
 });
 
-Deno.test("ManabaAutoLinker: 再走査しても二重にリンク化されない（冪等性）", () => {
+test("ManabaAutoLinker: 再走査しても二重にリンク化されない（冪等性）", () => {
   const doc = new MockDocument();
   const article = h(doc, "div", { class: "articletext" });
   article.appendChild(doc.createTextNode("詳細はhttps://example.com/pathです。"));
@@ -459,7 +491,7 @@ Deno.test("ManabaAutoLinker: 再走査しても二重にリンク化されない
  * 復元（destroy / OFF）
  * ------------------------------------------------------------------------- */
 
-Deno.test("ManabaAutoLinker.destroy: 生成アンカーを元のテキストノードへ復元する", () => {
+test("ManabaAutoLinker.destroy: 生成アンカーを元のテキストノードへ復元する", () => {
   const doc = new MockDocument();
   const article = h(doc, "div", { class: "articletext" });
   article.appendChild(doc.createTextNode("詳細はhttps://example.com/pathです。"));
@@ -478,7 +510,7 @@ Deno.test("ManabaAutoLinker.destroy: 生成アンカーを元のテキストノ�
   assert.equal(article.normalizeCount, 1);
 });
 
-Deno.test("ManabaAutoLinker.updateSettings: OFF で復元し ON で再変換する", () => {
+test("ManabaAutoLinker.updateSettings: OFF で復元し ON で再変換する", () => {
   const doc = new MockDocument();
   const article = h(doc, "div", { class: "articletext" });
   article.appendChild(doc.createTextNode("詳細はhttps://example.com/pathです。"));
@@ -511,16 +543,18 @@ Deno.test("ManabaAutoLinker.updateSettings: OFF で復元し ON で再変換す�
  * MutationObserver
  * ------------------------------------------------------------------------- */
 
-Deno.test("ManabaAutoLinker: MutationObserver で動的追加要素にもデバウンス付きで適用する", async () => {
+test("ManabaAutoLinker: MutationObserver で動的追加要素にもデバウンス付きで適用する", async () => {
   const origObserver = globalThis.MutationObserver;
-  let observerCallback = null;
-  let observedTarget = null;
+  const observerState: {
+    callback: ((mutations: Array<{ addedNodes: MockElement[] }>) => void) | null;
+  } = { callback: null };
+  let observedTarget: Node | null = null;
   let disconnected = false;
   globalThis.MutationObserver = class {
-    constructor(callback) {
-      observerCallback = callback;
+    constructor(callback: MutationCallback) {
+      observerState.callback = callback as unknown as typeof observerState.callback;
     }
-    observe(target) {
+    observe(target: Node) {
       observedTarget = target;
     }
     takeRecords() {
@@ -529,7 +563,7 @@ Deno.test("ManabaAutoLinker: MutationObserver で動的追加要素にもデバ�
     disconnect() {
       disconnected = true;
     }
-  };
+  } as typeof MutationObserver;
 
   try {
     const doc = new MockDocument();
@@ -541,14 +575,14 @@ Deno.test("ManabaAutoLinker: MutationObserver で動的追加要素にもデバ�
     linker.init({ autoLinkUrlsEnabled: true });
 
     // documentElement を監視対象にしている
-    assert.equal(observedTarget, doc.documentElement);
+    assert.equal(observedTarget as unknown, doc.documentElement);
     // 初期走査で既存 URL が変換されている
     assert.equal(doc.querySelectorAll('a[data-manaba-ext-autolink="true"]').length, 1);
 
     // 動的に追加されたコンテンツ（外部ノード）
     const newParagraph = h(doc, "p", { text: "新情報https://example.com/bです" });
     article.appendChild(newParagraph);
-    observerCallback([{ addedNodes: [newParagraph] }]);
+    observerState.callback?.([{ addedNodes: [newParagraph] }]);
 
     // デバウンス（150ms）前は未適用
     assert.equal(doc.querySelectorAll('a[data-manaba-ext-autolink="true"]').length, 1);
@@ -560,14 +594,14 @@ Deno.test("ManabaAutoLinker: MutationObserver で動的追加要素にもデバ�
     // 自身が生成したアンカーのみの mutation は無視される（再走査されない）
     const anotherParagraph = h(doc, "p", { text: "さらにhttps://example.com/cです" });
     article.appendChild(anotherParagraph);
-    observerCallback([{ addedNodes: [anchors[0]] }]);
+    observerState.callback?.([{ addedNodes: [anchors[0]] }]);
     await new Promise((resolve) => setTimeout(resolve, 250));
     // 自己 mutation は無視されるため /c は未変換のまま
     assert.equal(doc.querySelectorAll('a[data-manaba-ext-autolink="true"]').length, 2);
     assert.equal(anotherParagraph.textContent, "さらにhttps://example.com/cです");
 
     // 外部ノードの mutation なら変換される
-    observerCallback([{ addedNodes: [anotherParagraph] }]);
+    observerState.callback?.([{ addedNodes: [anotherParagraph] }]);
     await new Promise((resolve) => setTimeout(resolve, 250));
     assert.equal(doc.querySelectorAll('a[data-manaba-ext-autolink="true"]').length, 3);
 
@@ -578,7 +612,7 @@ Deno.test("ManabaAutoLinker: MutationObserver で動的追加要素にもデバ�
   }
 });
 
-Deno.test("ManabaAutoLinker: observerEnabled: false では MutationObserver を起動しない", () => {
+test("ManabaAutoLinker: observerEnabled: false では MutationObserver を起動しない", () => {
   const origObserver = globalThis.MutationObserver;
   let constructed = false;
   globalThis.MutationObserver = class {
@@ -587,7 +621,7 @@ Deno.test("ManabaAutoLinker: observerEnabled: false では MutationObserver を�
     }
     observe() {}
     disconnect() {}
-  };
+  } as unknown as typeof MutationObserver;
 
   try {
     const doc = new MockDocument();
@@ -610,70 +644,68 @@ Deno.test("ManabaAutoLinker: observerEnabled: false では MutationObserver を�
  * CSS の静的検証
  * ------------------------------------------------------------------------- */
 
-Deno.test("content.css: #id セレクタを含まない（静的検証）", async () => {
-  const css = await Deno.readTextFile(
-    new URL("../source_code/content/content.css", import.meta.url),
-  );
+test("content.css: #id セレクタを含まない（静的検証）", async () => {
+  const css = await readFile(new URL("../src/content/content.css", import.meta.url), "utf8");
+  const normalizedCss = css.replace(/\s+/g, " ");
   const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
   // ルールのセレクタ部分（{ の直前）だけを検査する（宣言内の十六進カラーは対象外）
   const ruleRe = /([^{}]+)\{/g;
-  const idSelectors = [];
-  let match;
-  while ((match = ruleRe.exec(withoutComments)) !== null) {
+  const idSelectors: string[] = [];
+  let match = ruleRe.exec(withoutComments);
+  while (match !== null) {
     const found = match[1].match(/#[A-Za-z_-][\w-]*/);
     if (found) idSelectors.push(found[0]);
+    match = ruleRe.exec(withoutComments);
   }
   assert.deepEqual(idSelectors, [], "#id セレクタは使用禁止");
 
   // ダークテーマと自動リンクのスタイルが存在すること
-  assert.ok(css.includes('html[data-manaba-ext-theme="dark"]'));
-  assert.ok(css.includes("color-scheme: dark"));
-  assert.ok(css.includes(".manaba-ext-autolink"));
+  assert.ok(normalizedCss.includes('html[data-manaba-ext-theme="dark"]'));
+  assert.ok(normalizedCss.includes("color-scheme: dark"));
+  assert.ok(normalizedCss.includes(".manaba-ext-autolink"));
   // 主要領域のダークスタイルが存在すること
-  for (
-    const selector of [
-      "body",
-      ".pagebody",
-      ".pageheader-course",
-      ".pagefooter",
-      ".my-infolist",
-      ".info-list-card",
-      "table.stdlist",
-      "tr.title",
-      "tr.row0",
-      "tr.row1",
-      ".courselistweekly-c",
-      ".eventlist",
-      "table.contentslist",
-      ".contentsheader",
-      ".articlebody",
-      ".articletext",
-      "table.stdlist-report",
-      ".report-form",
-      ".dropzone",
-      "input",
-      "textarea",
-      "select",
-      ".manaba-ext-dialog",
-      ".manaba-ext-toast",
-      ".userpage-top",
-      ".collist .collist-year",
-      ".collist-course .collist-courseinfo",
-      "table.collldatalist",
-      "body .hilitecolor",
-      ".section .coursecard:hover",
-      "body table.collldatalist tr:hover",
-      "input.inputfocus",
-    ]
-  ) {
+  for (const selector of [
+    "body",
+    ".pagebody",
+    ".pageheader-course",
+    ".pagefooter",
+    ".my-infolist",
+    ".info-list-card",
+    "table.stdlist",
+    "tr.title",
+    "tr.row0",
+    "tr.row1",
+    ".courselistweekly-c",
+    ".eventlist",
+    "table.contentslist",
+    ".contentsheader",
+    ".articlebody",
+    ".articletext",
+    "table.stdlist-report",
+    ".report-form",
+    ".dropzone",
+    "input",
+    "textarea",
+    "select",
+    ".manaba-ext-dialog",
+    ".manaba-ext-toast",
+    ".userpage-top",
+    ".collist .collist-year",
+    ".collist-course .collist-courseinfo",
+    "table.collldatalist",
+    "body .hilitecolor",
+    ".section .coursecard:hover",
+    "body table.collldatalist tr:hover",
+    "input.inputfocus",
+  ]) {
     assert.ok(
-      css.includes(`html[data-manaba-ext-theme="dark"] ${selector}`),
+      normalizedCss.includes(`html[data-manaba-ext-theme="dark"] ${selector}`),
       `ダークスタイルが不足: ${selector}`,
     );
   }
 
   assert.ok(
-    !css.includes("@media (prefers-color-scheme: dark)"),
+    !normalizedCss.includes("@media (prefers-color-scheme: dark)"),
     "content.css に prefers-color-scheme: dark を直接記述しないこと",
   );
 });
@@ -682,8 +714,8 @@ Deno.test("content.css: #id セレクタを含まない（静的検証）", asyn
  * 時間割ホバー・今日の列優先度・デザイン改善の回帰検証（簡易 CSS カスケードシミュレータ）
  * ------------------------------------------------------------------------- */
 
-function splitTopLevel(input, delimiter) {
-  const parts = [];
+function splitTopLevel(input: string, delimiter: string): string[] {
+  const parts: string[] = [];
   let depthParen = 0;
   let depthBracket = 0;
   let quote = "";
@@ -710,8 +742,13 @@ function splitTopLevel(input, delimiter) {
   return parts;
 }
 
-function tokenizeComplexSelector(selector) {
-  const tokens = [];
+interface SelectorToken {
+  type: "compound" | "combinator";
+  value: string;
+}
+
+function tokenizeComplexSelector(selector: string): SelectorToken[] {
+  const tokens: SelectorToken[] = [];
   let depthParen = 0;
   let depthBracket = 0;
   let quote = "";
@@ -763,8 +800,18 @@ function tokenizeComplexSelector(selector) {
   return tokens;
 }
 
-function parseSimpleSelectors(compound) {
-  const parts = [];
+type SimpleSelector =
+  | { type: "attr"; raw: string }
+  | { type: "pseudo-element"; name: string }
+  | { type: "pseudo-fn"; name: string; arg: string }
+  | { type: "pseudo-class"; name: string }
+  | { type: "class"; name: string }
+  | { type: "id"; name: string }
+  | { type: "universal" }
+  | { type: "tag"; name: string };
+
+function parseSimpleSelectors(compound: string): SimpleSelector[] | null {
+  const parts: SimpleSelector[] = [];
   let i = 0;
   while (i < compound.length) {
     const ch = compound[i];
@@ -837,23 +884,25 @@ function parseSimpleSelectors(compound) {
   return parts;
 }
 
-function compareSpecificity(left, right) {
+type Specificity = [number, number, number];
+
+function compareSpecificity(left: Specificity, right: Specificity): number {
   for (let i = 0; i < 3; i++) {
     if (left[i] !== right[i]) return left[i] - right[i];
   }
   return 0;
 }
 
-function addSpecificity(target, delta) {
+function addSpecificity(target: Specificity, delta: Specificity): void {
   target[0] += delta[0];
   target[1] += delta[1];
   target[2] += delta[2];
 }
 
-function computeSelectorSpecificity(selector) {
+function computeSelectorSpecificity(selector: string): Specificity | null {
   const cleaned = selector.replace(/^[>+~]\s*/, "");
   const tokens = tokenizeComplexSelector(cleaned);
-  const spec = [0, 0, 0];
+  const spec: Specificity = [0, 0, 0];
   for (const token of tokens) {
     if (token.type !== "compound") continue;
     const simples = parseSimpleSelectors(token.value);
@@ -861,7 +910,9 @@ function computeSelectorSpecificity(selector) {
     for (const simple of simples) {
       if (simple.type === "id") spec[0] += 1;
       else if (
-        simple.type === "class" || simple.type === "attr" || simple.type === "pseudo-class"
+        simple.type === "class" ||
+        simple.type === "attr" ||
+        simple.type === "pseudo-class"
       ) {
         spec[1] += 1;
       } else if (simple.type === "tag" || simple.type === "pseudo-element") {
@@ -869,7 +920,7 @@ function computeSelectorSpecificity(selector) {
       } else if (simple.type === "pseudo-fn") {
         if (simple.name === "where") continue;
         if (simple.name === "is" || simple.name === "has" || simple.name === "not") {
-          let maxArg = [0, 0, 0];
+          let maxArg: Specificity = [0, 0, 0];
           for (const arg of splitTopLevel(simple.arg, ",")) {
             const argSpec = computeSelectorSpecificity(arg);
             if (argSpec && compareSpecificity(argSpec, maxArg) > 0) maxArg = argSpec;
@@ -884,8 +935,30 @@ function computeSelectorSpecificity(selector) {
   return spec;
 }
 
-function makeCssNode(tag, { classes = [], attrs = {}, pseudos = [], children = [] } = {}) {
-  const node = {
+interface CssNode {
+  tag: string;
+  classes: Set<string>;
+  attrs: Record<string, string>;
+  pseudos: Set<string>;
+  parent: CssNode | null;
+  children: CssNode[];
+}
+
+function makeCssNode(
+  tag: string,
+  {
+    classes = [],
+    attrs = {},
+    pseudos = [],
+    children = [],
+  }: {
+    classes?: string[];
+    attrs?: Record<string, string>;
+    pseudos?: string[];
+    children?: CssNode[];
+  } = {},
+): CssNode {
+  const node: CssNode = {
     tag: tag.toLowerCase(),
     classes: new Set(classes),
     attrs: { ...attrs },
@@ -900,7 +973,7 @@ function makeCssNode(tag, { classes = [], attrs = {}, pseudos = [], children = [
   return node;
 }
 
-function collectDescendants(node, out = []) {
+function collectDescendants(node: CssNode, out: CssNode[] = []): CssNode[] {
   for (const child of node.children) {
     out.push(child);
     collectDescendants(child, out);
@@ -908,7 +981,7 @@ function collectDescendants(node, out = []) {
   return out;
 }
 
-function matchesAttrRaw(node, raw) {
+function matchesAttrRaw(node: CssNode, raw: string): boolean {
   const inner = raw.slice(1, -1).trim();
   const match = inner.match(/^([\w-]+)(?:([*|^$]?=)(?:"([^"]*)"|'([^']*)'|([^\]"']+)))?$/);
   if (!match) return false;
@@ -924,7 +997,7 @@ function matchesAttrRaw(node, raw) {
   return false;
 }
 
-function matchesCompoundNode(node, compound) {
+function matchesCompoundNode(node: CssNode, compound: string): boolean {
   const simples = parseSimpleSelectors(compound);
   if (!simples) return false;
   for (const simple of simples) {
@@ -957,10 +1030,10 @@ function matchesCompoundNode(node, compound) {
   return true;
 }
 
-function matchesComplexNode(node, selector) {
+function matchesComplexNode(node: CssNode, selector: string): boolean {
   const tokens = tokenizeComplexSelector(selector);
   if (tokens.length === 0) return false;
-  const matchAt = (current, index) => {
+  const matchAt = (current: CssNode | null, index: number): boolean => {
     const token = tokens[index];
     if (!current || token.type !== "compound" || !matchesCompoundNode(current, token.value)) {
       return false;
@@ -980,9 +1053,16 @@ function matchesComplexNode(node, selector) {
   return matchAt(node, tokens.length - 1);
 }
 
-function parseTopLevelCssRules(css) {
+interface ParsedCssRule {
+  selector: string;
+  specificity: Specificity;
+  order: number;
+  declarations: Record<string, { value: string; important: boolean }>;
+}
+
+function parseTopLevelCssRules(css: string): ParsedCssRule[] {
   const source = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const rules = [];
+  const rules: ParsedCssRule[] = [];
   let i = 0;
   let order = 0;
   while (i < source.length) {
@@ -1001,7 +1081,7 @@ function parseTopLevelCssRules(css) {
     const body = source.slice(braceStart + 1, j - 1);
     i = j;
     if (prelude.startsWith("@")) continue;
-    const declarations = {};
+    const declarations: Record<string, { value: string; important: boolean }> = {};
     for (const part of body.split(";")) {
       const colon = part.indexOf(":");
       if (colon < 0) continue;
@@ -1019,8 +1099,8 @@ function parseTopLevelCssRules(css) {
   return rules;
 }
 
-function resolveBackgroundColor(rules, targetNode) {
-  let winner = null;
+function resolveBackgroundColor(rules: ParsedCssRule[], targetNode: CssNode): string | null {
+  let winner: { value: string; important: boolean; spec: Specificity; order: number } | null = null;
   for (const rule of rules) {
     const decl = rule.declarations["background-color"];
     if (!decl) continue;
@@ -1058,16 +1138,21 @@ function resolveBackgroundColor(rules, targetNode) {
   return winner?.value ?? null;
 }
 
-function buildWeeklyCellFixture(
-  {
-    rowClasses = [],
-    rowPseudos = [],
-    cellClasses = [],
-    cellAttrs = {},
-    cellPseudos = [],
-    hasCourseDiv = false,
-  },
-) {
+function buildWeeklyCellFixture({
+  rowClasses = [],
+  rowPseudos = [],
+  cellClasses = [],
+  cellAttrs = {},
+  cellPseudos = [],
+  hasCourseDiv = false,
+}: {
+  rowClasses?: string[];
+  rowPseudos?: string[];
+  cellClasses?: string[];
+  cellAttrs?: Record<string, string>;
+  cellPseudos?: string[];
+  hasCourseDiv?: boolean;
+}): CssNode {
   const cell = makeCssNode("td", {
     classes: cellClasses,
     attrs: cellAttrs,
@@ -1086,35 +1171,38 @@ function buildWeeklyCellFixture(
   return cell;
 }
 
-Deno.test("content.css: 週間時間割のホバーと今日の列ハイライトが全状態で意図通り解決される", async () => {
-  const css = await Deno.readTextFile(
-    new URL("../source_code/content/content.css", import.meta.url),
-  );
+test("content.css: 週間時間割のホバーと今日の列ハイライトが全状態で意図通り解決される", async () => {
+  const css = await readFile(new URL("../src/content/content.css", import.meta.url), "utf8");
+  const normalizedCss = css.replace(/\s+/g, " ");
   const rules = parseTopLevelCssRules(css);
 
   // 構造上の不変条件
   assert.ok(
-    css.includes("table.stdlist:not(.table-nohover):not(:has(th.top.day)) tr.row0:hover td"),
+    normalizedCss.includes(
+      "table.stdlist:not(.table-nohover):not(:has(th.top.day)) tr.row0:hover td",
+    ),
     "通常の table.stdlist 行ホバーから table-nohover と週間時間割を除外すること",
   );
   assert.ok(
-    css.includes('html[data-manaba-ext-theme="dark"] body table.table-nohover tr.row0:hover td'),
+    normalizedCss.includes(
+      'html[data-manaba-ext-theme="dark"] body table.table-nohover tr.row0:hover td',
+    ),
     "table.table-nohover のリセットに td も含めること",
   );
   assert.ok(
-    !css.includes('[id="courselistweekly"]'),
+    !normalizedCss.includes('[id="courselistweekly"]'),
     '週間時間割スタイルは [id="courselistweekly"] に依存せず table.stdlist:has(th.top.day) を使うこと',
   );
   assert.ok(
-    css.includes("background-color: #f3f9eb !important;"),
+    normalizedCss.includes("background-color: #f3f9eb !important;"),
     "ライトモードの今日の空きマスは透過 rgba ではなく不透明色を使うこと",
   );
   const lightTodayMatch = css.match(/\ntd\[data-manaba-ext-today="true"\][\s\S]*?\{([^}]*)\}/);
   assert.ok(lightTodayMatch && !lightTodayMatch[1].includes("rgba("));
 
   // ダークモード カスケード検証（.course-cellcolor .pastcourselist table.stdlist 内の最悪ケース）
-  const rowStates = [
-    ["通常時", {}, []],
+  const rowStates: Array<[string, { rowClasses?: string[]; rowPseudos?: string[] }]> = [
+    ["通常時", {}],
     ["tr.row0:hover", { rowClasses: ["row0"], rowPseudos: ["hover"] }],
     ["tr.row1:hover", { rowClasses: ["row1"], rowPseudos: ["hover"] }],
     ["tr.hilitecolor", { rowClasses: ["hilitecolor"] }],
@@ -1220,23 +1308,20 @@ Deno.test("content.css: 週間時間割のホバーと今日の列ハイライ�
   }
 });
 
-Deno.test("content.css: 追加デザイン改善ルールが存在する", async () => {
-  const css = await Deno.readTextFile(
-    new URL("../source_code/content/content.css", import.meta.url),
-  );
-  for (
-    const snippet of [
-      'html[data-manaba-ext-theme="dark"] .courselistweekly-r',
-      'html[data-manaba-ext-theme="dark"] .eventlist td',
-      'html[data-manaba-ext-theme="dark"] .manaba-ext-dialog-warnings',
-      'html[data-manaba-ext-theme="dark"] .manaba-ext-dialog-actions > button[value="confirm"]',
-      'html[data-manaba-ext-theme="dark"] .manaba-ext-unread-count',
-      'html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr td:has(> [data-manaba-ext-filter-match="match"])',
-      ".myassignments-title > .manaba-ext-deadline-badge",
-      'html:not([data-manaba-ext-theme="dark"]) .manaba-ext-ics-button:hover',
-      "@media (prefers-reduced-motion: reduce)",
-    ]
-  ) {
-    assert.ok(css.includes(snippet), `必要なデザインルールが不足: ${snippet}`);
+test("content.css: 追加デザイン改善ルールが存在する", async () => {
+  const css = await readFile(new URL("../src/content/content.css", import.meta.url), "utf8");
+  const normalizedCss = css.replace(/\s+/g, " ");
+  for (const snippet of [
+    'html[data-manaba-ext-theme="dark"] .courselistweekly-r',
+    'html[data-manaba-ext-theme="dark"] .eventlist td',
+    'html[data-manaba-ext-theme="dark"] .manaba-ext-dialog-warnings',
+    'html[data-manaba-ext-theme="dark"] .manaba-ext-dialog-actions > button[value="confirm"]',
+    'html[data-manaba-ext-theme="dark"] .manaba-ext-unread-count',
+    'html[data-manaba-ext-theme="dark"] body table.stdlist:has(th.top.day) tr td:has(> [data-manaba-ext-filter-match="match"])',
+    ".myassignments-title > .manaba-ext-deadline-badge",
+    'html:not([data-manaba-ext-theme="dark"]) .manaba-ext-ics-button:hover',
+    "@media (prefers-reduced-motion: reduce)",
+  ]) {
+    assert.ok(normalizedCss.includes(snippet), `必要なデザインルールが不足: ${snippet}`);
   }
 });

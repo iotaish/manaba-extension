@@ -1,25 +1,52 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-import "../source_code/content/notice_hider.js";
+import { readFile } from "node:fs/promises";
+import {
+  buildAssignmentKey,
+  ManabaNoticeHider,
+  parseMaskedAssignmentIds,
+} from "../src/content/notice_hider.ts";
+import type { ExtensionConfig } from "../src/types/config.ts";
 
-const { ManabaNoticeHider, buildAssignmentKey, parseMaskedAssignmentIds } = globalThis.ManabaExt;
-
-async function loadConfig() {
-  const configText = await Deno.readTextFile(
-    new URL("../source_code/config.json", import.meta.url),
-  );
-  return JSON.parse(configText);
+async function loadConfig(): Promise<ExtensionConfig> {
+  const configText = await readFile(new URL("../src/config.json", import.meta.url), "utf8");
+  return JSON.parse(configText) as ExtensionConfig;
 }
 
-function makeEl(
-  {
-    tagName = "DIV",
-    textContent = "",
-    dataset = {},
-    querySelector = null,
-    querySelectorAll = null,
-    closest = null,
-  } = {},
-) {
+interface MockEl {
+  tagName: string;
+  textContent: string;
+  dataset: Record<string, string | undefined>;
+  src?: string;
+  href?: string;
+  removed?: boolean;
+  getAttribute?: (name: string) => string | null;
+  querySelector: (sel: string) => MockEl | null;
+  querySelectorAll: (sel: string) => MockEl[];
+  closest: (sel: string) => MockEl | null;
+  parentElement: MockEl | null;
+  children: MockEl[];
+  appendChild: (child: MockEl) => MockEl;
+  insertAdjacentElement: () => void;
+  insertCell?: () => MockEl;
+  remove: () => void;
+}
+
+function makeEl({
+  tagName = "DIV",
+  textContent = "",
+  dataset = {},
+  querySelector = null,
+  querySelectorAll = null,
+  closest = null,
+}: {
+  tagName?: string;
+  textContent?: string;
+  dataset?: Record<string, string | undefined>;
+  querySelector?: ((sel: string) => MockEl | null) | null;
+  querySelectorAll?: ((sel: string) => MockEl[]) | null;
+  closest?: ((sel: string) => MockEl | null) | null;
+} = {}): MockEl {
   return {
     tagName,
     textContent,
@@ -41,19 +68,31 @@ function makeEl(
   };
 }
 
-function makeAnchor(href, textContent) {
+function makeAnchor(href: string, textContent: string): MockEl {
   return {
-    tagName: "A",
-    textContent,
-    dataset: {},
+    ...makeEl({ tagName: "A", textContent }),
     href: href.startsWith("http") ? href : `https://cit.manaba.jp/ct/${href}`,
     getAttribute: (name) => (name === "href" ? href : null),
   };
 }
 
-function makeAssignmentRow(
-  { typeLabel, typeHref, titleHref, title, courseHref, courseName, deadline },
-) {
+function makeAssignmentRow({
+  typeLabel,
+  typeHref,
+  titleHref,
+  title,
+  courseHref,
+  courseName,
+  deadline,
+}: {
+  typeLabel: string;
+  typeHref: string;
+  titleHref: string;
+  title: string;
+  courseHref: string;
+  courseName: string;
+  deadline: string;
+}) {
   const typeAnchor = makeAnchor(typeHref, typeLabel);
   const titleAnchor = makeAnchor(titleHref, title);
   const courseAnchor = makeAnchor(courseHref, courseName);
@@ -107,16 +146,16 @@ const LISTEDIT_HTML = `
     </tr>
   </tbody></table>`;
 
-Deno.test("buildAssignmentKey: 課題 ID からキーを生成する", () => {
+test("buildAssignmentKey: 課題 ID からキーを生成する", () => {
   assert.equal(buildAssignmentKey("1872371"), "assignment:1872371");
 });
 
-Deno.test("parseMaskedAssignmentIds: listedit HTML から checked の maskoid だけを抽出する", () => {
+test("parseMaskedAssignmentIds: listedit HTML から checked の maskoid だけを抽出する", () => {
   assert.deepEqual(parseMaskedAssignmentIds(LISTEDIT_HTML), ["1872371"]);
   assert.deepEqual(ManabaNoticeHider.parseMaskedAssignmentIds(LISTEDIT_HTML), ["1872371"]);
 });
 
-Deno.test("ManabaNoticeHider.extractAssignmentFromRow: 未提出一覧の行から課題 ID・コース・締切を抽出する", () => {
+test("ManabaNoticeHider.extractAssignmentFromRow: 未提出一覧の行から課題 ID・コース・締切を抽出する", () => {
   const { row } = makeAssignmentRow({
     typeLabel: "アンケート",
     typeHref: "course_1674060_survey",
@@ -135,7 +174,7 @@ Deno.test("ManabaNoticeHider.extractAssignmentFromRow: 未提出一覧の行か�
   assert.equal(assignment.deadline, "2026-09-28 18:46");
 });
 
-Deno.test("ManabaNoticeHider.extractHomeCourse: ホーム画面の未提出アイコンからコースを抽出する", () => {
+test("ManabaNoticeHider.extractHomeCourse: ホーム画面の未提出アイコンからコースを抽出する", () => {
   const courseLink = makeAnchor("course_1674060", "データ通信情工　※情報3年_インターネット");
   const cell = makeEl({ tagName: "TD" });
   cell.querySelectorAll = (sel) => (sel === "a[href]" ? [courseLink] : []);
@@ -148,7 +187,7 @@ Deno.test("ManabaNoticeHider.extractHomeCourse: ホーム画面の未提出ア�
   assert.equal(course.courseId, "1674060");
 });
 
-Deno.test("ManabaNoticeHider: 標準設定で非表示にしたコースはホームの赤マークとバッジから消える", async () => {
+test("ManabaNoticeHider: 標準設定で非表示にしたコースはホームの赤マークとバッジから消える", async () => {
   const config = await loadConfig();
 
   const courseLink = makeAnchor("course_1674060", "データ通信情工　※情報3年_インターネット");
@@ -157,29 +196,29 @@ Deno.test("ManabaNoticeHider: 標準設定で非表示にしたコースはホ�
 
   const deadlineImg = makeEl({ tagName: "IMG" });
   deadlineImg.src = "https://cit.manaba.jp/icon-coursedeadline-on.png";
-  deadlineImg.getAttribute = (name) => name === "src" ? "/icon-coursedeadline-on.png" : null;
+  deadlineImg.getAttribute = (name) => (name === "src" ? "/icon-coursedeadline-on.png" : null);
   deadlineImg.parentElement = cell;
   deadlineImg.closest = (sel) => (sel === "td" ? cell : null);
   deadlineImg.dataset = {};
 
   const badge = makeEl({ tagName: "SPAN", textContent: "1" });
   badge.dataset = {};
-  badge.closest = (sel) => (sel === "li" ? badgeHost : null);
   const badgeHost = makeEl({ tagName: "LI" });
   badgeHost.querySelectorAll = (sel) =>
     sel.includes("a[href]") ? [makeAnchor("course_1674060_survey", "アンケート")] : [];
+  badge.closest = (sel) => (sel === "li" ? badgeHost : null);
 
   // 同じコースの別種別（レポート）のバッジは差し引かれない
   const reportBadge = makeEl({ tagName: "SPAN", textContent: "2" });
   reportBadge.dataset = {};
-  reportBadge.closest = (sel) => (sel === "li" ? reportHost : null);
   const reportHost = makeEl({ tagName: "LI" });
   reportHost.querySelectorAll = (sel) =>
     sel.includes("a[href]") ? [makeAnchor("course_1674060_report", "レポート")] : [];
+  reportBadge.closest = (sel) => (sel === "li" ? reportHost : null);
 
   const mockDoc = {
     body: null,
-    querySelectorAll: (sel) => {
+    querySelectorAll: (sel: string) => {
       if (sel === "img") return [deadlineImg];
       if (sel === "span.my-unreadcount") return [badge, reportBadge];
       return [];
@@ -219,19 +258,16 @@ Deno.test("ManabaNoticeHider: 標準設定で非表示にしたコースはホ�
   assert.equal(badge.dataset.manabaExtIgnoredAssignment, "false");
 });
 
-Deno.test("ManabaNoticeHider.parseAssignmentsFromHtml: listedit HTML から課題一覧を抽出する", () => {
+test("ManabaNoticeHider.parseAssignmentsFromHtml: listedit HTML から課題一覧を抽出する", () => {
   const results = ManabaNoticeHider.parseAssignmentsFromHtml(LISTEDIT_HTML, "");
   assert.equal(results.length, 2);
-  assert.deepEqual(
-    results.map((r) => r.assignmentId).sort(),
-    ["1872371", "1952927"],
-  );
+  assert.deepEqual(results.map((r) => r.assignmentId).sort(), ["1872371", "1952927"]);
   const onlyCourse = ManabaNoticeHider.parseAssignmentsFromHtml(LISTEDIT_HTML, "1674060");
   assert.equal(onlyCourse.length, 1);
   assert.equal(onlyCourse[0].assignmentId, "1872371");
 });
 
-Deno.test("ManabaNoticeHider: document_start 時に DOMContentLoaded 後に通知反映と無効時復元を行う", async () => {
+test("ManabaNoticeHider: document_start 時に DOMContentLoaded 後に通知反映と無効時復元を行う", async () => {
   const config = await loadConfig();
 
   const courseLink = makeAnchor("course_1857339", "プログラミング言語補習");
@@ -240,20 +276,20 @@ Deno.test("ManabaNoticeHider: document_start 時に DOMContentLoaded 後に通�
 
   const deadlineImg = makeEl({ tagName: "IMG" });
   deadlineImg.src = "https://cit.manaba.jp/icon-coursedeadline-on.png";
-  deadlineImg.getAttribute = (name) => name === "src" ? "/icon-coursedeadline-on.png" : null;
+  deadlineImg.getAttribute = (name) => (name === "src" ? "/icon-coursedeadline-on.png" : null);
   deadlineImg.parentElement = cell;
   deadlineImg.closest = (sel) => (sel === "td" ? cell : null);
   deadlineImg.dataset = {};
 
-  const listeners = new Map();
+  const listeners = new Map<string, () => void>();
   let domReady = false;
   const mockDoc = {
     readyState: "loading",
     body: null,
-    addEventListener(type, fn) {
+    addEventListener(type: string, fn: () => void) {
       listeners.set(type, fn);
     },
-    querySelectorAll: (sel) => (domReady && sel === "img" ? [deadlineImg] : []),
+    querySelectorAll: (sel: string) => (domReady && sel === "img" ? [deadlineImg] : []),
     querySelector: () => null,
   };
 
@@ -283,15 +319,15 @@ Deno.test("ManabaNoticeHider: document_start 時に DOMContentLoaded 後に通�
   const disabledImg = makeEl({ tagName: "IMG" });
   disabledImg.src = "https://cit.manaba.jp/icon-coursedeadline-on.png";
   disabledImg.dataset = {};
-  const disabledListeners = new Map();
+  const disabledListeners = new Map<string, () => void>();
   let disabledDomReady = false;
   const disabledDoc = {
     readyState: "loading",
     body: null,
-    addEventListener(type, fn) {
+    addEventListener(type: string, fn: () => void) {
       disabledListeners.set(type, fn);
     },
-    querySelectorAll: (sel) => (disabledDomReady && sel === "img" ? [disabledImg] : []),
+    querySelectorAll: (sel: string) => (disabledDomReady && sel === "img" ? [disabledImg] : []),
     querySelector: () => null,
   };
   const disabledHider = new ManabaNoticeHider(config, {
@@ -307,15 +343,13 @@ Deno.test("ManabaNoticeHider: document_start 時に DOMContentLoaded 後に通�
   assert.equal(disabledImg.dataset.manabaExtIgnoredAssignment, "false");
 });
 
-Deno.test("ManabaNoticeHider: page_* 配下でもコースメニューの非表示済み通知バッジを隠す", async () => {
+test("ManabaNoticeHider: page_* 配下でもコースメニューの非表示済み通知バッジを隠す", async () => {
   const config = await loadConfig();
 
-  for (
-    const href of [
-      "https://cit.manaba.jp/ct/page_1862749c1674060",
-      "https://cit.manaba.jp/ct/page_1862749c1674060_3759211504",
-    ]
-  ) {
+  for (const href of [
+    "https://cit.manaba.jp/ct/page_1862749c1674060",
+    "https://cit.manaba.jp/ct/page_1862749c1674060_3759211504",
+  ]) {
     const surveyAnchor = makeAnchor("course_1674060_survey", "");
     const menuBox = makeEl({ tagName: "DIV" });
     menuBox.querySelectorAll = (sel) => (sel.includes("a[href]") ? [surveyAnchor] : []);
@@ -326,7 +360,7 @@ Deno.test("ManabaNoticeHider: page_* 配下でもコースメニューの非表�
 
     const mockDoc = {
       body: null,
-      querySelectorAll: (sel) => (sel === "span.my-unreadcount" ? [surveyBadge] : []),
+      querySelectorAll: (sel: string) => (sel === "span.my-unreadcount" ? [surveyBadge] : []),
       querySelector: () => null,
     };
 
@@ -350,18 +384,26 @@ Deno.test("ManabaNoticeHider: page_* 配下でもコースメニューの非表�
   }
 });
 
-Deno.test("ManabaNoticeHider: document_start の documentElement 監視でキャッシュ済みバッジを即時隠し DOMContentLoaded で ready 化する", async () => {
+test("ManabaNoticeHider: document_start の documentElement 監視でキャッシュ済みバッジを即時隠し DOMContentLoaded で ready 化する", async () => {
   const origObserver = globalThis.MutationObserver;
   const config = await loadConfig();
 
-  let observedTarget = null;
-  let observerCallback = null;
+  let observedTarget: Node | null = null;
+  const observerState: {
+    callback:
+      | ((
+          mutations: Array<{
+            addedNodes: Array<{ nodeType: number; dataset: Record<string, string> }>;
+          }>,
+        ) => void)
+      | null;
+  } = { callback: null };
   let disconnected = false;
   globalThis.MutationObserver = class {
-    constructor(cb) {
-      observerCallback = cb;
+    constructor(cb: MutationCallback) {
+      observerState.callback = cb as unknown as typeof observerState.callback;
     }
-    observe(target) {
+    observe(target: Node) {
       observedTarget = target;
     }
     takeRecords() {
@@ -370,7 +412,7 @@ Deno.test("ManabaNoticeHider: document_start の documentElement 監視でキャ
     disconnect() {
       disconnected = true;
     }
-  };
+  } as typeof MutationObserver;
 
   try {
     const surveyAnchor = makeAnchor("course_1674060_survey", "");
@@ -382,24 +424,25 @@ Deno.test("ManabaNoticeHider: document_start の documentElement 監視でキャ
     surveyBadge.parentElement = menuBox;
 
     let badgePresent = false;
-    const listeners = new Map();
-    const docEl = { dataset: {} };
+    const listeners = new Map<string, () => void>();
+    const docEl = { dataset: {} as Record<string, string | undefined> };
     const mockDoc = {
       readyState: "loading",
       body: null,
       documentElement: docEl,
-      addEventListener(type, fn) {
+      addEventListener(type: string, fn: () => void) {
         listeners.set(type, fn);
       },
-      removeEventListener(type, fn) {
+      removeEventListener(type: string, fn: () => void) {
         if (listeners.get(type) === fn) listeners.delete(type);
       },
-      querySelectorAll: (sel) => badgePresent && sel === "span.my-unreadcount" ? [surveyBadge] : [],
+      querySelectorAll: (sel: string) =>
+        badgePresent && sel === "span.my-unreadcount" ? [surveyBadge] : [],
       querySelector: () => null,
     };
 
-    let resolveFetch;
-    const fetchPromise = new Promise((resolve) => {
+    let resolveFetch!: (res: { ok: boolean; text: () => Promise<string> }) => void;
+    const fetchPromise = new Promise<{ ok: boolean; text: () => Promise<string> }>((resolve) => {
       resolveFetch = resolve;
     });
 
@@ -409,11 +452,13 @@ Deno.test("ManabaNoticeHider: document_start の documentElement 監視でキャ
       fetchImpl: () => fetchPromise,
       storageGet: (key) =>
         Promise.resolve({
-          [key]: [{
-            assignmentId: "1872371",
-            courseId: "1674060",
-            typeSegment: "course_1674060_survey",
-          }],
+          [key]: [
+            {
+              assignmentId: "1872371",
+              courseId: "1674060",
+              typeSegment: "course_1674060_survey",
+            },
+          ],
         }),
       storageSet: () => Promise.resolve(),
     });
@@ -422,12 +467,12 @@ Deno.test("ManabaNoticeHider: document_start の documentElement 監視でキャ
     await new Promise((r) => setTimeout(r, 10));
 
     // body: null でも documentElement を監視開始している
-    assert.equal(observedTarget, docEl);
+    assert.equal(observedTarget as unknown, docEl);
     assert.equal(docEl.dataset.manabaExtNoticeReady, undefined);
 
     // loading 中に追加されたバッジをデバウンスなしで即時非表示化する
     badgePresent = true;
-    observerCallback([{ addedNodes: [{ nodeType: 1, dataset: {} }] }]);
+    observerState.callback?.([{ addedNodes: [{ nodeType: 1, dataset: {} }] }]);
     assert.equal(surveyBadge.dataset.manabaExtIgnoredAssignment, "true");
     assert.equal(surveyBadge.textContent, "0");
     assert.equal(docEl.dataset.manabaExtNoticeReady, undefined);
@@ -446,31 +491,31 @@ Deno.test("ManabaNoticeHider: document_start の documentElement 監視でキャ
   }
 });
 
-Deno.test("ManabaNoticeHider: コールドキャッシュ時は listedit 完了まで ready を待ち、無効時は loading 中に即時解除する", async () => {
+test("ManabaNoticeHider: コールドキャッシュ時は listedit 完了まで ready を待ち、無効時は loading 中に即時解除する", async () => {
   const config = await loadConfig();
 
   // 1. コールドキャッシュ
-  const coldListeners = new Map();
-  const coldDocEl = { dataset: {} };
+  const coldListeners = new Map<string, () => void>();
+  const coldDocEl = { dataset: {} as Record<string, string | undefined> };
   const coldDoc = {
     readyState: "loading",
     body: null,
     documentElement: coldDocEl,
-    addEventListener(type, fn) {
+    addEventListener(type: string, fn: () => void) {
       coldListeners.set(type, fn);
     },
-    removeEventListener(type, fn) {
+    removeEventListener(type: string, fn: () => void) {
       if (coldListeners.get(type) === fn) coldListeners.delete(type);
     },
     querySelectorAll: () => [],
     querySelector: () => null,
   };
-  let resolveColdFetch;
+  let resolveColdFetch!: (res: { ok: boolean; text: () => Promise<string> }) => void;
   const coldHider = new ManabaNoticeHider(config, {
     documentRef: coldDoc,
     locationRef: { href: "https://cit.manaba.jp/ct/home" },
     fetchImpl: () =>
-      new Promise((resolve) => {
+      new Promise<{ ok: boolean; text: () => Promise<string> }>((resolve) => {
         resolveColdFetch = resolve;
       }),
     storageGet: () => Promise.resolve({}),
@@ -489,7 +534,7 @@ Deno.test("ManabaNoticeHider: コールドキャッシュ時は listedit 完了�
   coldHider.destroy();
 
   // 2. noticeHideEnabled: false は loading 中でも即座に ready / disabled を設定する
-  const disabledDocEl = { dataset: {} };
+  const disabledDocEl = { dataset: {} as Record<string, string | undefined> };
   const disabledDoc = {
     readyState: "loading",
     body: null,
