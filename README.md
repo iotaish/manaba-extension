@@ -20,7 +20,7 @@
 1. **`.key` ファイルの自動 `.pdf` 変換 & 事前プレビュー（追加サーバー不要）**
    - manaba の `.key` を含むページを読み込んだ段階でバックグラウンドにて事前 `.pdf` 変換し、各 `.key` 横に「**PDF表示**」プレビューボタンを追加します（クリックで即時ブラウザ内蔵ビューア表示、リンククリックでの `.pdf` 保存もキャッシュから即完了）。
    - 内蔵プレビュー PDF（`QuickLook/Preview.pdf`）の抽出に加え、内蔵プレビューを含まない近年の `.key` ファイルもブラウザ内の純 JS レンダラで `.pdf` へ変換します。
-   - Keynote / LibreOffice による高忠実度変換を併用したい場合のみ、同梱の `deno task converter`（[converter/README.md](converter/README.md) 参照）等のエンドポイント URL をポップアップから任意指定できます（未設定でも変換できます）。
+   - Keynote / LibreOffice による高忠実度変換を併用したい場合のみ、同梱の `bun run converter`（[converter/README.md](converter/README.md) 参照）等のエンドポイント URL をポップアップから任意指定できます（未設定でも変換できます）。
    - 変換できない場合でも「元の `.key` を保存」設定によりファイルを取り逃がさず保存できます。
 
 1. **プレビューの複数同時表示 & PDF 添付プレビュー**

@@ -7,8 +7,8 @@
 ## 1. ストア別パッケージのビルド
 
 ```sh
-deno task check    # fmt / lint / typecheck / unit tests
-deno task package  # sh scripts/package.sh を実行
+bun run check    # biome:check / typecheck / build / unit tests
+bun run package  # sh scripts/package.sh を実行
 ```
 
 生成される成果物（`dist/` 配下。GitHub Releases の `release.yml` でも自動添付されます）：
@@ -19,10 +19,10 @@ deno task package  # sh scripts/package.sh を実行
 | **Firefox 審査用ソースコード** | `dist/manaba-extension_source_vX_Y_Z.zip` | AMO の「ソースコード提出」欄へ添付（`key2pdf.bundle.js` の再現用） |
 | **Chrome Web Store** | `dist/vX_Y_Z.zip` | `"background.service_worker": "background_sw.js"` 構成（`gecko` 削除済み・GitHub Release 添付） |
 | **Microsoft Edge Add-ons** | `dist/vX_Y_Z.zip` | Chrome 版と同一パッケージを使用可能（GitHub Release 添付） |
-| **Firefox 個人配布（unlisted 署名済み）** | `dist/vX_Y_Z.xpi` | `deno task sign:xpi` で生成、`--upload` で GitHub Release へ添付（7節参照） |
+| **Firefox 個人配布（unlisted 署名済み）** | `dist/vX_Y_Z.xpi` | `bun run sign:xpi` で生成、`--upload` で GitHub Release へ添付（7節参照） |
 
 > [!NOTE]
-> ローカルの Chrome / Edge で動作確認する場合は、`chrome://extensions`（または `edge://extensions`）のデベロッパーモードから「パッケージ化されていない拡張機能を読み込む」で `dist/chromium/` を指定できます。Firefox は `about:debugging` から `source_code/manifest.json` をそのまま読み込めます。
+> ローカルの Chrome / Edge で動作確認する場合は、`bun run build`（または `bun run package`）の実行後に、`chrome://extensions`（または `edge://extensions`）のデベロッパーモードから「パッケージ化されていない拡張機能を読み込む」で `dist/chromium/` を指定できます。Firefox は `about:debugging` から `dist/firefox/manifest.json` を読み込めます（`src/` は未コンパイルの TypeScript を含むため必ず `dist/firefox/` を使用してください）。
 
 ---
 
@@ -80,7 +80,7 @@ deno task package  # sh scripts/package.sh を実行
 - **ストア URL**: `https://chromewebstore.google.com/detail/edamlphilokcpeejnfmofmfahhppomkn`
 - **カテゴリ / 言語**: 教育 / 日本語
 - **公開設定**: 公開 / 料金なし / すべての地域
-- **バージョン更新手順**: `deno task package` で `dist/vX_Y_Z.zip` を生成し、Chrome ウェブストア デベロッパー ダッシュボードの「パッケージ」タブから新しいパッケージをアップロードして審査に提出します。
+- **バージョン更新手順**: `bun run package` で `dist/vX_Y_Z.zip` を生成し、Chrome ウェブストア デベロッパー ダッシュボードの「パッケージ」タブから新しいパッケージをアップロードして審査に提出します。
 
 ### Single Purpose（単一目的）
 
@@ -124,18 +124,19 @@ Enhance usability on manaba (*.manaba.jp) by enabling safe file renaming for ass
    - 「Does your add-on contain minified, concatenated, or otherwise machine-generated code?」→ **Yes** を選択し、`dist/manaba-extension_source_vX_Y_Z.zip` をアップロードします。
    - **Notes for Reviewers**:
      ```text
-     This extension includes `source_code/vendor/key2pdf.bundle.js`, which is built from the unminified source in `vendor/key2pdf/` (included in the uploaded source archive).
+     This extension is written in TypeScript under `src/` and bundled into unminified IIFE JavaScript files (`background.js`, `content.js`, `popup/popup.js`) via `Bun.build` (`minify: false`). It also includes `src/vendor/key2pdf.bundle.js`, which is built from the unminified source in `vendor/key2pdf/` (included in the uploaded source archive).
 
      Build environment:
-     - Deno v2.x (https://deno.com/)
+     - Bun v1.x (https://bun.sh/)
      - Standard POSIX shell + zip
 
-     Steps to reproduce `source_code/vendor/key2pdf.bundle.js` and the extension zip:
-     1. sh scripts/sync_key2pdf.sh
-     2. sh scripts/package.sh
+     Steps to reproduce `src/vendor/key2pdf.bundle.js` and the extension zip:
+     1. bun install --frozen-lockfile
+     2. bun run sync:key2pdf
+     3. sh scripts/package.sh
 
-     Note on `vendor/key2pdf/vendor/iwork_parser_base.js`: this is derived from Apple iWork viewer protobuf/snappy decoder (MIT License, see `source_code/vendor/LICENSE.iwork-viewer` and `source_code/vendor/THIRD_PARTY_NOTICES.md`).
-     Testing note: live testing requires a Japanese university manaba (*.manaba.jp) student account, though unit tests can be run offline via `deno task check`.
+     Note on `vendor/key2pdf/vendor/iwork_parser_base.js`: this is derived from Apple iWork viewer protobuf/snappy decoder (MIT License, see `src/vendor/LICENSE.iwork-viewer` and `src/vendor/THIRD_PARTY_NOTICES.md`).
+     Testing note: live testing requires a Japanese university manaba (*.manaba.jp) student account, though unit tests can be run offline via `bun run check`.
      ```
 3. **Data Collection Permissions**:
    - `manifest.json` 内の `browser_specific_settings.gecko.data_collection_permissions.required: ["none"]` に対応。
@@ -157,7 +158,7 @@ Enhance usability on manaba (*.manaba.jp) by enabling safe file renaming for ass
 - **用意済みスクリーンショット（`1280×800` PNG・個人情報差し替え済み）**:
   - `assets/store/screenshots/home-light.png`（ホーム画面・ライトモード）
   - `assets/store/screenshots/home-dark.png`（ホーム画面・ダークモード）
-- **Chrome Web Store**: `1280×800` または `640×400` PNG/JPEG（1〜5枚）、`128×128` アイコン（`source_code/icons/icon128.png`）
+- **Chrome Web Store**: `1280×800` または `640×400` PNG/JPEG（1〜5枚）、`128×128` アイコン（`src/icons/icon128.png`）
 - **Microsoft Edge Add-ons**: `1280×800` 推奨（最低1枚）、`300×300` ロゴ（`assets/store/icon300.png`）
 - **Firefox AMO**: スクリーンショット（任意だが推奨、`1280×800` 等）
   - おすすめ撮影カット:
@@ -182,10 +183,10 @@ AMO のストア listing とは別に、unlisted 署名済み `.xpi` を GitHub 
    ```
 1. 署名済み `.xpi` の生成とアップロードは以下で実行します。
    ```sh
-   deno task sign:xpi                # dist/vX_Y_Z.xpi を生成（Chromium専用の background_sw.js は除外）
+   bun run sign:xpi                 # dist/vX_Y_Z.xpi を生成（Chromium専用の background_sw.js は除外）
    sh scripts/sign_xpi.sh --upload   # GitHub Release vX.Y.Z へ .xpi をアップロード（--clobber）
    ```
 1. 自動更新の仕組み:
-   - `source_code/manifest.json` の `browser_specific_settings.gecko.update_url` がリポジトリ直下の [updates.json](../updates.json) を指します。
+   - `src/manifest.json` の `browser_specific_settings.gecko.update_url` がリポジトリ直下の [updates.json](../updates.json) を指します。
    - `updates.json` の `addons["manaba-extension@chibatech.ac.jp"].updates` に、各バージョンの `releases/download/vX.Y.Z/vX_Y_Z.xpi` URL を記載します。
-   - バージョンを上げる際は `source_code/manifest.json` の `version` と `updates.json` のエントリを同期してください（`tests/store_manifest_and_background_test.js` で整合性を検証しています）。
+   - バージョンを上げる際は `src/manifest.json` の `version` と `updates.json` のエントリを同期してください（`tests/store_manifest_and_background_test.ts` で整合性を検証しています）。

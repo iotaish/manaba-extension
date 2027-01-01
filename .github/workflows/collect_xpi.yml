@@ -20,14 +20,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Deno
-        uses: denoland/setup-deno@v2
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          deno-version: v2.x
+          bun-version: "1.4.5"
 
       - name: Check and upload signed XPI if approved
         env:
           AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
           AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: deno run --allow-read --allow-write --allow-net --allow-run --allow-env scripts/collect_signed_xpi.js
+        run: bun scripts/collect_signed_xpi.ts

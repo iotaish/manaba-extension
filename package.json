@@ -1,0 +1,26 @@
+{
+  "name": "manaba-extension",
+  "version": "1.5.3",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "test": "bun test ./tests",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome lint src scripts converter tests",
+    "fmt": "biome format --write src scripts converter tests",
+    "fmt:check": "biome format src scripts converter tests",
+    "biome:check": "biome check src scripts converter tests",
+    "check": "bun run biome:check && bun run typecheck && bun run build && bun run test",
+    "converter": "bun run converter/local_server.ts",
+    "sync:key2pdf": "bun scripts/sync_key2pdf.ts",
+    "sync:key2pdf:check": "bun scripts/sync_key2pdf.ts --check",
+    "package": "sh scripts/package.sh",
+    "sign:xpi": "sh scripts/sign_xpi.sh"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
+  }
+}

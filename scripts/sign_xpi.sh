@@ -3,8 +3,9 @@ set -e
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
-SOURCE_DIR="$ROOT_DIR/source_code"
+SRC_DIR="$ROOT_DIR/src"
 DIST_DIR="$ROOT_DIR/dist"
+FIREFOX_DIR="$DIST_DIR/firefox"
 
 # .env が存在する場合は読み込む (AMO_JWT_ISSUER / AMO_JWT_SECRET)
 if [ -f "$ROOT_DIR/.env" ]; then
@@ -23,12 +24,13 @@ if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
   exit 1
 fi
 
-# package.sh と同様に、key2pdf サブモジュールが存在する場合はビルドして source_code/vendor/ へ同期する
-if [ -f "$ROOT_DIR/vendor/key2pdf/scripts/build.ts" ]; then
-  sh "$SCRIPT_DIR/sync_key2pdf.sh"
+if [ -d "$ROOT_DIR/vendor/key2pdf" ] && [ -f "$ROOT_DIR/vendor/key2pdf/package.json" ]; then
+  bun "$SCRIPT_DIR/sync_key2pdf.ts"
 fi
 
-VERSION=$(grep '"version"' "$SOURCE_DIR/manifest.json" | sed -E 's/.*"version": "([^"]+)".*/\1/')
+bun "$SCRIPT_DIR/build.ts"
+
+VERSION=$(grep '"version"' "$SRC_DIR/manifest.json" | sed -E 's/.*"version": "([^"]+)".*/\1/')
 if echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+$'; then
   TAG_NAME="v${VERSION}.0"
 else
@@ -40,13 +42,12 @@ XPI_FILE="$DIST_DIR/$XPI_NAME"
 TMP_SIGN_DIR="$DIST_DIR/.web-ext-sign-tmp"
 
 mkdir -p "$DIST_DIR"
-rm -rf "$TMP_SIGN_DIR" "$SOURCE_DIR/.amo-upload-uuid"
+rm -rf "$TMP_SIGN_DIR" "$FIREFOX_DIR/.amo-upload-uuid"
 mkdir -p "$TMP_SIGN_DIR"
 
 echo "[XPI Signer] Requesting Mozilla AMO unlisted signature for v${VERSION}..."
-# background_sw.js は Chromium 専用のため署名対象から除外する
 npx --yes web-ext sign \
-  --source-dir="$SOURCE_DIR" \
+  --source-dir="$FIREFOX_DIR" \
   --artifacts-dir="$TMP_SIGN_DIR" \
   --channel=unlisted \
   --api-key="$AMO_JWT_ISSUER" \
@@ -63,7 +64,7 @@ if [ -z "$GENERATED_XPI" ]; then
 fi
 
 mv "$GENERATED_XPI" "$XPI_FILE"
-rm -rf "$TMP_SIGN_DIR" "$SOURCE_DIR/.amo-upload-uuid"
+rm -rf "$TMP_SIGN_DIR" "$FIREFOX_DIR/.amo-upload-uuid"
 
 XPI_SIZE=$(ls -lh "$XPI_FILE" | awk '{print $5}')
 echo "[XPI Signer] Signed XPI created: $XPI_FILE ($XPI_SIZE)"

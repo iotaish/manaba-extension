@@ -3,40 +3,37 @@ set -e
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
-SOURCE_DIR="$ROOT_DIR/source_code"
+SRC_DIR="$ROOT_DIR/src"
 DIST_DIR="$ROOT_DIR/dist"
 
-VERSION=$(grep '"version"' "$SOURCE_DIR/manifest.json" | sed -E 's/.*"version": "([^"]+)".*/\1/')
+VERSION=$(grep '"version"' "$SRC_DIR/manifest.json" | sed -E 's/.*"version": "([^"]+)".*/\1/')
 VERSION_UNDERSCORE=$(echo "$VERSION" | tr '.' '_')
 
+FIREFOX_DIR="$DIST_DIR/firefox"
 FIREFOX_ZIP="$DIST_DIR/manaba-extension_firefox_v${VERSION_UNDERSCORE}.zip"
 CHROMIUM_DIR="$DIST_DIR/chromium"
 CHROMIUM_ZIP="$DIST_DIR/v${VERSION_UNDERSCORE}.zip"
 SOURCE_ZIP="$DIST_DIR/manaba-extension_source_v${VERSION_UNDERSCORE}.zip"
 
-if [ -f "$ROOT_DIR/vendor/key2pdf/scripts/build.ts" ]; then
-  sh "$SCRIPT_DIR/sync_key2pdf.sh"
+if [ -d "$ROOT_DIR/vendor/key2pdf" ] && [ -f "$ROOT_DIR/vendor/key2pdf/package.json" ]; then
+  bun "$SCRIPT_DIR/sync_key2pdf.ts"
 fi
+
+bun "$SCRIPT_DIR/build.ts"
 
 mkdir -p "$DIST_DIR"
 
 echo "[Packager] Packaging Firefox AMO build v${VERSION} -> ${FIREFOX_ZIP}"
-(cd "$SOURCE_DIR" && zip -FS -r "$FIREFOX_ZIP" . -x "background_sw.js" "*.DS_Store" "*__MACOSX*" "*.git*")
+(cd "$FIREFOX_DIR" && zip -FS -r "$FIREFOX_ZIP" . -x "background_sw.js" "*.DS_Store" "*__MACOSX*" "*.git*")
 
-echo "[Packager] Preparing Chromium (Chrome / Edge) build v${VERSION} -> ${CHROMIUM_ZIP}"
-rm -rf "$CHROMIUM_DIR"
-mkdir -p "$CHROMIUM_DIR"
-cp -R "$SOURCE_DIR/." "$CHROMIUM_DIR/"
-deno run --allow-read --allow-write "$SCRIPT_DIR/store_manifest.js" \
-  "$SOURCE_DIR/manifest.json" \
-  "$CHROMIUM_DIR/manifest.json"
+echo "[Packager] Packaging Chromium (Chrome / Edge) build v${VERSION} -> ${CHROMIUM_ZIP}"
 (cd "$CHROMIUM_DIR" && zip -FS -r "$CHROMIUM_ZIP" . -x "*.DS_Store" "*__MACOSX*" "*.git*")
 
 echo "[Packager] Packaging AMO review source archive v${VERSION} -> ${SOURCE_ZIP}"
 rm -f "$SOURCE_ZIP"
 (
   cd "$ROOT_DIR"
-  INCLUDE_PATHS="source_code vendor/key2pdf scripts tests converter deno.json README.md"
+  INCLUDE_PATHS="src vendor/key2pdf scripts tests converter package.json bun.lock tsconfig.json biome.json bunfig.toml README.md"
   for optional in PRIVACY.md docs; do
     if [ -e "$optional" ]; then
       INCLUDE_PATHS="$INCLUDE_PATHS $optional"
@@ -44,7 +41,7 @@ rm -f "$SOURCE_ZIP"
   done
   # shellcheck disable=SC2086
   zip -FS -r "$SOURCE_ZIP" $INCLUDE_PATHS \
-    -x "*.DS_Store" "*__MACOSX*" "*.git*" "*/.git" "vendor/key2pdf/.git/*" "vendor/key2pdf/dist/*" "dist/*"
+    -x "*.DS_Store" "*__MACOSX*" "*.git*" "*/.git" "vendor/key2pdf/.git/*" "vendor/key2pdf/dist/*" "vendor/key2pdf/node_modules/*" "dist/*" "node_modules/*"
 )
 
 echo "[Packager] Created:"

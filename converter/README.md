@@ -9,7 +9,7 @@ manaba（特に `Ｗｅｂプログラミング情工` 等のモダン Keynote �
 ### macOS（Keynote.app または LibreOffice を自動使用）
 
 ```sh
-deno task converter
+bun run converter
 ```
 
 ### Windows（LibreOffice を自動使用）
@@ -17,7 +17,7 @@ deno task converter
 [LibreOffice](https://www.libreoffice.org/) をインストールした状態で実行します。
 
 ```powershell
-deno task converter
+bun run converter
 ```
 
 起動後、拡張機能のポップアップ設定「変換エンドポイント URL」に以下を入力して保存してください：
