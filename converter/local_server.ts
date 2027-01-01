@@ -1,5 +1,9 @@
 // converter/local_server.ts — macOS Keynote / Windows・Linux LibreOffice 対応ローカル & コンテナ PDF 変換サーバー
 
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 const CORS_HEADERS: Record<string, string> = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, OPTIONS",
@@ -13,26 +17,23 @@ export interface ConvertResult {
   engine: ConverterEngine;
 }
 
-export type ConvertFunction = (
-  keyBytes: Uint8Array,
-  filename: string,
-) => Promise<ConvertResult>;
+export type ConvertFunction = (keyBytes: Uint8Array, filename: string) => Promise<ConvertResult>;
 
 /**
  * OS とインストール済みアプリから使用する変換エンジンを判定する
  */
 export async function detectAvailableEngine(
-  preferred: string = Deno.env.get("CONVERTER_ENGINE") || "auto",
+  preferred: string = process.env.CONVERTER_ENGINE || "auto",
 ): Promise<ConverterEngine> {
   const mode = preferred.trim().toLowerCase();
   if (mode === "keynote" || mode === "soffice") {
     return mode;
   }
 
-  if (Deno.build.os === "darwin") {
+  if (process.platform === "darwin") {
     try {
-      const stat = await Deno.stat("/Applications/Keynote.app");
-      if (stat.isDirectory) {
+      const info = await stat("/Applications/Keynote.app");
+      if (info.isDirectory()) {
         return "keynote";
       }
     } catch {
@@ -46,29 +47,30 @@ export async function detectAvailableEngine(
  * LibreOffice (soffice) 実行パスを解決する
  */
 export async function resolveSofficeCommand(): Promise<string> {
-  const envPath = Deno.env.get("SOFFICE_PATH")?.trim();
+  const envPath = process.env.SOFFICE_PATH?.trim();
   if (envPath) return envPath;
 
-  const candidates = Deno.build.os === "windows"
-    ? [
-      "soffice.exe",
-      "C:\\Program Files\\LibreOffice\\program\\soffice.exe",
-      "C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe",
-    ]
-    : Deno.build.os === "darwin"
-    ? [
-      "soffice",
-      "/opt/homebrew/bin/soffice",
-      "/Applications/LibreOffice.app/Contents/MacOS/soffice",
-    ]
-    : ["soffice", "/usr/bin/soffice"];
+  const candidates =
+    process.platform === "win32"
+      ? [
+          "soffice.exe",
+          "C:\\Program Files\\LibreOffice\\program\\soffice.exe",
+          "C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe",
+        ]
+      : process.platform === "darwin"
+        ? [
+            "soffice",
+            "/opt/homebrew/bin/soffice",
+            "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+          ]
+        : ["soffice", "/usr/bin/soffice"];
 
   for (const candidate of candidates) {
     if (!candidate.includes("/") && !candidate.includes("\\")) {
       return candidate;
     }
     try {
-      await Deno.stat(candidate);
+      await stat(candidate);
       return candidate;
     } catch {
       // 次の候補へ
@@ -77,13 +79,26 @@ export async function resolveSofficeCommand(): Promise<string> {
   return "soffice";
 }
 
+async function runSubprocess(
+  command: string,
+  args: string[],
+): Promise<{
+  success: boolean;
+  stderr: string;
+  exitCode: number;
+}> {
+  const proc = Bun.spawn([command, ...args], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+  return { success: exitCode === 0, stderr: stderr.trim(), exitCode };
+}
+
 /**
  * macOS Keynote.app (AppleScript) で .key を .pdf にエクスポートする
  */
-async function convertWithKeynote(
-  inputPath: string,
-  outputPath: string,
-): Promise<Uint8Array> {
+async function convertWithKeynote(inputPath: string, outputPath: string): Promise<Uint8Array> {
   const script = [
     "on run argv",
     "set inFile to POSIX file (item 1 of argv)",
@@ -96,55 +111,41 @@ async function convertWithKeynote(
     "end run",
   ].join("\n");
 
-  const cmd = new Deno.Command("osascript", {
-    args: ["-e", script, inputPath, outputPath],
-    stdout: "piped",
-    stderr: "piped",
-  });
-  const out = await cmd.output();
+  const out = await runSubprocess("osascript", ["-e", script, inputPath, outputPath]);
   if (!out.success) {
-    const errText = new TextDecoder().decode(out.stderr).trim();
-    throw new Error(`Keynote export failed: ${errText || `exit ${out.code}`}`);
+    throw new Error(`Keynote export failed: ${out.stderr || `exit ${out.exitCode}`}`);
   }
-  return await Deno.readFile(outputPath);
+  return new Uint8Array(await readFile(outputPath));
 }
 
 /**
  * LibreOffice (soffice --headless) で .key を .pdf に変換する
  */
-async function convertWithSoffice(
-  inputPath: string,
-  outDir: string,
-): Promise<Uint8Array> {
+async function convertWithSoffice(inputPath: string, outDir: string): Promise<Uint8Array> {
   const soffice = await resolveSofficeCommand();
-  const profileDir = `${outDir}/lo-profile`;
-  await Deno.mkdir(profileDir, { recursive: true });
-  const profileUri = Deno.build.os === "windows"
-    ? `file:///${profileDir.replace(/\\/g, "/")}`
-    : `file://${profileDir}`;
+  const profileDir = join(outDir, "lo-profile");
+  await mkdir(profileDir, { recursive: true });
+  const profileUri =
+    process.platform === "win32"
+      ? `file:///${profileDir.replace(/\\/g, "/")}`
+      : `file://${profileDir}`;
 
-  const cmd = new Deno.Command(soffice, {
-    args: [
-      `-env:UserInstallation=${profileUri}`,
-      "--headless",
-      "--norestore",
-      "--convert-to",
-      "pdf",
-      "--outdir",
-      outDir,
-      inputPath,
-    ],
-    stdout: "piped",
-    stderr: "piped",
-  });
-  const out = await cmd.output();
+  const out = await runSubprocess(soffice, [
+    `-env:UserInstallation=${profileUri}`,
+    "--headless",
+    "--norestore",
+    "--convert-to",
+    "pdf",
+    "--outdir",
+    outDir,
+    inputPath,
+  ]);
   if (!out.success) {
-    const errText = new TextDecoder().decode(out.stderr).trim();
-    throw new Error(`LibreOffice convert failed: ${errText || `exit ${out.code}`}`);
+    throw new Error(`LibreOffice convert failed: ${out.stderr || `exit ${out.exitCode}`}`);
   }
 
   const pdfPath = inputPath.replace(/\.key$/i, ".pdf");
-  return await Deno.readFile(pdfPath);
+  return new Uint8Array(await readFile(pdfPath));
 }
 
 /**
@@ -154,14 +155,14 @@ export async function convertKeyBytes(
   keyBytes: Uint8Array,
   filename: string,
 ): Promise<ConvertResult> {
-  const tempDir = await Deno.makeTempDir({ prefix: "manaba-key-" });
-  const safeBase = filename.replace(/[^a-zA-Z0-9._-]/g, "_").replace(/\.key$/i, "") ||
-    "presentation";
-  const inputPath = `${tempDir}/${safeBase}.key`;
-  const outputPath = `${tempDir}/${safeBase}.pdf`;
+  const tempDir = await mkdtemp(join(tmpdir(), "manaba-key-"));
+  const safeBase =
+    filename.replace(/[^a-zA-Z0-9._-]/g, "_").replace(/\.key$/i, "") || "presentation";
+  const inputPath = join(tempDir, `${safeBase}.key`);
+  const outputPath = join(tempDir, `${safeBase}.pdf`);
 
   try {
-    await Deno.writeFile(inputPath, keyBytes);
+    await writeFile(inputPath, keyBytes);
     const engine = await detectAvailableEngine();
     if (engine === "keynote") {
       const pdfBytes = await convertWithKeynote(inputPath, outputPath);
@@ -170,7 +171,7 @@ export async function convertKeyBytes(
     const pdfBytes = await convertWithSoffice(inputPath, tempDir);
     return { pdfBytes, engine };
   } finally {
-    await Deno.remove(tempDir, { recursive: true }).catch(() => {});
+    await rm(tempDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -190,10 +191,7 @@ export function createRequestHandler(
 
     if (req.method === "GET" && url.pathname === "/health") {
       const engine = await engineResolver();
-      return Response.json(
-        { ok: true, engine },
-        { status: 200, headers: CORS_HEADERS },
-      );
+      return Response.json({ ok: true, engine }, { status: 200, headers: CORS_HEADERS });
     }
 
     if (req.method === "POST" && url.pathname === "/convert") {
@@ -207,7 +205,7 @@ export function createRequestHandler(
         }
 
         const result = await convertFn(keyBytes, filename);
-        const pdfName = filename.replace(/\.key$/i, "") + ".pdf";
+        const pdfName = `${filename.replace(/\.key$/i, "")}.pdf`;
         return new Response(new Uint8Array(result.pdfBytes), {
           status: 200,
           headers: {
@@ -228,10 +226,7 @@ export function createRequestHandler(
       }
     }
 
-    return Response.json(
-      { ok: false, error: "not_found" },
-      { status: 404, headers: CORS_HEADERS },
-    );
+    return Response.json({ ok: false, error: "not_found" }, { status: 404, headers: CORS_HEADERS });
   };
 }
 
@@ -257,11 +252,11 @@ async function extractKeyPayload(
 }
 
 if (import.meta.main) {
-  const port = Number(Deno.env.get("PORT") || "8787");
-  const hostname = Deno.env.get("HOST") || "127.0.0.1";
+  const port = Number(process.env.PORT || "8787");
+  const hostname = process.env.HOST || "127.0.0.1";
   const engine = await detectAvailableEngine();
   console.log(
     `[manaba-ext converter] Listening on http://${hostname}:${port}/convert (engine=${engine})`,
   );
-  Deno.serve({ port, hostname }, createRequestHandler());
+  Bun.serve({ port, hostname, fetch: createRequestHandler() });
 }

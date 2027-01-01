@@ -1,27 +1,34 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import {
   buildCwsUrls,
-  createServiceAccountJwt,
   CWS_API_ORIGIN,
   CWS_SCOPE_WRITE,
+  createServiceAccountJwt,
   evaluateCwsConfig,
   exchangeServiceAccountToken,
   fetchItemStatus,
   parseServiceAccountJson,
   publishItem,
   uploadPackage,
-} from "../scripts/cws_publish.js";
+} from "../scripts/cws_publish.ts";
 
-function toPemPkcs8(bytes) {
+function toPemPkcs8(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) {
     binary += String.fromCharCode(byte);
   }
-  const b64 = btoa(binary).match(/.{1,64}/g)?.join("\n") || "";
+  const b64 =
+    btoa(binary)
+      .match(/.{1,64}/g)
+      ?.join("\n") || "";
   return `-----BEGIN PRIVATE KEY-----\n${b64}\n-----END PRIVATE KEY-----\n`;
 }
 
-async function generateTestRsaKeypair() {
+async function generateTestRsaKeypair(): Promise<{
+  privateKeyPem: string;
+  publicKey: CryptoKey;
+}> {
   const pair = await crypto.subtle.generateKey(
     {
       name: "RSASSA-PKCS1-v1_5",
@@ -36,11 +43,11 @@ async function generateTestRsaKeypair() {
   return { privateKeyPem: toPemPkcs8(pkcs8), publicKey: pair.publicKey };
 }
 
-function fromBase64Url(input) {
-  const padded = input.replace(/-/g, "+").replace(/_/g, "/").padEnd(
-    Math.ceil(input.length / 4) * 4,
-    "=",
-  );
+function fromBase64Url(input: string): Uint8Array<ArrayBuffer> {
+  const padded = input
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .padEnd(Math.ceil(input.length / 4) * 4, "=");
   const binary = atob(padded);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
@@ -49,7 +56,7 @@ function fromBase64Url(input) {
   return bytes;
 }
 
-Deno.test("evaluateCwsConfig: フラグ無効または秘密情報不足時は安全に無効扱いとする", () => {
+test("evaluateCwsConfig: フラグ無効または秘密情報不足時は安全に無効扱いとする", () => {
   assert.equal(evaluateCwsConfig({}).enabled, false);
   assert.equal(
     evaluateCwsConfig({
@@ -99,7 +106,7 @@ Deno.test("evaluateCwsConfig: フラグ無効または秘密情報不足時は�
   );
 });
 
-Deno.test("parseServiceAccountJson: 必須項目の検証とデフォルト token_uri 補完", () => {
+test("parseServiceAccountJson: 必須項目の検証とデフォルト token_uri 補完", () => {
   const parsed = parseServiceAccountJson(
     JSON.stringify({
       client_email: "bot@example.iam.gserviceaccount.com",
@@ -112,23 +119,17 @@ Deno.test("parseServiceAccountJson: 必須項目の検証とデフォルト toke
   assert.throws(() => parseServiceAccountJson(JSON.stringify({ client_email: "a@b.c" })));
 });
 
-Deno.test("buildCwsUrls: API v2 の upload / publish / fetchStatus URL を組み立てる", () => {
+test("buildCwsUrls: API v2 の upload / publish / fetchStatus URL を組み立てる", () => {
   const urls = buildCwsUrls("pub-123", "item-abc");
-  assert.equal(
-    urls.upload,
-    `${CWS_API_ORIGIN}/upload/v2/publishers/pub-123/items/item-abc:upload`,
-  );
-  assert.equal(
-    urls.publish,
-    `${CWS_API_ORIGIN}/v2/publishers/pub-123/items/item-abc:publish`,
-  );
+  assert.equal(urls.upload, `${CWS_API_ORIGIN}/upload/v2/publishers/pub-123/items/item-abc:upload`);
+  assert.equal(urls.publish, `${CWS_API_ORIGIN}/v2/publishers/pub-123/items/item-abc:publish`);
   assert.equal(
     urls.fetchStatus,
     `${CWS_API_ORIGIN}/v2/publishers/pub-123/items/item-abc:fetchStatus`,
   );
 });
 
-Deno.test("createServiceAccountJwt: 有効な RS256 JWT を生成し公開鍵で検証できる", async () => {
+test("createServiceAccountJwt: 有効な RS256 JWT を生成し公開鍵で検証できる", async () => {
   const { privateKeyPem, publicKey } = await generateTestRsaKeypair();
   const jwt = await createServiceAccountJwt(
     {
@@ -141,20 +142,24 @@ Deno.test("createServiceAccountJwt: 有効な RS256 JWT を生成し公開鍵で
   );
   const parts = jwt.split(".");
   assert.equal(parts.length, 3);
-  const payload = JSON.parse(new TextDecoder().decode(fromBase64Url(parts[1])));
+  const payload = JSON.parse(new TextDecoder().decode(fromBase64Url(parts[1] || ""))) as {
+    iss: string;
+    scope: string;
+    exp: number;
+  };
   assert.equal(payload.iss, "cws-bot@demo.iam.gserviceaccount.com");
   assert.equal(payload.scope, CWS_SCOPE_WRITE);
   assert.equal(payload.exp, 1700003600);
   const valid = await crypto.subtle.verify(
     "RSASSA-PKCS1-v1_5",
     publicKey,
-    fromBase64Url(parts[2]),
+    fromBase64Url(parts[2] || ""),
     new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
   );
   assert.equal(valid, true);
 });
 
-Deno.test("exchangeServiceAccountToken: OAuth2 jwt-bearer で access_token を取得する", async () => {
+test("exchangeServiceAccountToken: OAuth2 jwt-bearer で access_token を取得する", async () => {
   const { privateKeyPem } = await generateTestRsaKeypair();
   const token = await exchangeServiceAccountToken(
     {
@@ -167,8 +172,9 @@ Deno.test("exchangeServiceAccountToken: OAuth2 jwt-bearer で access_token を�
       nowSeconds: 1700000000,
       fetchImpl: (url, init) => {
         assert.equal(url, "https://oauth2.googleapis.com/token");
-        assert.equal(init.method, "POST");
-        assert.equal(init.body.get("grant_type"), "urn:ietf:params:oauth:grant-type:jwt-bearer");
+        assert.equal(init?.method, "POST");
+        const body = init?.body as URLSearchParams;
+        assert.equal(body.get("grant_type"), "urn:ietf:params:oauth:grant-type:jwt-bearer");
         return Promise.resolve(
           new Response(JSON.stringify({ access_token: "ya29.test-token" }), { status: 200 }),
         );
@@ -178,7 +184,7 @@ Deno.test("exchangeServiceAccountToken: OAuth2 jwt-bearer で access_token を�
   assert.equal(token, "ya29.test-token");
 });
 
-Deno.test("uploadPackage: 即時成功・非同期ポーリング成功・失敗を正しく処理する", async () => {
+test("uploadPackage: 即時成功・非同期ポーリング成功・失敗を正しく処理する", async () => {
   const config = { publisherId: "pub", itemId: "item", accessToken: "tok" };
   const okRes = await uploadPackage(config, new Uint8Array([80, 75, 3, 4]), {
     fetchImpl: () =>
@@ -218,22 +224,20 @@ Deno.test("uploadPackage: 即時成功・非同期ポーリング成功・失敗
     () =>
       uploadPackage(config, new Uint8Array([80, 75, 3, 4]), {
         fetchImpl: () =>
-          Promise.resolve(
-            new Response(JSON.stringify({ uploadState: "FAILED" }), { status: 200 }),
-          ),
+          Promise.resolve(new Response(JSON.stringify({ uploadState: "FAILED" }), { status: 200 })),
       }),
     /failed/,
   );
 });
 
-Deno.test("publishItem & fetchItemStatus: リクエストと要約レスポンスが一致する", async () => {
+test("publishItem & fetchItemStatus: リクエストと要約レスポンスが一致する", async () => {
   const config = { publisherId: "pub", itemId: "item", accessToken: "tok" };
   let capturedBody = "";
   await publishItem(config, {
     publishType: "STAGED_PUBLISH",
     fetchImpl: (url, init) => {
       assert.equal(url, `${CWS_API_ORIGIN}/v2/publishers/pub/items/item:publish`);
-      capturedBody = String(init.body);
+      capturedBody = String(init?.body);
       return Promise.resolve(new Response(JSON.stringify({ state: "PENDING_REVIEW" })));
     },
   });

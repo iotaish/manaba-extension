@@ -1,4 +1,4 @@
-FROM denoland/deno:bin-2.2.8 AS deno-bin
+FROM oven/bun:1-slim AS bun-bin
 
 FROM debian:bookworm-slim
 
@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
-COPY --from=deno-bin /deno /usr/local/bin/deno
+COPY --from=bun-bin /usr/local/bin/bun /usr/local/bin/bun
 
 WORKDIR /app
 COPY local_server.ts /app/local_server.ts
@@ -20,4 +20,4 @@ ENV CONVERTER_ENGINE=soffice
 
 EXPOSE 8787
 
-CMD ["deno", "run", "--allow-net", "--allow-run", "--allow-read", "--allow-write", "--allow-env", "/app/local_server.ts"]
+CMD ["bun", "run", "/app/local_server.ts"]
