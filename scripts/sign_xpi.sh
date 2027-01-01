@@ -24,7 +24,7 @@ if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
   exit 1
 fi
 
-if [ -d "$ROOT_DIR/vendor/key2pdf" ] && [ -f "$ROOT_DIR/vendor/key2pdf/scripts/module_files.js" ]; then
+if [ -d "$ROOT_DIR/vendor/key2pdf" ] && [ -f "$ROOT_DIR/vendor/key2pdf/package.json" ]; then
   bun "$SCRIPT_DIR/sync_key2pdf.ts"
 fi
 

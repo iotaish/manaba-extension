@@ -30,306 +30,100 @@ pako/dist/pako.esm.mjs:
 globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
 
 ;
-// shared/zip_reader.js — ブラウザ標準 DecompressionStream を用いた純 JS ZIP パーサ
-
 (() => {
-  const root = globalThis.ManabaExt ?? (globalThis.ManabaExt = {});
-
-  const EOCD_SIGNATURE = 0x06054b50;
-  const CENTRAL_DIR_SIGNATURE = 0x02014b50;
-  const LOCAL_HEADER_SIGNATURE = 0x04034b50;
-  const COMPRESSION_STORE = 0;
-  const COMPRESSION_DEFLATE = 8;
-  const MAX_EOCD_SEARCH = 65535 + 22;
-
-  /**
-   * 外部依存ゼロで ZIP アーカイブ（Keynote .key 等）のエントリ一覧取得・展開を行うクラス
-   */
-  class ZipReader {
-    /**
-     * @param {Uint8Array} bytes
-     */
-    constructor(bytes) {
-      if (!(bytes instanceof Uint8Array)) {
-        throw new TypeError("ZipReader requires a Uint8Array");
-      }
-      this.bytes = bytes;
-      this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      this.decoder = new TextDecoder("utf-8", { fatal: false });
-      this.entries = this.#parseCentralDirectory();
-    }
-
-    /**
-     * 格納されているエントリ一覧を返す
-     * @returns {Array<{name: string, compressionMethod: number, compressedSize: number, uncompressedSize: number, localHeaderOffset: number}>}
-     */
-    listEntries() {
-      return this.entries.map((entry) => ({ ...entry }));
-    }
-
-    /**
-     * 大文字小文字を無視してパスが一致するエントリを検索する
-     * @param {string} targetPath
-     * @returns {object | null}
-     */
-    findEntry(targetPath) {
-      const normalizedTarget = String(targetPath || "").replace(/^\/+/, "").toLowerCase();
-      return this.entries.find((e) =>
-        e.name.replace(/^\/+/, "").toLowerCase() === normalizedTarget
-      ) ||
-        null;
-    }
-
-    /**
-     * 指定エントリの展開済みバイト列を返す
-     * @param {string} targetPath
-     * @returns {Promise<Uint8Array | null>}
-     */
-    async readEntry(targetPath) {
-      const entry = this.findEntry(targetPath);
-      if (!entry) return null;
-      return await this.extractEntry(entry);
-    }
-
-    /**
-     * エントリ情報から実データを取り出し、必要なら deflate-raw 展開する
-     * @param {{name: string, compressionMethod: number, compressedSize: number, uncompressedSize: number, localHeaderOffset: number}} entry
-     * @returns {Promise<Uint8Array>}
-     */
-    async extractEntry(entry) {
-      const offset = entry.localHeaderOffset;
-      if (offset + 30 > this.bytes.length) {
-        throw new Error(`Invalid local header offset for ${entry.name}`);
-      }
-      const sig = this.view.getUint32(offset, true);
-      if (sig !== LOCAL_HEADER_SIGNATURE) {
-        throw new Error(`Invalid local file header signature for ${entry.name}`);
-      }
-
-      const nameLen = this.view.getUint16(offset + 26, true);
-      const extraLen = this.view.getUint16(offset + 28, true);
-      const dataStart = offset + 30 + nameLen + extraLen;
-      const dataEnd = dataStart + entry.compressedSize;
-
-      if (dataEnd > this.bytes.length) {
-        throw new Error(`Truncated zip entry payload for ${entry.name}`);
-      }
-
-      const payload = this.bytes.subarray(dataStart, dataEnd);
-      if (entry.compressionMethod === COMPRESSION_STORE) {
-        return new Uint8Array(payload);
-      }
-      if (entry.compressionMethod === COMPRESSION_DEFLATE) {
-        return await ZipReader.inflateRaw(payload);
-      }
-      throw new Error(
-        `Unsupported ZIP compression method (${entry.compressionMethod}) for ${entry.name}`,
-      );
-    }
-
-    /**
-     * DecompressionStream("deflate-raw") による Raw Deflate 展開
-     * @param {Uint8Array} compressed
-     * @returns {Promise<Uint8Array>}
-     */
-    static async inflateRaw(compressed) {
-      if (typeof DecompressionStream !== "function") {
-        throw new Error("DecompressionStream is not supported in this environment");
-      }
-      const stream = new Blob([compressed]).stream().pipeThrough(
-        new DecompressionStream("deflate-raw"),
-      );
-      const buffer = await new Response(stream).arrayBuffer();
-      return new Uint8Array(buffer);
-    }
-
-    #findEocdOffset() {
-      const len = this.bytes.length;
-      if (len < 22) {
-        throw new Error("Input is too small to be a valid ZIP archive");
-      }
-      const minOffset = Math.max(0, len - MAX_EOCD_SEARCH);
-      for (let i = len - 22; i >= minOffset; i--) {
-        if (this.view.getUint32(i, true) === EOCD_SIGNATURE) {
-          return i;
-        }
-      }
-      throw new Error("ZIP End of Central Directory not found");
-    }
-
-    #parseCentralDirectory() {
-      const eocdOffset = this.#findEocdOffset();
-      const totalEntries = this.view.getUint16(eocdOffset + 10, true);
-      const cdSize = this.view.getUint32(eocdOffset + 12, true);
-      const cdOffset = this.view.getUint32(eocdOffset + 16, true);
-
-      if (cdOffset + cdSize > this.bytes.length) {
-        throw new Error("ZIP Central Directory exceeds archive bounds");
-      }
-
-      const entries = [];
-      let cursor = cdOffset;
-      for (let i = 0; i < totalEntries && cursor + 46 <= cdOffset + cdSize; i++) {
-        const sig = this.view.getUint32(cursor, true);
-        if (sig !== CENTRAL_DIR_SIGNATURE) {
-          throw new Error(`Invalid Central Directory header at offset ${cursor}`);
-        }
-
-        const compressionMethod = this.view.getUint16(cursor + 10, true);
-        const compressedSize = this.view.getUint32(cursor + 20, true);
-        const uncompressedSize = this.view.getUint32(cursor + 24, true);
-        const nameLen = this.view.getUint16(cursor + 28, true);
-        const extraLen = this.view.getUint16(cursor + 30, true);
-        const commentLen = this.view.getUint16(cursor + 32, true);
-        const localHeaderOffset = this.view.getUint32(cursor + 42, true);
-
-        const nameStart = cursor + 46;
-        const nameEnd = nameStart + nameLen;
-        if (nameEnd > this.bytes.length) {
-          throw new Error("ZIP Central Directory entry filename out of bounds");
-        }
-
-        const name = this.decoder.decode(this.bytes.subarray(nameStart, nameEnd));
-        entries.push({
-          name,
-          compressionMethod,
-          compressedSize,
-          uncompressedSize,
-          localHeaderOffset,
-        });
-
-        cursor = nameEnd + extraLen + commentLen;
-      }
-
-      return entries;
-    }
-  }
-
-  root.ZipReader = ZipReader;
-  if (globalThis.Key2Pdf) {
-    globalThis.Key2Pdf.ZipReader = ZipReader;
-  } else {
-    globalThis.Key2Pdf = { ZipReader };
-  }
-})();
-
-;
-// src/pdf_builder.js — 外部依存ゼロのマルチページ JPEG + 選択可能透明テキスト層 PDF 1.4 ビルダー
-
-(() => {
-  const root = globalThis.Key2Pdf ?? (globalThis.Key2Pdf = {});
-
+  // src/pdf_builder.ts
   function writeU16(buf, offset, val) {
-    buf[offset] = (val >>> 8) & 0xff;
-    buf[offset + 1] = val & 0xff;
+    buf[offset] = val >>> 8 & 255;
+    buf[offset + 1] = val & 255;
   }
-
   function writeI16(buf, offset, val) {
-    writeU16(buf, offset, val < 0 ? val + 0x10000 : val);
+    writeU16(buf, offset, val < 0 ? val + 65536 : val);
   }
-
   function writeU32(buf, offset, val) {
-    buf[offset] = (val >>> 24) & 0xff;
-    buf[offset + 1] = (val >>> 16) & 0xff;
-    buf[offset + 2] = (val >>> 8) & 0xff;
-    buf[offset + 3] = val & 0xff;
+    buf[offset] = val >>> 24 & 255;
+    buf[offset + 1] = val >>> 16 & 255;
+    buf[offset + 2] = val >>> 8 & 255;
+    buf[offset + 3] = val & 255;
   }
-
-  /**
-   * 透明テキスト層 (3 Tr) のグリフ境界・選択高さを正しく定義するための最小 TrueType フォントを生成する
-   * @returns {Uint8Array}
-   */
   function buildMinimalTrueTypeFont() {
-    // 1 グリフ (GID 0: [0, -150]..[500, 850]) を持つ最小 SFNT
-    const glyf = new Uint8Array(36); // 34 バイト本体 + 4 バイト境界パディング
+    const glyf = new Uint8Array(36);
     const gdv = new DataView(glyf.buffer);
-    gdv.setInt16(0, 1, false); // numberOfContours
-    gdv.setInt16(2, 0, false); // xMin
-    gdv.setInt16(4, -150, false); // yMin
-    gdv.setInt16(6, 500, false); // xMax
-    gdv.setInt16(8, 850, false); // yMax
-    gdv.setUint16(10, 3, false); // endPtsOfContours[0]
-    gdv.setUint16(12, 0, false); // instructionLength
-    // flags: 4 頂点すべて on-curve (0x01) + 2 バイト符号付き delta
+    gdv.setInt16(0, 1, false);
+    gdv.setInt16(2, 0, false);
+    gdv.setInt16(4, -150, false);
+    gdv.setInt16(6, 500, false);
+    gdv.setInt16(8, 850, false);
+    gdv.setUint16(10, 3, false);
+    gdv.setUint16(12, 0, false);
     glyf[14] = 1;
     glyf[15] = 1;
     glyf[16] = 1;
     glyf[17] = 1;
-    // dx: 0, 500, 0, -500
     gdv.setInt16(18, 0, false);
     gdv.setInt16(20, 500, false);
     gdv.setInt16(22, 0, false);
     gdv.setInt16(24, -500, false);
-    // dy: -150, 0, 1000, 0
     gdv.setInt16(26, -150, false);
     gdv.setInt16(28, 0, false);
     gdv.setInt16(30, 1000, false);
     gdv.setInt16(32, 0, false);
-
     const loca = new Uint8Array(4);
     writeU16(loca, 0, 0);
-    writeU16(loca, 2, 17); // 34 bytes / 2
-
+    writeU16(loca, 2, 17);
     const head = new Uint8Array(54);
-    writeU32(head, 0, 0x00010000);
-    writeU32(head, 4, 0x00010000);
-    writeU32(head, 12, 0x5f0f3cf5); // magicNumber
-    writeU16(head, 18, 1000); // unitsPerEm
-    writeI16(head, 36, 0); // xMin
-    writeI16(head, 38, -150); // yMin
-    writeI16(head, 40, 500); // xMax
-    writeI16(head, 42, 850); // yMax
-    writeU16(head, 46, 8); // lowestRecPPEM
-    writeI16(head, 48, 2); // fontDirectionHint
-
+    writeU32(head, 0, 65536);
+    writeU32(head, 4, 65536);
+    writeU32(head, 12, 1594834165);
+    writeU16(head, 18, 1000);
+    writeI16(head, 36, 0);
+    writeI16(head, 38, -150);
+    writeI16(head, 40, 500);
+    writeI16(head, 42, 850);
+    writeU16(head, 46, 8);
+    writeI16(head, 48, 2);
     const hhea = new Uint8Array(36);
-    writeU32(hhea, 0, 0x00010000);
-    writeI16(hhea, 4, 850); // Ascender
-    writeI16(hhea, 6, -150); // Descender
-    writeU16(hhea, 10, 1000); // advanceWidthMax
-    writeI16(hhea, 18, 1); // caretSlopeRise
-    writeU16(hhea, 34, 1); // numberOfHMetrics
-
+    writeU32(hhea, 0, 65536);
+    writeI16(hhea, 4, 850);
+    writeI16(hhea, 6, -150);
+    writeU16(hhea, 10, 1000);
+    writeI16(hhea, 18, 1);
+    writeU16(hhea, 34, 1);
     const maxp = new Uint8Array(32);
-    writeU32(maxp, 0, 0x00010000);
-    writeU16(maxp, 4, 1); // numGlyphs
-    writeU16(maxp, 6, 4); // maxPoints
-    writeU16(maxp, 8, 1); // maxContours
-    writeU16(maxp, 16, 1); // maxZones
-
+    writeU32(maxp, 0, 65536);
+    writeU16(maxp, 4, 1);
+    writeU16(maxp, 6, 4);
+    writeU16(maxp, 8, 1);
+    writeU16(maxp, 16, 1);
     const hmtx = new Uint8Array(4);
     writeU16(hmtx, 0, 1000);
     writeI16(hmtx, 2, 0);
-
     const tables = [
       ["glyf", glyf, 34],
       ["head", head, 54],
       ["hhea", hhea, 36],
       ["hmtx", hmtx, 4],
       ["loca", loca, 4],
-      ["maxp", maxp, 32],
+      ["maxp", maxp, 32]
     ];
     const numTables = tables.length;
     const headerSize = 12 + numTables * 16;
     const totalBody = tables.reduce((s, [, b]) => s + b.length, 0);
     const out = new Uint8Array(headerSize + totalBody);
-
-    writeU32(out, 0, 0x00010000);
+    writeU32(out, 0, 65536);
     writeU16(out, 4, numTables);
-    writeU16(out, 6, 64); // searchRange
-    writeU16(out, 8, 2); // entrySelector
-    writeU16(out, 10, numTables * 16 - 64); // rangeShift
-
+    writeU16(out, 6, 64);
+    writeU16(out, 8, 2);
+    writeU16(out, 10, numTables * 16 - 64);
     let dirOff = 12;
     let bodyOff = headerSize;
     for (const [tag, padded, rawLen] of tables) {
       let cs = 0;
-      for (let i = 0; i < padded.length; i += 4) {
-        const w = ((padded[i] << 24) | (padded[i + 1] << 16) | (padded[i + 2] << 8) |
-          padded[i + 3]) >>> 0;
-        cs = (cs + w) >>> 0;
+      for (let i = 0;i < padded.length; i += 4) {
+        const w = (padded[i] << 24 | padded[i + 1] << 16 | padded[i + 2] << 8 | padded[i + 3]) >>> 0;
+        cs = cs + w >>> 0;
       }
-      for (let k = 0; k < 4; k++) out[dirOff + k] = tag.charCodeAt(k);
+      for (let k = 0;k < 4; k++)
+        out[dirOff + k] = tag.charCodeAt(k);
       writeU32(out, dirOff + 4, cs);
       writeU32(out, dirOff + 8, bodyOff);
       writeU32(out, dirOff + 12, rawLen);
@@ -339,20 +133,19 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     }
     return out;
   }
-
   function formatHex4(n) {
     return n.toString(16).toUpperCase().padStart(4, "0");
   }
-
   function encodeUnicodeHex(ch) {
     const cp = ch.codePointAt(0);
-    if (cp == null) return "0020";
-    if (cp <= 0xffff) return formatHex4(cp);
-    const hi = 0xd800 + ((cp - 0x10000) >> 10);
-    const lo = 0xdc00 + ((cp - 0x10000) & 0x3ff);
+    if (cp == null)
+      return "0020";
+    if (cp <= 65535)
+      return formatHex4(cp);
+    const hi = 55296 + (cp - 65536 >> 10);
+    const lo = 56320 + (cp - 65536 & 1023);
     return `${formatHex4(hi)}${formatHex4(lo)}`;
   }
-
   function buildToUnicodeCMap(cidEntries) {
     const lines = [
       "/CIDInit /ProcSet findresource begin",
@@ -363,9 +156,9 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       "/CMapType 2 def",
       "1 begincodespacerange",
       "<0001> <FFFF>",
-      "endcodespacerange",
+      "endcodespacerange"
     ];
-    for (let i = 0; i < cidEntries.length; i += 100) {
+    for (let i = 0;i < cidEntries.length; i += 100) {
       const chunk = cidEntries.slice(i, i + 100);
       lines.push(`${chunk.length} beginbfchar`);
       for (const entry of chunk) {
@@ -374,40 +167,35 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       lines.push("endbfchar");
     }
     lines.push("endcmap", "CMapName currentdict /CMap defineresource pop", "end", "end", "");
-    return lines.join("\n");
+    return lines.join(`
+`);
   }
-
   function buildFontRegistry(pages) {
-    const keyToEntry = new Map();
-    const fallbackByChar = new Map();
+    const keyToEntry = new Map;
+    const fallbackByChar = new Map;
     const entries = [];
-
     for (const page of pages) {
       for (const line of page.textLines || []) {
         for (const run of line.runs || []) {
           const fs = Math.max(1, Number(run.fontSize) || 20);
           for (const ce of run.chars || []) {
             const cp = ce.ch?.codePointAt(0);
-            if (cp == null || cp < 0x20) continue;
-            const unitWidth = Math.max(
-              0,
-              Math.min(2000, Math.round((Number(ce.width || 0) / fs) * 1000)),
-            );
-            // 同一文字でもフォント種別・実測幅ごとに CID を分け、TJ での過剰な水平補正による語分断を防ぐ
-            const key = `${unitWidth}\0${ce.ch}`;
+            if (cp == null || cp < 32)
+              continue;
+            const unitWidth = Math.max(0, Math.min(2000, Math.round(Number(ce.width || 0) / fs * 1000)));
+            const key = `${unitWidth}\x00${ce.ch}`;
             if (!keyToEntry.has(key) && entries.length < 64999) {
               const cid = entries.length + 1;
               const entry = { cid, ch: ce.ch, unitWidth };
               keyToEntry.set(key, entry);
-              if (!fallbackByChar.has(ce.ch)) fallbackByChar.set(ce.ch, entry);
+              if (!fallbackByChar.has(ce.ch))
+                fallbackByChar.set(ce.ch, entry);
               entries.push(entry);
             }
           }
         }
       }
     }
-
-    // 行末で直後ボックスの文字列が URL 抽出に連結されるのを防ぐ幅 0 の空白区切り (U+0020)
     let sepCid = 0;
     if (entries.length > 0 && entries.length < 65000) {
       sepCid = entries.length + 1;
@@ -415,11 +203,9 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     }
     return { keyToEntry, fallbackByChar, entries, sepCid };
   }
-
   function escapePdfString(str) {
     return String(str).replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
   }
-
   function normalizeLinkUri(rawUrl) {
     try {
       return encodeURI(decodeURI(rawUrl));
@@ -431,35 +217,35 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       }
     }
   }
-
   function extractPageLinkAnnotations(page, wPt, hPt) {
     const textLines = page.textLines || [];
     const boxLinks = page.boxLinks || [];
-    if (textLines.length === 0 && boxLinks.length === 0) return [];
+    if (textLines.length === 0 && boxLinks.length === 0)
+      return [];
     const sceneW = page.sceneWidth || page.pixelWidth || wPt;
     const sceneH = page.sceneHeight || page.pixelHeight || hPt;
     const scaleX = wPt / sceneW;
     const scaleY = hPt / sceneH;
     const fmt = (n) => Number(n).toFixed(2).replace(/\.00$/, "");
-    const urlRe = /https?:\/\/[^\s\u3000<>"'（）()「」【】『』［］\[\]{}、。，．]+/g;
+    const urlRe = /https?:\/\/[^\s\u3000<>"'（）()「」【】『』［］[\]{}、。，．]+/g;
     const links = [];
-    const seen = new Set();
+    const seen = new Set;
     const pushLink = (rect, rawUrl) => {
       const uri = normalizeLinkUri(rawUrl);
       const formatted = rect.map((v) => fmt(v));
-      const key = `${uri}\0${formatted.join(",")}`;
-      if (seen.has(key)) return;
+      const key = `${uri}\x00${formatted.join(",")}`;
+      if (seen.has(key))
+        return;
       seen.add(key);
       links.push({
         rect: formatted,
-        uri: escapePdfString(uri),
+        uri: escapePdfString(uri)
       });
     };
-
     for (const line of textLines) {
       const runs = (line.runs || []).filter((r) => r.chars?.length > 0);
-      if (runs.length === 0) continue;
-
+      if (runs.length === 0)
+        continue;
       const charBoxes = [];
       let lineText = "";
       let cursorX = Number(line.x) || 0;
@@ -474,20 +260,21 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
           cursorX += cw;
         }
       }
-      if (!lineText.includes("http://") && !lineText.includes("https://")) continue;
-
+      if (!lineText.includes("http://") && !lineText.includes("https://"))
+        continue;
       urlRe.lastIndex = 0;
-      let m;
-      while ((m = urlRe.exec(lineText)) !== null) {
+      while (true) {
+        const m = urlRe.exec(lineText);
+        if (m === null)
+          break;
         const rawUrl = m[0].replace(/[.,;:!?]+$/, "");
-        if (!rawUrl || rawUrl === "http://" || rawUrl === "https://") continue;
+        if (!rawUrl || rawUrl === "http://" || rawUrl === "https://")
+          continue;
         const matchStart = m.index;
         const matchEnd = matchStart + rawUrl.length;
-        const matchedChars = charBoxes.filter(
-          (cb) => cb.end > matchStart && cb.start < matchEnd,
-        );
-        if (matchedChars.length === 0) continue;
-
+        const matchedChars = charBoxes.filter((cb) => cb.end > matchStart && cb.start < matchEnd);
+        if (matchedChars.length === 0)
+          continue;
         const baseOriginX = Number(line.x) || 0;
         const dx0 = (matchedChars[0].x0 - baseOriginX) * scaleX;
         const dx1 = (matchedChars[matchedChars.length - 1].x1 - baseOriginX) * scaleX;
@@ -497,17 +284,16 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         const originX = baseOriginX * scaleX;
         const originY = hPt - (Number(line.y) || 0) * scaleY;
         const angleDeg = Number(line.angle) || 0;
-
         let rect;
-        if (Math.abs(angleDeg) > 1e-9) {
-          const theta = (angleDeg * Math.PI) / 180;
+        if (Math.abs(angleDeg) > 0.000000001) {
+          const theta = angleDeg * Math.PI / 180;
           const cos = Math.cos(theta);
           const sin = Math.sin(theta);
           const corners = [
             [dx0, dyBottom],
             [dx1, dyBottom],
             [dx1, dyTop],
-            [dx0, dyTop],
+            [dx0, dyTop]
           ].map(([lx, ly]) => [originX + lx * cos - ly * sin, originY + lx * sin + ly * cos]);
           const xs = corners.map((c) => c[0]);
           const ys = corners.map((c) => c[1]);
@@ -515,23 +301,23 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         } else {
           rect = [originX + dx0, originY + dyBottom, originX + dx1, originY + dyTop];
         }
-
         pushLink(rect, rawUrl);
       }
     }
-
     for (const box of boxLinks) {
       const rawUrl = typeof box?.url === "string" ? box.url.trim() : "";
-      if (!rawUrl || !/^[a-z][a-z0-9+.-]*:/i.test(rawUrl)) continue;
+      if (!rawUrl || !/^[a-z][a-z0-9+.-]*:/i.test(rawUrl))
+        continue;
       const bx = Number(box.x) || 0;
       const by = Number(box.y) || 0;
       const bw = Math.abs(Number(box.width) || 0);
       const bh = Math.abs(Number(box.height) || 0);
-      if (bw <= 0 || bh <= 0) continue;
+      if (bw <= 0 || bh <= 0)
+        continue;
       const angleDeg = Number(box.angle) || 0;
       let rect;
-      if (Math.abs(angleDeg) > 1e-9) {
-        const rad = (-angleDeg * Math.PI) / 180;
+      if (Math.abs(angleDeg) > 0.000000001) {
+        const rad = -angleDeg * Math.PI / 180;
         const cos = Math.cos(rad);
         const sin = Math.sin(rad);
         const cx = bx + bw / 2;
@@ -540,7 +326,7 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
           [bx, by],
           [bx + bw, by],
           [bx + bw, by + bh],
-          [bx, by + bh],
+          [bx, by + bh]
         ].map(([vx, vy]) => {
           const px = cx + (vx - cx) * cos - (vy - cy) * sin;
           const py = cy + (vx - cx) * sin + (vy - cy) * cos;
@@ -554,50 +340,38 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       }
       pushLink(rect, rawUrl);
     }
-
     return links;
   }
-
   function buildPageTextStream(page, wPt, hPt, keyToEntry, fallbackByChar, sepCid = 0) {
     const textLines = page.textLines || [];
-    if (textLines.length === 0 || keyToEntry.size === 0) return "";
-
+    if (textLines.length === 0 || keyToEntry.size === 0)
+      return "";
     const sceneW = page.sceneWidth || page.pixelWidth || wPt;
     const sceneH = page.sceneHeight || page.pixelHeight || hPt;
     const scaleX = wPt / sceneW;
     const scaleY = hPt / sceneH;
     const fmt = (n) => Number(n).toFixed(2).replace(/\.00$/, "");
-
     const ops = [];
-
     for (const line of textLines) {
       const runs = (line.runs || []).filter((r) => r.chars?.length > 0);
-      if (runs.length === 0) continue;
-
-      // 行ごとに独立した BT..ET ブロックとし、別テキストボックス同士の誤連結を防ぐ
+      if (runs.length === 0)
+        continue;
       ops.push("BT", "3 Tr");
       let activeFs = -1;
-
       const lineX = (Number(line.x) || 0) * scaleX;
       const lineY = hPt - (Number(line.y) || 0) * scaleY;
       const angleDeg = Number(line.angle) || 0;
-      if (Math.abs(angleDeg) > 1e-9) {
-        // 回転テキスト: Canvas 側は ctx.rotate(toCanvasRadians(angleDeg)) (= -θ) で
-        // 描画されるため、PDF (Y軸上向き) では θ = angleDeg·π/180 として
-        // [cosθ sinθ -sinθ cosθ x y] Tm を出力すると両者の回転が厳密に一致する。
-        // (x, y) は Canvas 上で回転済みのベースライン左端点の PDF 座標
-        const theta = (angleDeg * Math.PI) / 180;
+      if (Math.abs(angleDeg) > 0.000000001) {
+        const theta = angleDeg * Math.PI / 180;
         const cos = Math.cos(theta);
         const sin = Math.sin(theta);
         ops.push(`${fmt(cos)} ${fmt(sin)} ${fmt(-sin)} ${fmt(cos)} ${fmt(lineX)} ${fmt(lineY)} Tm`);
       } else {
         ops.push(`1 0 0 1 ${fmt(lineX)} ${fmt(lineY)} Tm`);
       }
-
       let pdfCursorX = Number(line.x) || 0;
       let actualCursorX = pdfCursorX;
       let lastChar = "";
-
       for (const run of runs) {
         const fs = Math.max(1, Number(run.fontSize) || 20);
         const pdfFs = fs * scaleY;
@@ -605,7 +379,6 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
           ops.push(`/F0 ${fmt(pdfFs)} Tf`);
           activeFs = pdfFs;
         }
-
         const tjParts = [];
         let hexBuf = "";
         const flushHex = () => {
@@ -614,25 +387,20 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
             hexBuf = "";
           }
         };
-
         for (const ce of run.chars) {
-          const unitWidth = Math.max(
-            0,
-            Math.min(2000, Math.round((Number(ce.width || 0) / fs) * 1000)),
-          );
-          const entry = keyToEntry.get(`${unitWidth}\0${ce.ch}`) || fallbackByChar.get(ce.ch);
-          if (!entry) continue;
+          const unitWidth = Math.max(0, Math.min(2000, Math.round(Number(ce.width || 0) / fs * 1000)));
+          const entry = keyToEntry.get(`${unitWidth}\x00${ce.ch}`) || fallbackByChar.get(ce.ch);
+          if (!entry)
+            continue;
           lastChar = ce.ch;
           hexBuf += formatHex4(entry.cid);
-
-          const advScene = (entry.unitWidth / 1000) * fs;
+          const advScene = entry.unitWidth / 1000 * fs;
           const targetX = actualCursorX + (Number(ce.width) || 0);
-          const driftThousandths = Math.round(((pdfCursorX + advScene - targetX) / fs) * 1000);
-
+          const driftThousandths = Math.round((pdfCursorX + advScene - targetX) / fs * 1000);
           if (Math.abs(driftThousandths) >= 2) {
             flushHex();
             tjParts.push(String(driftThousandths));
-            pdfCursorX += advScene - (driftThousandths / 1000) * fs;
+            pdfCursorX += advScene - driftThousandths / 1000 * fs;
           } else {
             pdfCursorX += advScene;
           }
@@ -643,43 +411,25 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
           ops.push(`[${tjParts.join("")}] TJ`);
         }
       }
-
       if (sepCid > 0 && lastChar && !/\s/.test(lastChar)) {
         ops.push(`[<${formatHex4(sepCid)}>] TJ`);
       }
       ops.push("ET");
     }
-
-    return ops.length > 0 ? `${ops.join("\n")}\n` : "";
+    return ops.length > 0 ? `${ops.join(`
+`)}
+` : "";
   }
 
-  /**
-   * 複数ページの JPEG 画像と透明テキスト層を標準 PDF 1.4 ドキュメントに組み立てるクラス
-   */
   class PdfBuilder {
-    /**
-     * @param {Array<{
-     *   jpegBytes: Uint8Array,
-     *   pixelWidth: number,
-     *   pixelHeight: number,
-     *   pageWidthPt?: number,
-     *   pageHeightPt?: number,
-     *   sceneWidth?: number,
-     *   sceneHeight?: number,
-     *   textLines?: Array<object>
-     * }>} pages
-     * @returns {Uint8Array}
-     */
     static buildFromJpegPages(pages) {
       if (!Array.isArray(pages) || pages.length === 0) {
         throw new Error("PdfBuilder requires at least one page");
       }
-
-      const encoder = new TextEncoder();
+      const encoder = new TextEncoder;
       const chunks = [];
       const offsets = [];
       let totalLength = 0;
-
       const pushBytes = (bytes) => {
         chunks.push(bytes);
         totalLength += bytes.length;
@@ -689,22 +439,21 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       };
       const startObj = (objId) => {
         offsets[objId] = totalLength;
-        pushAscii(`${objId} 0 obj\n`);
+        pushAscii(`${objId} 0 obj
+`);
       };
-
       const { keyToEntry, fallbackByChar, entries, sepCid } = buildFontRegistry(pages);
       const hasTextLayer = entries.length > 0;
-
-      pushAscii("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
-
-      // 1: Catalog, 2: Pages
-      const objectsPerPage = 3; // Page + Content + Image
+      pushAscii(`%PDF-1.4
+%âãÏÓ
+`);
+      const objectsPerPage = 3;
       const firstPageId = 3;
       const annotBaseId = firstPageId + pages.length * objectsPerPage;
       const pageObjIds = [];
       const pageAnnotations = [];
       let totalAnnots = 0;
-      for (let i = 0; i < pages.length; i++) {
+      for (let i = 0;i < pages.length; i++) {
         pageObjIds.push(firstPageId + i * objectsPerPage);
         const page = pages[i];
         const wPtNum = page.pageWidthPt || page.pixelWidth * 0.5;
@@ -714,67 +463,61 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         pageAnnotations.push(annots);
       }
       const fontBaseId = annotBaseId + totalAnnots;
-
       startObj(1);
-      pushAscii("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
-
+      pushAscii(`<< /Type /Catalog /Pages 2 0 R >>
+endobj
+`);
       startObj(2);
       const kids = pageObjIds.map((id) => `${id} 0 R`).join(" ");
-      pushAscii(`<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>\nendobj\n`);
-
+      pushAscii(`<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>
+endobj
+`);
       const fontResource = hasTextLayer ? ` /Font << /F0 ${fontBaseId} 0 R >>` : "";
-
-      for (let i = 0; i < pages.length; i++) {
+      for (let i = 0;i < pages.length; i++) {
         const page = pages[i];
         const pageId = pageObjIds[i];
         const contentId = pageId + 1;
         const imageId = pageId + 2;
         const annots = pageAnnotations[i];
-        const annotsEntry = annots.length > 0
-          ? ` /Annots [${annots.map((a) => `${a.id} 0 R`).join(" ")}]`
-          : "";
-
+        const annotsEntry = annots.length > 0 ? ` /Annots [${annots.map((a) => `${a.id} 0 R`).join(" ")}]` : "";
         const wPtNum = page.pageWidthPt || page.pixelWidth * 0.5;
         const hPtNum = page.pageHeightPt || page.pixelHeight * 0.5;
         const wPt = PdfBuilder.#formatNum(wPtNum);
         const hPt = PdfBuilder.#formatNum(hPtNum);
-
         startObj(pageId);
-        pushAscii(
-          `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${wPt} ${hPt}] ` +
-            `/Resources << /XObject << /Im0 ${imageId} 0 R >>${fontResource} >> ` +
-            `/Contents ${contentId} 0 R${annotsEntry} >>\nendobj\n`,
-        );
-
-        const textStream = hasTextLayer
-          ? buildPageTextStream(page, wPtNum, hPtNum, keyToEntry, fallbackByChar, sepCid)
-          : "";
-        const contentStream = `q\n${wPt} 0 0 ${hPt} 0 0 cm\n/Im0 Do\nQ\n${textStream}`;
+        pushAscii(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${wPt} ${hPt}] ` + `/Resources << /XObject << /Im0 ${imageId} 0 R >>${fontResource} >> ` + `/Contents ${contentId} 0 R${annotsEntry} >>
+endobj
+`);
+        const textStream = hasTextLayer ? buildPageTextStream(page, wPtNum, hPtNum, keyToEntry, fallbackByChar, sepCid) : "";
+        const contentStream = `q
+${wPt} 0 0 ${hPt} 0 0 cm
+/Im0 Do
+Q
+${textStream}`;
         startObj(contentId);
-        pushAscii(
-          `<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`,
-        );
-
+        pushAscii(`<< /Length ${contentStream.length} >>
+stream
+${contentStream}endstream
+endobj
+`);
         startObj(imageId);
-        pushAscii(
-          `<< /Type /XObject /Subtype /Image /Width ${Math.round(page.pixelWidth)} ` +
-            `/Height ${Math.round(page.pixelHeight)} /ColorSpace /DeviceRGB ` +
-            `/BitsPerComponent 8 /Filter /DCTDecode /Length ${page.jpegBytes.length} >>\nstream\n`,
-        );
+        pushAscii(`<< /Type /XObject /Subtype /Image /Width ${Math.round(page.pixelWidth)} ` + `/Height ${Math.round(page.pixelHeight)} /ColorSpace /DeviceRGB ` + `/BitsPerComponent 8 /Filter /DCTDecode /Length ${page.jpegBytes.length} >>
+stream
+`);
         pushBytes(page.jpegBytes);
-        pushAscii("\nendstream\nendobj\n");
+        pushAscii(`
+endstream
+endobj
+`);
       }
-
       for (const annots of pageAnnotations) {
         for (const a of annots) {
           startObj(a.id);
-          pushAscii(
-            `<< /Type /Annot /Subtype /Link /Rect [${a.rect.join(" ")}] ` +
-              `/Border [0 0 0] /A << /S /URI /URI (${a.uri}) >> >>\nendobj\n`,
-          );
+          pushAscii(`<< /Type /Annot /Subtype /Link /Rect [${a.rect.join(" ")}] ` + `/Border [0 0 0] /A << /S /URI /URI (${a.uri}) >> >>
+endobj
+`);
         }
       }
-
       let nextObjId = fontBaseId;
       if (hasTextLayer) {
         const type0Id = nextObjId++;
@@ -783,61 +526,65 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         const toUnicodeId = nextObjId++;
         const fontFileId = nextObjId++;
         const cidToGidId = nextObjId++;
-
         const widthsStr = entries.map((e) => e.unitWidth).join(" ");
         const cmapStr = buildToUnicodeCMap(entries);
         const ttfBytes = buildMinimalTrueTypeFont();
         const cidToGidBytes = new Uint8Array((entries.length + 1) * 2);
-
         startObj(type0Id);
-        pushAscii(
-          `<< /Type /Font /Subtype /Type0 /BaseFont /Key2PdfHidden /Encoding /Identity-H ` +
-            `/DescendantFonts [${cidFontId} 0 R] /ToUnicode ${toUnicodeId} 0 R >>\nendobj\n`,
-        );
-
+        pushAscii(`<< /Type /Font /Subtype /Type0 /BaseFont /Key2PdfHidden /Encoding /Identity-H ` + `/DescendantFonts [${cidFontId} 0 R] /ToUnicode ${toUnicodeId} 0 R >>
+endobj
+`);
         startObj(cidFontId);
-        pushAscii(
-          `<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Key2PdfHidden ` +
-            `/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> ` +
-            `/FontDescriptor ${descriptorId} 0 R /CIDToGIDMap ${cidToGidId} 0 R ` +
-            `/DW 1000 /W [1 [${widthsStr}]] >>\nendobj\n`,
-        );
-
+        pushAscii(`<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Key2PdfHidden ` + `/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> ` + `/FontDescriptor ${descriptorId} 0 R /CIDToGIDMap ${cidToGidId} 0 R ` + `/DW 1000 /W [1 [${widthsStr}]] >>
+endobj
+`);
         startObj(descriptorId);
-        pushAscii(
-          `<< /Type /FontDescriptor /FontName /Key2PdfHidden /Flags 4 ` +
-            `/FontBBox [0 -150 500 850] /ItalicAngle 0 /Ascent 850 /Descent -150 ` +
-            `/CapHeight 700 /StemV 80 /FontFile2 ${fontFileId} 0 R >>\nendobj\n`,
-        );
-
+        pushAscii(`<< /Type /FontDescriptor /FontName /Key2PdfHidden /Flags 4 ` + `/FontBBox [0 -150 500 850] /ItalicAngle 0 /Ascent 850 /Descent -150 ` + `/CapHeight 700 /StemV 80 /FontFile2 ${fontFileId} 0 R >>
+endobj
+`);
         startObj(toUnicodeId);
-        pushAscii(`<< /Length ${cmapStr.length} >>\nstream\n${cmapStr}endstream\nendobj\n`);
-
+        pushAscii(`<< /Length ${cmapStr.length} >>
+stream
+${cmapStr}endstream
+endobj
+`);
         startObj(fontFileId);
-        pushAscii(
-          `<< /Length ${ttfBytes.length} /Length1 ${ttfBytes.length} >>\nstream\n`,
-        );
+        pushAscii(`<< /Length ${ttfBytes.length} /Length1 ${ttfBytes.length} >>
+stream
+`);
         pushBytes(ttfBytes);
-        pushAscii("\nendstream\nendobj\n");
-
+        pushAscii(`
+endstream
+endobj
+`);
         startObj(cidToGidId);
-        pushAscii(`<< /Length ${cidToGidBytes.length} >>\nstream\n`);
+        pushAscii(`<< /Length ${cidToGidBytes.length} >>
+stream
+`);
         pushBytes(cidToGidBytes);
-        pushAscii("\nendstream\nendobj\n");
+        pushAscii(`
+endstream
+endobj
+`);
       }
-
       const xrefOffset = totalLength;
       const objCount = nextObjId;
-      pushAscii(`xref\n0 ${objCount}\n`);
-      pushAscii("0000000000 65535 f \n");
-      for (let id = 1; id < objCount; id++) {
+      pushAscii(`xref
+0 ${objCount}
+`);
+      pushAscii(`0000000000 65535 f 
+`);
+      for (let id = 1;id < objCount; id++) {
         const off = String(offsets[id] || 0).padStart(10, "0");
-        pushAscii(`${off} 00000 n \n`);
+        pushAscii(`${off} 00000 n 
+`);
       }
-      pushAscii(
-        `trailer\n<< /Size ${objCount} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`,
-      );
-
+      pushAscii(`trailer
+<< /Size ${objCount} /Root 1 0 R >>
+startxref
+${xrefOffset}
+%%EOF
+`);
       const output = new Uint8Array(totalLength);
       let cursor = 0;
       for (const chunk of chunks) {
@@ -846,64 +593,30 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       }
       return output;
     }
-
     static #formatNum(n) {
       return Number(n).toFixed(2).replace(/\.00$/, "");
     }
   }
 
-  root.PdfBuilder = PdfBuilder;
-  if (globalThis.ManabaExt) {
-    globalThis.ManabaExt.PdfBuilder = PdfBuilder;
+  // src/shared/geometry.ts
+  function toArrayBufferBytes(bytes) {
+    if (bytes.buffer instanceof ArrayBuffer) {
+      return bytes;
+    }
+    return new Uint8Array(bytes);
   }
-})();
-
-;
-// src/shared/geometry.js — 座標変換・不透明度・ベジェ外接矩形の共通幾何ヘルパ
-
-(() => {
-  const root = globalThis.Key2Pdf ?? (globalThis.Key2Pdf = {});
-  const shared = root._shared ?? (root._shared = {});
-
-  /**
-   * 数値を [0, 1] へクランプする（非有限数は 1 にフォールバック）
-   * @param {unknown} n
-   * @returns {number}
-   */
   function clamp01(n) {
     const v = Number(n);
-    if (!Number.isFinite(v)) return 1;
+    if (!Number.isFinite(v))
+      return 1;
     return Math.min(1, Math.max(0, v));
   }
-
-  /**
-   * 描画アイテムの有効不透明度 = 自身の style opacity × グループ継承 opacity
-   * @param {number | undefined} ownOpacity
-   * @param {number | undefined} inheritedOpacity
-   * @returns {number}
-   */
   function effectiveOpacity(ownOpacity, inheritedOpacity) {
     return clamp01(ownOpacity ?? 1) * clamp01(inheritedOpacity ?? 1);
   }
-
-  /**
-   * Keynote 角度（度・反時計回り基準）を Canvas 2D のラジアンへ変換する
-   * @param {number} angleDegrees
-   * @returns {number}
-   */
   function toCanvasRadians(angleDegrees) {
-    return (-(Number(angleDegrees) || 0) * Math.PI) / 180;
+    return -(Number(angleDegrees) || 0) * Math.PI / 180;
   }
-
-  /**
-   * 座標 (x, y) を中心 (cx, cy) 周りに angleDeg 回転した座標を返す
-   * @param {number} x
-   * @param {number} y
-   * @param {number} cx
-   * @param {number} cy
-   * @param {number} angleDeg
-   * @returns {{ x: number, y: number }}
-   */
   function rotatePointAround(x, y, cx, cy, angleDeg) {
     const rad = toCanvasRadians(angleDeg);
     const cos = Math.cos(rad);
@@ -912,24 +625,16 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     const dy = y - cy;
     return { x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos };
   }
-
-  /**
-   * 3次ベジェ曲線の 1 軸方向の厳密な [min, max] を求める
-   * @param {number} p0
-   * @param {number} p1
-   * @param {number} p2
-   * @param {number} p3
-   * @returns {[number, number]}
-   */
   function cubicAxisBounds(p0, p1, p2, p3) {
     const a = p3 - 3 * p2 + 3 * p1 - p0;
     const b = p2 - 2 * p1 + p0;
     const c = p1 - p0;
     const ts = [0, 1];
-    if (Math.abs(a) < 1e-12) {
-      if (Math.abs(b) > 1e-12) {
+    if (Math.abs(a) < 0.000000000001) {
+      if (Math.abs(b) > 0.000000000001) {
         const t = -c / (2 * b);
-        if (t > 0 && t < 1) ts.push(t);
+        if (t > 0 && t < 1)
+          ts.push(t);
       }
     } else {
       const disc = b * b - a * c;
@@ -937,46 +642,45 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         const s = Math.sqrt(disc);
         const t1 = (-b + s) / a;
         const t2 = (-b - s) / a;
-        if (t1 > 0 && t1 < 1) ts.push(t1);
-        if (t2 > 0 && t2 < 1) ts.push(t2);
+        if (t1 > 0 && t1 < 1)
+          ts.push(t1);
+        if (t2 > 0 && t2 < 1)
+          ts.push(t2);
       }
     }
-    let min = Infinity;
-    let max = -Infinity;
+    let min = Number.POSITIVE_INFINITY;
+    let max = Number.NEGATIVE_INFINITY;
     for (const t of ts) {
       const mt = 1 - t;
       const v = mt * mt * mt * p0 + 3 * mt * mt * t * p1 + 3 * mt * t * t * p2 + t * t * t * p3;
-      if (v < min) min = v;
-      if (v > max) max = v;
+      if (v < min)
+        min = v;
+      if (v > max)
+        max = v;
     }
     return [min, max];
   }
-
-  /**
-   * TSP.Path 要素列からベジェ曲線外接矩形の厳密な [minX, minY, maxX, maxY, width, height] を算出する
-   * @param {Array<object>} elements
-   * @param {number} [minPoints]
-   * @returns {{ minX: number, minY: number, maxX: number, maxY: number, width: number, height: number } | null}
-   */
   function computePathBounds(elements, minPoints = 1) {
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
     let cx = 0;
     let cy = 0;
     let sx = 0;
     let sy = 0;
     let pointCount = 0;
-
     const expand = (x, y) => {
       pointCount++;
-      if (x < minX) minX = x;
-      if (y < minY) minY = y;
-      if (x > maxX) maxX = x;
-      if (y > maxY) maxY = y;
+      if (x < minX)
+        minX = x;
+      if (y < minY)
+        minY = y;
+      if (x > maxX)
+        maxX = x;
+      if (y > maxY)
+        maxY = y;
     };
-
     for (const el of elements || []) {
       const t = Number(el.type);
       const pts = el.points || [];
@@ -995,18 +699,8 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         const y1 = Number(pts[0].y || 0);
         const x2 = Number(pts[1].x || 0);
         const y2 = Number(pts[1].y || 0);
-        const [lx, hx] = cubicAxisBounds(
-          cx,
-          cx + (2 / 3) * (x1 - cx),
-          x2 + (2 / 3) * (x1 - x2),
-          x2,
-        );
-        const [ly, hy] = cubicAxisBounds(
-          cy,
-          cy + (2 / 3) * (y1 - cy),
-          y2 + (2 / 3) * (y1 - y2),
-          y2,
-        );
+        const [lx, hx] = cubicAxisBounds(cx, cx + 2 / 3 * (x1 - cx), x2 + 2 / 3 * (x1 - x2), x2);
+        const [ly, hy] = cubicAxisBounds(cy, cy + 2 / 3 * (y1 - cy), y2 + 2 / 3 * (y1 - y2), y2);
         expand(lx, ly);
         expand(hx, hy);
         cx = x2;
@@ -1029,44 +723,29 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         cy = sy;
       }
     }
-
-    if (pointCount < minPoints) return null;
+    if (pointCount < minPoints)
+      return null;
     return {
       minX,
       minY,
       maxX,
       maxY,
       width: Math.max(0, maxX - minX),
-      height: Math.max(0, maxY - minY),
+      height: Math.max(0, maxY - minY)
     };
   }
-
-  /**
-   * ローカル座標をグループの親座標＋回転へ変換する
-   * @param {number} x
-   * @param {number} y
-   * @param {number} angleDeg
-   * @param {number} childW
-   * @param {number} childH
-   * @param {{ offsetX: number, offsetY: number, width?: number, height?: number, angleDeg: number, opacity?: number }} parentTransform
-   * @returns {{ x: number, y: number, angleDeg: number }}
-   */
   function applyParentTransform(x, y, angleDeg, childW, childH, parentTransform) {
-    if (
-      !parentTransform ||
-      (parentTransform.offsetX === 0 && parentTransform.offsetY === 0 &&
-        parentTransform.angleDeg === 0)
-    ) {
+    if (!parentTransform || parentTransform.offsetX === 0 && parentTransform.offsetY === 0 && parentTransform.angleDeg === 0) {
       return { x, y, angleDeg };
     }
     if (parentTransform.angleDeg === 0) {
       return {
         x: parentTransform.offsetX + x,
         y: parentTransform.offsetY + y,
-        angleDeg,
+        angleDeg
       };
     }
-    const rad = (-parentTransform.angleDeg * Math.PI) / 180;
+    const rad = -parentTransform.angleDeg * Math.PI / 180;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
     const pivotX = Number(parentTransform.width || 0) / 2;
@@ -1078,4527 +757,22 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     return {
       x: parentTransform.offsetX + pivotX + dx * cos - dy * sin - halfW,
       y: parentTransform.offsetY + pivotY + dx * sin + dy * cos - halfH,
-      angleDeg: angleDeg + parentTransform.angleDeg,
+      angleDeg: angleDeg + parentTransform.angleDeg
     };
   }
 
-  shared.geometry = {
-    clamp01,
-    effectiveOpacity,
-    toCanvasRadians,
-    rotatePointAround,
-    cubicAxisBounds,
-    computePathBounds,
-    applyParentTransform,
-  };
-})();
-
-;
-// src/shared/style_tri_state.js — 3値スタイル継承 (undefined/null/値) と Protobuf 共通アクセサ
-
-(() => {
-  const root = globalThis.Key2Pdf ?? (globalThis.Key2Pdf = {});
-  const shared = root._shared ?? (root._shared = {});
-
-  /**
-   * 参照オブジェクトから文字列 ID を取り出す
-   * @param {{ identifier?: string | number | bigint } | null | undefined} ref
-   * @returns {string | undefined}
-   */
-  function refId(ref) {
-    return ref?.identifier == null ? undefined : String(ref.identifier);
-  }
-
-  /**
-   * Keynote カラー構造体を rgba() 文字列へ変換する
-   * @param {{ r?: number, g?: number, b?: number, a?: number } | null | undefined} color
-   * @returns {string | undefined}
-   */
-  function toRgba(color) {
-    if (!color || ![color.r, color.g, color.b].every(Number.isFinite)) {
-      return undefined;
-    }
-    const ch = (v) => Math.round(Math.min(1, Math.max(0, Number(v))) * 255);
-    const alpha = Number.isFinite(color.a) ? Math.min(1, Math.max(0, Number(color.a))) : 1;
-    return `rgba(${ch(color.r)}, ${ch(color.g)}, ${ch(color.b)}, ${alpha})`;
-  }
-
-  /**
-   * オブジェクトの Geometry を取得する
-   * @param {object} data
-   * @returns {object | undefined}
-   */
-  function getGeometry(data) {
-    return data?.super?.geometry || data?.super?.super?.geometry ||
-      data?.super?.super?.super?.geometry;
-  }
-
-  /**
-   * PathSource を取得する (2011 ShapeInfo や 3009 ConnectionLine は data.super.pathsource に格納される)
-   * @param {object} data
-   * @returns {object | undefined}
-   */
-  function getPathSource(data) {
-    return data?.pathsource || data?.super?.pathsource || data?.super?.super?.pathsource;
-  }
-
-  /**
-   * Storage 参照 ID を取得する
-   * @param {object} data
-   * @returns {string | undefined}
-   */
-  function getStorageId(data) {
-    return (
-      refId(data?.ownedStorage) ||
-      refId(data?.deprecatedStorage) ||
-      refId(data?.super?.ownedStorage) ||
-      refId(data?.super?.deprecatedStorage)
-    );
-  }
-
-  /**
-   * Style 参照 ID を取得する
-   * @param {object} data
-   * @returns {string | undefined}
-   */
-  function getStyleId(data) {
-    return (
-      refId(data?.style) ||
-      refId(data?.super?.style) ||
-      refId(data?.super?.super?.style) ||
-      refId(data?.super?.super?.super?.style)
-    );
-  }
-
-  /**
-   * 描画オブジェクトの style 参照 ID をオブジェクト単位で解決する
-   * TSD.GroupArchive (3008) 等のスタイル参照は同居する別メッセージに載る場合があるため走査する
-   * @param {object | undefined} objEntry
-   * @param {object} primaryData
-   * @returns {string | undefined}
-   */
-  function getObjectStyleId(objEntry, primaryData) {
-    const direct = getStyleId(primaryData);
-    if (direct) return direct;
-    for (const m of objEntry?.messages || []) {
-      const id = getStyleId(m?.data);
-      if (id) return id;
-    }
-    return undefined;
-  }
-
-  /**
-   * スタイル継承親 ID を取得する
-   * @param {object} data
-   * @returns {string | undefined}
-   */
-  function getParentStyleId(data) {
-    return (
-      refId(data?.super?.parent) ||
-      refId(data?.super?.super?.parent) ||
-      refId(data?.super?.super?.super?.parent)
-    );
-  }
-
-  /**
-   * 循環参照を防ぎながら親→子の順でスタイル継承チェーンを走査する
-   * @template T
-   * @param {Map<string, object>} un
-   * @param {string | undefined} styleId
-   * @param {(msg: object) => boolean} predicate
-   * @param {(state: T, msgs: Array<object>) => void} onNode
-   * @param {T | (() => T)} initialState
-   * @param {Set<string>} [visited]
-   * @returns {T}
-   */
-  function walkStyleChain(un, styleId, predicate, onNode, initialState, visited = new Set()) {
-    const makeInitial = () =>
-      typeof initialState === "function" ? initialState() : { ...initialState };
-    if (!styleId || visited.has(styleId)) {
-      return makeInitial();
-    }
-    visited.add(styleId);
-
-    const entry = un.get(styleId);
-    const msgs = (entry?.messages || []).filter((m) => predicate(m));
-    if (msgs.length === 0) {
-      return makeInitial();
-    }
-
-    const parentId = msgs.map((m) => getParentStyleId(m.data)).find(Boolean);
-    const state = walkStyleChain(un, parentId, predicate, onNode, initialState, visited);
-    onNode(state, msgs);
-    return state;
-  }
-
-  /**
-   * 3値ルール (nullFlag===true → null クリア、値あり → 変換後代入、未指定 → 変更なし) でプロパティを適用する
-   * @param {object} target
-   * @param {string} key
-   * @param {boolean | undefined} nullFlag
-   * @param {unknown} rawValue
-   * @param {(val: unknown) => unknown} [transform]
-   */
-  function applyNullableProp(target, key, nullFlag, rawValue, transform) {
-    if (nullFlag === true) {
-      target[key] = null;
-      return;
-    }
-    if (rawValue !== undefined && rawValue !== null) {
-      const val = transform ? transform(rawValue) : rawValue;
-      if (val !== undefined) target[key] = val;
-    }
-  }
-
-  /**
-   * 複数の3値スタイルオブジェクトを左から右へマージする
-   * undefined は無視して前値を保持し、null は明示クリアとして上書き保持する
-   * @param {...(object | null | undefined)} sources
-   * @returns {object}
-   */
-  function mergeTriStateObject(...sources) {
-    const out = {};
-    for (const src of sources) {
-      if (!src || typeof src !== "object") continue;
-      for (const [key, val] of Object.entries(src)) {
-        if (val !== undefined) out[key] = val;
-      }
-    }
-    return out;
-  }
-
-  /**
-   * 4辺別の3値罫線マップ (undefined=未設定, null=明示「罫線なし」, obj=有効罫線) を確定する
-   * - 明示設定なし: null (既定枠線フォールバック対象)
-   * - 明示設定あり & 有効辺あり: 有効辺のみを保持したオブジェクト
-   * - 明示設定あり & 全辺 null: {} (無枠セルとして strokeRect フォールバックを抑止)
-   * @param {Record<string, object | null | undefined> | null | undefined} borderMap
-   * @param {boolean} hasExplicitBorders
-   * @returns {Record<string, object> | null}
-   */
-  function materializeBorders(borderMap, hasExplicitBorders) {
-    if (!hasExplicitBorders || !borderMap || typeof borderMap !== "object") return null;
-    const out = {};
-    for (const side of ["top", "right", "bottom", "left"]) {
-      const b = borderMap[side];
-      if (b && typeof b === "object") {
-        out[side] = b;
-      }
-    }
-    return out;
-  }
-
-  shared.style = {
-    refId,
-    toRgba,
-    getGeometry,
-    getPathSource,
-    getStorageId,
-    getStyleId,
-    getObjectStyleId,
-    getParentStyleId,
-    walkStyleChain,
-    applyNullableProp,
-    mergeTriStateObject,
-    materializeBorders,
-  };
-})();
-
-;
-// src/extractor/style_resolver.js — Shape/Column/Slide/CharPara/List/Cell/Table の3値スタイル継承リゾルバ
-
-(() => {
-  const root = globalThis.Key2Pdf ?? (globalThis.Key2Pdf = {});
-  const extractor = root._extractor ?? (root._extractor = {});
-  const {
-    toRgba,
-    refId,
-    walkStyleChain,
-    applyNullableProp,
-  } = root._shared.style;
-
-  /**
-   * Alignment 数値を CSS 揃えへ正規化する
-   * Keynote alignment: 0=left, 1=right, 2=center, 3=justify, 4=natural(left)
-   * @param {number} val
-   * @returns {"left" | "center" | "right"}
-   */
-  function normalizeAlignment(val) {
-    if (val === 2) return "center";
-    if (val === 1) return "right";
-    return "left";
-  }
-
-  /**
-   * TSP.Point を正規化する (実スキーマ: #1 x / #2 y の double)
-   * @param {object} pt
-   * @returns {{ x: number, y: number } | null}
-   */
-  function parsePoint(pt) {
-    if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return null;
-    return { x: Number(pt.x), y: Number(pt.y) };
-  }
-
-  /**
-   * TSD.TransformGradientArchive を正規化する
-   * 実スキーマ: #1 start (TSP.Point) / #2 end (TSP.Point) / #3 baseNaturalSize (TSP.Size)
-   * @param {object} tg
-   * @returns {{ start: { x: number, y: number } | null, end: { x: number, y: number } | null, baseNaturalSize: { width: number, height: number } | null } | null}
-   */
-  function parseTransformGradient(tg) {
-    if (!tg || typeof tg !== "object") return null;
-    const start = parsePoint(tg.start);
-    const end = parsePoint(tg.end);
-    let baseNaturalSize = null;
-    const bns = tg.baseNaturalSize;
-    if (
-      bns && Number.isFinite(bns.width) && Number.isFinite(bns.height) &&
-      Number(bns.width) > 0 && Number(bns.height) > 0
-    ) {
-      baseNaturalSize = { width: Number(bns.width), height: Number(bns.height) };
-    }
-    if (!start && !end && !baseNaturalSize) return null;
-    return { start, end, baseNaturalSize };
-  }
-
-  /**
-   * GradientArchive を正規化する
-   * 実スキーマ: #1 type / #2 stops / #3 opacity / #5 anglegradient / #6 transformgradient
-   * @param {object} grad
-   * @returns {object | null}
-   */
-  function parseGradient(grad) {
-    if (!grad || !Array.isArray(grad.stops) || grad.stops.length === 0) return null;
-    const stops = grad.stops
-      .map((st) => ({
-        fraction: Number.isFinite(st?.fraction) ? Math.min(1, Math.max(0, Number(st.fraction))) : 0,
-        color: toRgba(st?.color) || "rgba(0, 0, 0, 1)",
-      }))
-      .sort((a, b) => a.fraction - b.fraction);
-    if (stops.length === 0) return null;
-    const out = {
-      type: Number(grad.type || 0) === 1 ? "radial" : "linear",
-      angle: Number(grad.anglegradient?.gradientangle || 0),
-      opacity: Number.isFinite(grad.opacity) ? Number(grad.opacity) : 1,
-      stops,
-    };
-    const tg = parseTransformGradient(grad.transformgradient);
-    if (tg) {
-      if (tg.start) out.start = tg.start;
-      if (tg.end) out.end = tg.end;
-      if (tg.baseNaturalSize) out.baseNaturalSize = tg.baseNaturalSize;
-    }
-    return out;
-  }
-
-  /**
-   * FillArchive (color / gradient / image) を共通解析する
-   * @param {object} fillObj
-   * @returns {{ fillColor: string | null, fillGradient: object | null, fillImage: object | null }}
-   */
-  function parseFillArchive(fillObj) {
-    if (!fillObj || typeof fillObj !== "object") {
-      return { fillColor: null, fillGradient: null, fillImage: null };
-    }
-    if (fillObj.gradient) {
-      return {
-        fillColor: null,
-        fillGradient: parseGradient(fillObj.gradient),
-        fillImage: null,
-      };
-    }
-    if (fillObj.image) {
-      const mediaId = refId(fillObj.image.imagedata) || refId(fillObj.image.databaseImagedata);
-      const tint = fillObj.image.tint ? (toRgba(fillObj.image.tint) || null) : null;
-      return {
-        fillColor: null,
-        fillGradient: null,
-        fillImage: mediaId
-          ? {
-            mediaId,
-            technique: Number(fillObj.image.technique ?? 3),
-            fillWidth: Number(fillObj.image.fillsize?.width || 0),
-            fillHeight: Number(fillObj.image.fillsize?.height || 0),
-            ...(tint ? { tint } : {}),
-          }
-          : null,
-      };
-    }
-    if (fillObj.color) {
-      return {
-        fillColor: toRgba(fillObj.color) || null,
-        fillGradient: null,
-        fillImage: null,
-      };
-    }
-    return { fillColor: null, fillGradient: null, fillImage: null };
-  }
-
-  /**
-   * ShadowArchive を正規化する
-   * @param {object | undefined} shadowObj
-   * @returns {object | null}
-   */
-  function parseShadowArchive(shadowObj) {
-    if (!shadowObj || shadowObj.isEnabled === false) return null;
-    if (
-      shadowObj.isEnabled !== true &&
-      !shadowObj.color &&
-      !Number.isFinite(shadowObj.offset) &&
-      !Number.isFinite(shadowObj.radius) &&
-      !shadowObj.contactShadow &&
-      !shadowObj.curvedShadow &&
-      !shadowObj.dropShadow
-    ) {
-      return null;
-    }
-    const baseColor = toRgba(shadowObj.color) || "rgba(0, 0, 0, 0.35)";
-    const opacity = Number.isFinite(shadowObj.opacity)
-      ? Math.min(1, Math.max(0, Number(shadowObj.opacity)))
-      : null;
-    let color = baseColor;
-    if (opacity !== null) {
-      const m = baseColor.match(
-        /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i,
-      );
-      if (m) {
-        const baseA = m[4] !== undefined ? Number(m[4]) : 1;
-        color = `rgba(${m[1]}, ${m[2]}, ${m[3]}, ${Number((baseA * opacity).toFixed(3))})`;
-      }
-    }
-    const rawType = Number(shadowObj.type);
-    const type = rawType === 1 || (shadowObj.contactShadow && rawType !== 0 && rawType !== 2)
-      ? "contact"
-      : rawType === 2 || (shadowObj.curvedShadow && rawType !== 0 && rawType !== 1)
-      ? "curved"
-      : "drop";
-    const out = {
-      type,
-      color,
-      angle: Number(shadowObj.angle || 315),
-      offset: Number.isFinite(shadowObj.offset) ? Number(shadowObj.offset) : 4,
-      radius: Number.isFinite(shadowObj.radius) ? Math.max(0, Number(shadowObj.radius)) : 4,
-    };
-    if (type === "contact" && shadowObj.contactShadow) {
-      if (Number.isFinite(shadowObj.contactShadow.height)) {
-        out.contactHeight = Number(shadowObj.contactShadow.height);
-      }
-      if (Number.isFinite(shadowObj.contactShadow.offset)) {
-        out.contactOffset = Number(shadowObj.contactShadow.offset);
-      }
-    } else if (type === "curved" && shadowObj.curvedShadow) {
-      if (Number.isFinite(shadowObj.curvedShadow.curve)) {
-        out.curve = Number(shadowObj.curvedShadow.curve);
-      }
-    }
-    return out;
-  }
-
-  /**
-   * 矢尻定義 (TSD.LineEndArchive) を正規化する
-   * @param {object} endObj
-   * @returns {object | null}
-   */
-  function parseLineEnd(endObj) {
-    if (!endObj || endObj.identifier === "none") return null;
-    const rawElements = endObj.path?.elements || [];
-    if (rawElements.length === 0 && !endObj.identifier) return null;
-    const elements = rawElements.map((el) => ({
-      type: Number(el.type),
-      points: (el.points || []).map((pt) => ({ x: Number(pt.x || 0), y: Number(pt.y || 0) })),
-    }));
-    const endPoint = endObj.endPoint &&
-        Number.isFinite(Number(endObj.endPoint.x)) &&
-        Number.isFinite(Number(endObj.endPoint.y))
-      ? { x: Number(endObj.endPoint.x), y: Number(endObj.endPoint.y) }
-      : null;
-    return {
-      identifier: endObj.identifier || "arrow",
-      isFilled: endObj.isFilled !== false,
-      lineJoin: Number.isFinite(Number(endObj.lineJoin)) ? Number(endObj.lineJoin) : 0,
-      endPoint,
-      elements,
-    };
-  }
-
-  /**
-   * TSWP.ColumnsArchive を描画用の段組情報へ正規化する
-   * @param {object} columnsArchive
-   * @returns {{ mode: "equal", count: number, gap: number } | { mode: "nonEqual", first: number, following: Array<{ gap: number, width: number }> } | null}
-   */
-  function normalizeColumnsArchive(columnsArchive) {
-    const ec = columnsArchive?.equalColumns;
-    if (ec) {
-      return {
-        mode: "equal",
-        count: Math.max(1, Math.round(Number(ec.count) || 1)),
-        gap: Math.max(0, Number(ec.gap) || 0),
-      };
-    }
-    const nec = columnsArchive?.nonEqualColumns;
-    if (nec) {
-      return {
-        mode: "nonEqual",
-        first: Math.max(0, Number(nec.first) || 0),
-        following: (Array.isArray(nec.following) ? nec.following : []).map((f) => ({
-          gap: Math.max(0, Number(f?.gap) || 0),
-          width: Math.max(0, Number(f?.width) || 0),
-        })),
-      };
-    }
-    return null;
-  }
-
-  function resolveArchiveScalarValue(nodeOrVal, un) {
-    if (nodeOrVal === null || nodeOrVal === undefined) return undefined;
-    if (
-      typeof nodeOrVal === "number" || typeof nodeOrVal === "string" ||
-      typeof nodeOrVal === "boolean"
-    ) {
-      return nodeOrVal;
-    }
-    const id = refId(nodeOrVal);
-    const target = id && un?.get ? un.get(id)?.messages?.[0]?.data : nodeOrVal;
-    if (!target || typeof target !== "object") return undefined;
-    for (
-      const k of [
-        "string",
-        "text",
-        "name",
-        "key",
-        "doubleValue",
-        "floatValue",
-        "intValue",
-        "boolValue",
-        "value",
-      ]
-    ) {
-      const v = target[k];
-      if (typeof v === "number" || typeof v === "string" || typeof v === "boolean") {
-        return v;
-      }
-    }
-    return undefined;
-  }
-
-  function resolveSmartStrokeParameters(pv, un) {
-    if (!pv || typeof pv !== "object") return null;
-    const out = {};
-    if (Array.isArray(pv.entries)) {
-      for (const entry of pv.entries) {
-        const k = resolveArchiveScalarValue(entry?.key, un);
-        const v = resolveArchiveScalarValue(entry?.value, un);
-        if (typeof k === "string" && k && v !== undefined) {
-          out[k] = v;
-        }
-      }
-    } else {
-      for (const [k, rawV] of Object.entries(pv)) {
-        const v = resolveArchiveScalarValue(rawV, un);
-        if (k && v !== undefined) out[k] = v;
-      }
-    }
-    return Object.keys(out).length > 0 ? out : null;
-  }
-
-  /**
-   * TSD.StrokeArchive を3値正規化する (undefined=未設定/継承, null=TSDEmptyPattern 明示クリア, obj=有効)
-   * @param {object | null | undefined} stroke
-   * @param {Map<string, object> | null} [un]
-   * @returns {object | null | undefined}
-   */
-  function parseStrokeArchive(stroke, un = null) {
-    if (!stroke || typeof stroke !== "object") return undefined;
-    const patternType = stroke.pattern?.type;
-    if (patternType === 2) return null;
-
-    const caps = ["butt", "round", "square"];
-    const joins = ["miter", "round", "bevel"];
-    const rawDash = stroke.pattern?.pattern;
-    const rawCount = stroke.pattern?.count;
-    const patternCount = Number.isFinite(rawCount)
-      ? Math.max(0, Math.round(Number(rawCount)))
-      : null;
-    const effectiveDashSource = Array.isArray(rawDash)
-      ? (patternCount !== null && patternCount > 0
-        ? rawDash.slice(0, patternCount)
-        : patternCount === 0
-        ? []
-        : rawDash)
-      : null;
-    let dashPattern;
-    if (
-      patternType !== 1 && Array.isArray(effectiveDashSource) &&
-      effectiveDashSource.some((n) => Number(n) > 0)
-    ) {
-      dashPattern = effectiveDashSource.filter((n) => Number(n) > 0).map(Number);
-    } else if (patternType === 1 || patternCount === 0) {
-      dashPattern = null;
-    }
-
-    let smartStroke;
-    if (stroke.smartStroke && typeof stroke.smartStroke === "object") {
-      const ss = stroke.smartStroke;
-      const paramValues = resolveSmartStrokeParameters(ss.parameterValues, un);
-      smartStroke = {
-        strokeName: typeof ss.strokeName === "string" && ss.strokeName ? ss.strokeName : null,
-        randomSeed: Number.isFinite(ss.randomSeed) ? Number(ss.randomSeed) : null,
-        patternOffsetDistance: Number.isFinite(ss.patternOffsetDistance)
-          ? Number(ss.patternOffsetDistance)
-          : null,
-      };
-      if (paramValues) {
-        smartStroke.parameterValues = paramValues;
-      }
-    }
-
-    let frame;
-    if (stroke.frame && typeof stroke.frame === "object") {
-      const fr = stroke.frame;
-      const frameName = typeof fr.frameName === "string" && fr.frameName ? fr.frameName : null;
-      if (frameName) {
-        frame = {
-          frameName,
-          assetScale: Number.isFinite(fr.assetScale) && Number(fr.assetScale) > 0
-            ? Number(fr.assetScale)
-            : 1,
-        };
-      } else {
-        frame = null;
-      }
-    }
-
-    let patternedStroke;
-    if (stroke.patternedStroke && typeof stroke.patternedStroke === "object") {
-      const ps = stroke.patternedStroke;
-      const patternName = typeof ps.patternName === "string" && ps.patternName
-        ? ps.patternName
-        : null;
-      patternedStroke = patternName ? { patternName } : null;
-    }
-
-    return {
-      color: stroke.color ? (toRgba(stroke.color) || "#000000") : undefined,
-      width: Number.isFinite(stroke.width) ? Number(stroke.width) : undefined,
-      cap: Number.isFinite(stroke.cap) ? (caps[Number(stroke.cap)] || null) : undefined,
-      join: Number.isFinite(stroke.join) ? (joins[Number(stroke.join)] || null) : undefined,
-      miterLimit: Number.isFinite(stroke.miterLimit) && Number(stroke.miterLimit) > 0
-        ? Number(stroke.miterLimit)
-        : undefined,
-      dashPattern,
-      dashOffset: Number.isFinite(stroke.pattern?.phase) ? Number(stroke.pattern.phase) : undefined,
-      smartStroke,
-      frame,
-      patternedStroke,
-    };
-  }
-
-  /**
-   * parseStrokeArchive() の結果をコンパクトな描画用ストロークオブジェクトへ正規化する
-   * (既存スナップショット互換のため付加属性は有効時のみ付与する)
-   * @param {object | null | undefined} parsed
-   * @param {string} [fallbackColor]
-   * @param {number} [fallbackWidth]
-   * @returns {object | null | undefined}
-   */
-  function buildCompactStrokeStyle(parsed, fallbackColor = "#000000", fallbackWidth = undefined) {
-    if (!parsed || typeof parsed !== "object") return undefined;
-    const out = {
-      color: parsed.color || fallbackColor,
-      width: Number.isFinite(parsed.width) ? parsed.width : fallbackWidth,
-      dashPattern: parsed.dashPattern ?? null,
-    };
-    if (Number.isFinite(parsed.dashOffset) && parsed.dashOffset !== 0) {
-      out.dashOffset = parsed.dashOffset;
-    }
-    if (parsed.cap) out.strokeCap = parsed.cap;
-    if (parsed.join) out.strokeJoin = parsed.join;
-    if (Number.isFinite(parsed.miterLimit) && parsed.miterLimit > 0) {
-      out.miterLimit = parsed.miterLimit;
-    }
-    if (parsed.smartStroke?.strokeName) out.smartStroke = parsed.smartStroke;
-    if (parsed.frame?.frameName) out.frame = parsed.frame;
-    if (parsed.patternedStroke?.patternName) out.patternedStroke = parsed.patternedStroke;
-    return out;
-  }
-
-  /**
-   * TSD.StrokeArchive をセル罫線用に正規化する (undefined=未設定, null=TSDEmptyPattern/width<=0 明示クリア)
-   * @param {object | null | undefined} stroke
-   * @returns {object | null | undefined}
-   */
-  function parseCellStroke(stroke) {
-    if (!stroke || typeof stroke !== "object") return undefined;
-    const parsed = parseStrokeArchive(stroke);
-    if (parsed === null) return null;
-    const width = Number(stroke.width || 0);
-    if (!(width > 0)) return null;
-    return buildCompactStrokeStyle({ ...parsed, width }, "#000000", width);
-  }
-
-  /**
-   * ShapeStyle / MediaStyle (type 2025 / 3015 / 3016) の継承チェーンを解決する
-   * @param {Map<string, object>} un
-   * @param {string | undefined} styleId
-   * @param {Set<string>} [visited]
-   * @returns {object}
-   */
-  function resolveShapeStyle(un, styleId, visited = new Set()) {
-    const createDefault = () => ({
-      fillColor: null,
-      fillGradient: null,
-      fillImage: null,
-      strokeColor: null,
-      strokeWidth: 0,
-      strokeCap: null,
-      strokeJoin: null,
-      miterLimit: null,
-      dashPattern: null,
-      dashOffset: null,
-      smartStroke: null,
-      frame: null,
-      patternedStroke: null,
-      shadow: null,
-      reflection: null,
-      headLineEnd: null,
-      tailLineEnd: null,
-      verticalAlign: "top",
-      padding: { top: 4, right: 4, bottom: 4, left: 4 },
-      opacity: 1,
-    });
-
-    return walkStyleChain(
-      un,
-      styleId,
-      (m) => m?.info?.type === 2025 || m?.info?.type === 3015 || m?.info?.type === 3016,
-      (resolved, msgs) => {
-        for (const msg of msgs) {
-          const propsList = [
-            msg.data?.super?.shapeProperties,
-            msg.data?.shapeProperties,
-            msg.data?.mediaProperties,
-          ].filter(Boolean);
-          for (const sp of propsList) {
-            if (sp.fill && typeof sp.fill === "object") {
-              // fill: {} は親の fill を明示的に透過で上書きする意味
-              const parsedFill = parseFillArchive(sp.fill);
-              resolved.fillColor = parsedFill.fillColor;
-              resolved.fillGradient = parsedFill.fillGradient;
-              resolved.fillImage = parsedFill.fillImage;
-            }
-            if (sp.stroke && typeof sp.stroke === "object") {
-              const parsedStroke = parseStrokeArchive(sp.stroke, un);
-              if (parsedStroke === null) {
-                resolved.strokeWidth = 0;
-                resolved.strokeColor = null;
-                resolved.strokeCap = null;
-                resolved.strokeJoin = null;
-                resolved.miterLimit = null;
-                resolved.dashPattern = null;
-                resolved.dashOffset = null;
-                resolved.smartStroke = null;
-                resolved.frame = null;
-                resolved.patternedStroke = null;
-              } else if (parsedStroke) {
-                if (parsedStroke.color !== undefined) resolved.strokeColor = parsedStroke.color;
-                if (parsedStroke.width !== undefined) resolved.strokeWidth = parsedStroke.width;
-                if (parsedStroke.cap !== undefined) resolved.strokeCap = parsedStroke.cap;
-                if (parsedStroke.join !== undefined) resolved.strokeJoin = parsedStroke.join;
-                if (parsedStroke.miterLimit !== undefined) {
-                  resolved.miterLimit = parsedStroke.miterLimit;
-                }
-                if (parsedStroke.dashPattern !== undefined) {
-                  resolved.dashPattern = parsedStroke.dashPattern;
-                }
-                if (parsedStroke.dashOffset !== undefined) {
-                  resolved.dashOffset = parsedStroke.dashOffset;
-                }
-                if (parsedStroke.smartStroke !== undefined) {
-                  resolved.smartStroke = parsedStroke.smartStroke;
-                }
-                if (parsedStroke.frame !== undefined) {
-                  resolved.frame = parsedStroke.frame;
-                }
-                if (parsedStroke.patternedStroke !== undefined) {
-                  resolved.patternedStroke = parsedStroke.patternedStroke;
-                }
-              }
-            }
-            if (sp.reflection && typeof sp.reflection === "object") {
-              const ro = sp.reflection;
-              if (Number.isFinite(ro.opacity) && Number(ro.opacity) > 0) {
-                const opacity = Math.min(1, Number(ro.opacity));
-                resolved.reflection = {
-                  opacity,
-                  transparency: Number((1 - opacity).toFixed(3)),
-                };
-              } else {
-                resolved.reflection = null;
-              }
-            }
-            if (sp.shadow && typeof sp.shadow === "object") {
-              resolved.shadow = parseShadowArchive(sp.shadow);
-            }
-            if (sp.headLineEnd && typeof sp.headLineEnd === "object") {
-              resolved.headLineEnd = parseLineEnd(sp.headLineEnd);
-            }
-            if (sp.tailLineEnd && typeof sp.tailLineEnd === "object") {
-              resolved.tailLineEnd = parseLineEnd(sp.tailLineEnd);
-            }
-            if (Number.isFinite(sp.verticalAlignment)) {
-              resolved.verticalAlign = sp.verticalAlignment === 1
-                ? "middle"
-                : sp.verticalAlignment === 2
-                ? "bottom"
-                : "top";
-            }
-            if (sp.paddingNull === true) {
-              resolved.padding = { top: 0, right: 0, bottom: 0, left: 0 };
-            } else if (sp.padding) {
-              resolved.padding = {
-                top: Number(sp.padding.top || 0),
-                right: Number(sp.padding.right || 0),
-                bottom: Number(sp.padding.bottom || 0),
-                left: Number(sp.padding.left || 0),
-              };
-            }
-            if (Number.isFinite(sp.opacity)) {
-              resolved.opacity = Number(sp.opacity);
-            }
-            if (sp.paragraphStyleNull === true) {
-              resolved.paragraphStyle = null;
-            } else if (sp.paragraphStyle) {
-              resolved.paragraphStyle = refId(sp.paragraphStyle);
-            }
-            if (typeof sp.shrinkToFit === "boolean") {
-              resolved.shrinkToFit = sp.shrinkToFit;
-            }
-            applyNullableProp(
-              resolved,
-              "columns",
-              sp.columnsNull,
-              sp.columns,
-              normalizeColumnsArchive,
-            );
-            if (typeof sp.verticalText === "boolean") {
-              resolved.verticalText = sp.verticalText;
-            } else if (typeof sp.verticalText40 === "boolean") {
-              resolved.verticalText = sp.verticalText40;
-            }
-          }
-        }
-      },
-      createDefault,
-      visited,
-    );
-  }
-
-  /**
-   * ColumnStyleArchive (type 2024) の継承チェーンを解決する
-   * @param {Map<string, object>} un
-   * @param {string | undefined} styleId
-   * @param {Set<string>} [visited]
-   * @returns {object}
-   */
-  function resolveColumnStyle(un, styleId, visited = new Set()) {
-    return walkStyleChain(
-      un,
-      styleId,
-      (m) => m?.info?.type === 2024,
-      (next, msgs) => {
-        const cp = msgs[0]?.data?.columnProperties;
-        if (!cp) return;
-
-        if (Number.isFinite(cp.verticalAlignment)) {
-          next.verticalAlign = cp.verticalAlignment === 1
-            ? "middle"
-            : cp.verticalAlignment === 2
-            ? "bottom"
-            : "top";
-        }
-        if (cp.paddingNull === true) {
-          next.padding = { top: 0, right: 0, bottom: 0, left: 0 };
-        } else if (cp.padding) {
-          next.padding = {
-            top: Number(cp.padding.top || 0),
-            right: Number(cp.padding.right || 0),
-            bottom: Number(cp.padding.bottom || 0),
-            left: Number(cp.padding.left || 0),
-          };
-        } else if (cp.marginsNull === true) {
-          next.padding = { top: 0, right: 0, bottom: 0, left: 0 };
-        } else if (cp.margins && !next.padding) {
-          next.padding = {
-            top: Number(cp.margins.top || 0),
-            right: Number(cp.margins.right || 0),
-            bottom: Number(cp.margins.bottom || 0),
-            left: Number(cp.margins.left || 0),
-          };
-        }
-        if (typeof cp.shrinkToFit === "boolean") {
-          next.shrinkToFit = cp.shrinkToFit;
-        }
-        applyNullableProp(next, "columns", cp.columnsNull, cp.columns, normalizeColumnsArchive);
-        if (typeof cp.continuous === "boolean") {
-          next.continuous = cp.continuous;
-        }
-        if (Number.isFinite(cp.minHorizontalInset)) {
-          next.minHorizontalInset = Number(cp.minHorizontalInset);
-        }
-        if (typeof cp.verticalText === "boolean") {
-          next.verticalText = cp.verticalText;
-        }
-        if (Number.isFinite(cp.writingDirection)) {
-          next.writingDirection = Number(cp.writingDirection);
-        }
-      },
-      () => ({}),
-      visited,
-    );
-  }
-
-  /**
-   * SlideStyleArchive (type 9) の継承チェーンを解決し背景塗り・プレースホルダ可視性を取得する
-   * @param {Map<string, object>} un
-   * @param {string | undefined} styleId
-   * @param {Set<string>} [visited]
-   * @returns {object}
-   */
-  function resolveSlideStyle(un, styleId, visited = new Set()) {
-    return walkStyleChain(
-      un,
-      styleId,
-      (m) => m?.info?.type === 9,
-      (resolved, msgs) => {
-        const sp = msgs[0]?.data?.slideProperties || msgs[0]?.data?.super?.slideProperties;
-        if (sp?.fill && typeof sp.fill === "object") {
-          const parsedFill = parseFillArchive(sp.fill);
-          resolved.fillColor = parsedFill.fillColor;
-          resolved.fillGradient = parsedFill.fillGradient;
-          resolved.fillImage = parsedFill.fillImage;
-        }
-        if (typeof sp?.titlePlaceholderVisibility === "boolean") {
-          resolved.titlePlaceholderVisibility = sp.titlePlaceholderVisibility;
-        }
-        if (typeof sp?.bodyPlaceholderVisibility === "boolean") {
-          resolved.bodyPlaceholderVisibility = sp.bodyPlaceholderVisibility;
-        }
-        if (typeof sp?.objectPlaceholderVisibility === "boolean") {
-          resolved.objectPlaceholderVisibility = sp.objectPlaceholderVisibility;
-        }
-        if (typeof sp?.slideNumberPlaceholderVisibility === "boolean") {
-          resolved.slideNumberPlaceholderVisibility = sp.slideNumberPlaceholderVisibility;
-        }
-      },
-      () => ({
-        fillColor: null,
-        fillGradient: null,
-        fillImage: null,
-        titlePlaceholderVisibility: true,
-        bodyPlaceholderVisibility: true,
-        objectPlaceholderVisibility: true,
-        slideNumberPlaceholderVisibility: true,
-      }),
-      visited,
-    );
-  }
-
-  /**
-   * 文字・段落スタイル (type 2021 / 2022) の継承チェーンを3値で解決する
-   * @param {Map<string, object>} un
-   * @param {string | undefined} styleId
-   * @param {Set<string>} [visited]
-   * @returns {object}
-   */
-  function resolveCharParaStyle(un, styleId, visited = new Set()) {
-    return walkStyleChain(
-      un,
-      styleId,
-      (m) => m?.info?.type === 2021 || m?.info?.type === 2022,
-      (next, msgs) => {
-        const msg = msgs[0];
-        const cp = msg?.data?.charProperties || {};
-        const pp = msg?.data?.paraProperties || {};
-
-        if (Number.isFinite(cp.fontSize) && Number(cp.fontSize) > 0) {
-          next.fontSize = Number(cp.fontSize);
-        }
-        applyNullableProp(next, "fontName", cp.fontNameNull, cp.fontName, String);
-        if (cp.fontColorNull === true) {
-          next.color = null;
-        } else if (cp.fontColor) {
-          const fg = toRgba(cp.fontColor);
-          if (fg) next.color = fg;
-        }
-        if (cp.tsdFillNull === true) {
-          next.textFillGradient = null;
-          next.tsdFillColor = null;
-        } else if (cp.tsdFill && typeof cp.tsdFill === "object") {
-          const pf = parseFillArchive(cp.tsdFill);
-          next.textFillGradient = pf.fillGradient || null;
-          next.tsdFillColor = pf.fillColor || null;
-        }
-
-        applyNullableProp(
-          next,
-          "backgroundColor",
-          cp.backgroundColorNull,
-          cp.backgroundColor,
-          toRgba,
-        );
-        if (typeof cp.bold === "boolean") next.bold = cp.bold;
-        if (typeof cp.italic === "boolean") next.italic = cp.italic;
-        if (Number.isFinite(cp.underline)) next.underline = Number(cp.underline) > 0;
-        if (Number.isFinite(cp.strikethru)) next.strikethru = Number(cp.strikethru) > 0;
-        if (typeof cp.wordUnderline === "boolean") next.wordUnderline = cp.wordUnderline;
-        if (typeof cp.wordStrikethru === "boolean") next.wordStrikethru = cp.wordStrikethru;
-        if (Number.isFinite(cp.underlineWidth) && Number(cp.underlineWidth) > 0) {
-          next.underlineWidth = Number(cp.underlineWidth);
-        }
-        if (Number.isFinite(cp.strikethruWidth) && Number(cp.strikethruWidth) > 0) {
-          next.strikethruWidth = Number(cp.strikethruWidth);
-        }
-        applyNullableProp(next, "underlineColor", cp.underlineColorNull, cp.underlineColor, toRgba);
-        applyNullableProp(
-          next,
-          "strikethruColor",
-          cp.strikethruColorNull,
-          cp.strikethruColor,
-          toRgba,
-        );
-        if (Number.isFinite(cp.superscript)) next.superscript = Number(cp.superscript);
-        if (Number.isFinite(cp.capitalization)) next.capitalization = Number(cp.capitalization);
-        if (Number.isFinite(cp.tracking)) next.tracking = Number(cp.tracking);
-        if (Number.isFinite(cp.baselineShift)) next.baselineShift = Number(cp.baselineShift);
-        applyNullableProp(next, "outlineColor", cp.outlineColorNull, cp.outlineColor, toRgba);
-
-        if (cp.tsdStrokeNull === true || cp.tsdStroke?.pattern?.type === 2) {
-          next.textStroke = null;
-        } else if (cp.tsdStroke) {
-          const sc = toRgba(cp.tsdStroke.color);
-          const sw = Number(cp.tsdStroke.width || 0);
-          if (sc && sw > 0) next.textStroke = { color: sc, width: sw };
-        } else if (Number.isFinite(cp.outline)) {
-          if (Number(cp.outline) > 0) {
-            const oc = (cp.outlineColorNull === true ? null : toRgba(cp.outlineColor)) ||
-              next.outlineColor || next.color || "#000000";
-            next.textStroke = { color: oc, width: Number(cp.outline) };
-          } else if (Number(cp.outline) === 0) {
-            next.textStroke = null;
-          }
-        }
-
-        if (cp.shadowNull === true) {
-          next.textShadow = null;
-        } else if (cp.shadow && typeof cp.shadow === "object") {
-          const sh = parseShadowArchive(cp.shadow);
-          next.textShadow = sh;
-        }
-
-        if (pp.fillNull === true) {
-          next.paraFillColor = null;
-        } else if (pp.fill) {
-          const direct = toRgba(pp.fill);
-          const pf = direct ? { fillColor: direct } : parseFillArchive(pp.fill);
-          if (pf.fillColor) next.paraFillColor = pf.fillColor;
-        }
-        applyNullableProp(next, "listStyleId", pp.listStyleNull, pp.listStyle, refId);
-
-        if (Number.isFinite(pp.alignment)) {
-          next.align = normalizeAlignment(Number(pp.alignment));
-        }
-        if (pp.lineSpacingNull === true) {
-          next.lineHeight = null;
-          next.lineSpacing = null;
-        } else if (pp.lineSpacing && typeof pp.lineSpacing === "object") {
-          if (Number.isFinite(pp.lineSpacing.amount)) {
-            const mode = Number.isFinite(pp.lineSpacing.mode) ? Number(pp.lineSpacing.mode) : 0;
-            const amount = Number(pp.lineSpacing.amount);
-            if (mode === 0) {
-              if (amount > 0) {
-                next.lineHeight = amount;
-                next.lineSpacing = { mode: 0, amount };
-              }
-            } else if (mode >= 1 && mode <= 4 && amount >= 0) {
-              next.lineSpacing = { mode, amount };
-              if (mode === 2 && amount > 0) {
-                delete next.lineHeight;
-              }
-            }
-          } else {
-            // Keynote のデフォルト lineSpacing: {} は倍率 1.0 を意味する
-            next.lineHeight = 1.0;
-            next.lineSpacing = { mode: 0, amount: 1.0 };
-          }
-        }
-        if (Number.isFinite(pp.spaceBefore)) next.spaceBefore = Number(pp.spaceBefore);
-        if (Number.isFinite(pp.spaceAfter)) next.spaceAfter = Number(pp.spaceAfter);
-        if (Number.isFinite(pp.leftIndent)) next.leftIndent = Number(pp.leftIndent);
-        if (Number.isFinite(pp.firstLineIndent)) next.firstLineIndent = Number(pp.firstLineIndent);
-        if (Number.isFinite(pp.rightIndent)) next.rightIndent = Number(pp.rightIndent);
-        if (Number.isFinite(pp.defaultTabStops)) next.defaultTabStops = Number(pp.defaultTabStops);
-        applyNullableProp(next, "decimalTab", pp.decimalTabNull, pp.decimalTab, String);
-        if (Number.isFinite(pp.borders)) next.paraBorders = Number(pp.borders);
-        if (pp.strokeNull === true) {
-          next.paraBorderStroke = null;
-        } else if (pp.stroke && typeof pp.stroke === "object") {
-          const parsedStroke = parseStrokeArchive(pp.stroke);
-          if (parsedStroke === null) {
-            next.paraBorderStroke = null;
-          } else if (parsedStroke) {
-            next.paraBorderStroke = buildCompactStrokeStyle(parsedStroke, "#000000", undefined);
-          }
-        }
-        applyNullableProp(next, "ruleOffset", pp.ruleOffsetNull, pp.ruleOffset, parsePoint);
-        if (Number.isFinite(pp.ruleWidth) && Number(pp.ruleWidth) >= 0) {
-          next.ruleWidth = Number(pp.ruleWidth);
-        }
-        if (pp.tabsNull === true) {
-          next.tabs = null;
-        } else if (pp.tabs && Array.isArray(pp.tabs.tabs)) {
-          next.tabs = pp.tabs.tabs
-            .map((t) => ({
-              pos: Number.isFinite(Number(t?.position)) ? Number(t.position) : 0,
-              alignment: Number.isFinite(Number(t?.alignment)) ? Number(t.alignment) : 0,
-              leader: typeof t?.leader === "string" ? t.leader : "",
-            }))
-            .filter((t) => t.pos > 0)
-            .sort((a, b) => a.pos - b.pos);
-        }
-      },
-      () => ({}),
-      visited,
-    );
-  }
-
-  /**
-   * ListStyleArchive (type 2023) の継承チェーンを解決する
-   * @param {Map<string, object>} un
-   * @param {string | undefined} styleId
-   * @param {Set<string>} [visited]
-   * @returns {object}
-   */
-  function resolveListStyle(un, styleId, visited = new Set()) {
-    const mergeArr = (base, over) => {
-      if (!Array.isArray(over) || over.length === 0) return base;
-      const out = [...base];
-      for (let i = 0; i < over.length; i++) {
-        if (over[i] !== undefined && over[i] !== null) out[i] = over[i];
-      }
-      return out;
-    };
-
-    return walkStyleChain(
-      un,
-      styleId,
-      (m) => m?.info?.type === 2023,
-      (state, msgs) => {
-        const d = msgs[0]?.data || {};
-        state.labelTypes = mergeArr(state.labelTypes, d.labelTypes);
-        state.strings = mergeArr(state.strings, d.strings);
-        state.numberTypes = mergeArr(state.numberTypes, d.numberTypes);
-        state.indents = mergeArr(state.indents, d.indents);
-        state.textIndents = mergeArr(state.textIndents, d.textIndents);
-        state.tieredNumbers = mergeArr(state.tieredNumbers, d.tieredNumbers);
-        if (Array.isArray(d.geometries) && d.geometries.length > 0) {
-          state.geometries = mergeArr(
-            state.geometries,
-            d.geometries.map((g) =>
-              g && typeof g === "object"
-                ? {
-                  scale: Number.isFinite(g.scale) ? Number(g.scale) : 1,
-                  baselineOffset: Number.isFinite(g.baselineOffset) ? Number(g.baselineOffset) : 0,
-                  scaleWithText: g.scaleWithText !== false,
-                }
-                : null
-            ),
-          );
-        }
-        applyNullableProp(state, "fontColor", d.fontColorNull, d.fontColor, toRgba);
-        applyNullableProp(state, "fontName", d.fontNameNull, d.fontName, String);
-        applyNullableProp(state, "shadow", d.shadowNull, d.shadow, parseShadowArchive);
-      },
-      () => ({
-        labelTypes: [],
-        strings: [],
-        numberTypes: [],
-        indents: [],
-        textIndents: [],
-        tieredNumbers: [],
-        geometries: [],
-        fontColor: null,
-        fontName: null,
-        shadow: null,
-      }),
-      visited,
-    );
-  }
-
-  /**
-   * TST.CellStyleArchive (type 6004) の継承チェーンを3値で解決する
-   * @param {Map<string, object>} un
-   * @param {string | undefined} styleId
-   * @param {Set<string>} [visited]
-   * @returns {object}
-   */
-  function resolveCellStyle(un, styleId, visited = new Set()) {
-    return walkStyleChain(
-      un,
-      styleId,
-      (m) => m?.info?.type === 6004,
-      (next, msgs) => {
-        const cp = msgs[0]?.data?.cellProperties;
-        if (!cp) return;
-        if (cp.cellFill && typeof cp.cellFill === "object") {
-          const parsed = parseFillArchive(cp.cellFill);
-          next.fillColor = parsed.fillColor;
-          next.fillGradient = parsed.fillGradient;
-          next.hasExplicitFill = true;
-        }
-        if (Number.isFinite(cp.verticalAlignment)) {
-          next.verticalAlign = cp.verticalAlignment === 1
-            ? "middle"
-            : cp.verticalAlignment === 2
-            ? "bottom"
-            : "top";
-        }
-        if (cp.padding && typeof cp.padding === "object") {
-          next.padding = {
-            top: Number(cp.padding.top || 0),
-            right: Number(cp.padding.right || 0),
-            bottom: Number(cp.padding.bottom || 0),
-            left: Number(cp.padding.left || 0),
-          };
-        }
-        if (typeof cp.textWrap === "boolean") {
-          next.textWrap = cp.textWrap;
-        }
-        const strokeBorder = cp.topStroke || cp.bottomStroke || cp.leftStroke || cp.rightStroke;
-        if (strokeBorder?.color) {
-          next.borderColor = toRgba(strokeBorder.color) || next.borderColor;
-        }
-        // 4辺別の罫線 (実スキーマ: #10 topStroke / #11 rightStroke / #12 bottomStroke / #13 leftStroke,
-        // 旧形式 #4-#7 deprecated*Stroke は .stroke をフォールバックで読む)
-        const sideStrokes = {
-          top: cp.topStroke || cp.deprecatedTopStroke?.stroke,
-          right: cp.rightStroke || cp.deprecatedRightStroke?.stroke,
-          bottom: cp.bottomStroke || cp.deprecatedBottomStroke?.stroke,
-          left: cp.leftStroke || cp.deprecatedLeftStroke?.stroke,
-        };
-        const borders = { ...(next.borders || {}) };
-        let hasExplicitBorders = Boolean(next.hasExplicitBorders);
-        for (const [side, stroke] of Object.entries(sideStrokes)) {
-          if (!stroke || typeof stroke !== "object") continue;
-          hasExplicitBorders = true;
-          const parsedBorder = parseCellStroke(stroke);
-          // TSDEmptyPattern / width<=0 の明示クリアは null を記録して親罫線を上書きする
-          borders[side] = parsedBorder === undefined ? null : parsedBorder;
-        }
-        if (hasExplicitBorders) {
-          next.hasExplicitBorders = true;
-          next.borders = borders;
-        }
-      },
-      () => ({}),
-      visited,
-    );
-  }
-
-  const TABLE_GRID_STROKE_FIELDS = [
-    ["headerRowSeparatorStroke", "deprecatedHeaderRowSeparatorStroke"],
-    ["headerRowBorderStroke", "deprecatedHeaderRowBorderStroke"],
-    ["headerRowHorizontalStroke", "deprecatedHeaderRowHorizontalStroke"],
-    ["headerRowVerticalStroke", "deprecatedHeaderRowVerticalStroke"],
-    ["headerColumnBorderStroke", "deprecatedHeaderColumnBorderStroke"],
-    ["headerColumnSeparatorStroke", "deprecatedHeaderColumnSeparatorStroke"],
-    ["headerColumnHorizontalStroke", "deprecatedHeaderColumnHorizontalStroke"],
-    ["headerColumnVerticalStroke", "deprecatedHeaderColumnVerticalStroke"],
-    ["footerRowSeparatorStroke", "deprecatedFooterRowSeparatorStroke"],
-    ["footerRowBorderStroke", "deprecatedFooterRowBorderStroke"],
-    ["footerRowHorizontalStroke", "deprecatedFooterRowHorizontalStroke"],
-    ["footerRowVerticalStroke", "deprecatedFooterRowVerticalStroke"],
-    ["tableBodyHorizontalBorderStroke", "deprecatedTableBodyHorizontalBorderStroke"],
-    ["tableBodyVerticalBorderStroke", "deprecatedTableBodyVerticalBorderStroke"],
-    ["tableBodyHorizontalStroke", "deprecatedTableBodyHorizontalStroke"],
-    ["tableBodyVerticalStroke", "deprecatedTableBodyVerticalStroke"],
-  ];
-
-  const TABLE_VISIBILITY_FIELDS = [
-    "vStrokesVisible",
-    "hStrokesVisible",
-    "hrSeparatorVisible",
-    "hcSeparatorVisible",
-    "footerSeparatorVisible",
-    "tableBorderVisible",
-    "tableHeaderBorderVisible",
-  ];
-
-  /**
-   * TST.TableStylePropertiesArchive の新旧グリッド罫線フィールドを解決する
-   * @param {object | undefined} modernStroke
-   * @param {object | undefined} deprecatedStroke
-   * @returns {object | null | undefined}
-   */
-  function parseTableGridStroke(modernStroke, deprecatedStroke) {
-    if (modernStroke && typeof modernStroke === "object") {
-      return parseCellStroke(modernStroke);
-    }
-    if (deprecatedStroke && typeof deprecatedStroke === "object") {
-      if (deprecatedStroke.empty === true) return null;
-      if (deprecatedStroke.stroke && typeof deprecatedStroke.stroke === "object") {
-        return parseCellStroke(deprecatedStroke.stroke);
-      }
-    }
-    return undefined;
-  }
-
-  /**
-   * TST.TableStyleArchive (type 6003) の継承チェーンを解決する
-   * @param {Map<string, object>} un
-   * @param {string | undefined} styleId
-   * @param {Set<string>} [visited]
-   * @returns {object}
-   */
-  function resolveTableStyle(un, styleId, visited = new Set()) {
-    return walkStyleChain(
-      un,
-      styleId,
-      (m) => m?.info?.type === 6003,
-      (state, msgs) => {
-        for (const msg of msgs) {
-          const tp = msg.data?.tableProperties;
-          if (!tp) continue;
-          state.hasTableProperties = true;
-          if (typeof tp.bandedRows === "boolean") state.bandedRows = tp.bandedRows;
-          if (tp.bandedFill && typeof tp.bandedFill === "object") {
-            state.bandedFillColor = parseFillArchive(tp.bandedFill).fillColor;
-          }
-          for (const visKey of TABLE_VISIBILITY_FIELDS) {
-            if (typeof tp[visKey] === "boolean") {
-              state[visKey] = tp[visKey];
-              state.hasGridSpec = true;
-            }
-          }
-          for (const [modernKey, depKey] of TABLE_GRID_STROKE_FIELDS) {
-            const parsed = parseTableGridStroke(tp[modernKey], tp[depKey]);
-            if (parsed !== undefined) {
-              state.gridStrokes[modernKey] = parsed;
-              state.hasGridSpec = true;
-            }
-          }
-        }
-      },
-      () => ({ hasTableProperties: false, hasGridSpec: false, gridStrokes: {} }),
-      visited,
-    );
-  }
-
-  extractor.style = {
-    normalizeAlignment,
-    parsePoint,
-    parseTransformGradient,
-    parseGradient,
-    parseFillArchive,
-    parseShadowArchive,
-    parseLineEnd,
-    normalizeColumnsArchive,
-    parseStrokeArchive,
-    buildCompactStrokeStyle,
-    parseCellStroke,
-    resolveShapeStyle,
-    resolveColumnStyle,
-    resolveSlideStyle,
-    resolveCharParaStyle,
-    resolveListStyle,
-    resolveCellStyle,
-    resolveTableStyle,
-  };
-})();
-
-;
-// src/extractor/path_extractor.js — ベジェ・パラメトリックパスおよび接続線パス抽出
-
-(() => {
-  const root = globalThis.Key2Pdf ?? (globalThis.Key2Pdf = {});
-  const extractor = root._extractor ?? (root._extractor = {});
-  const { computePathBounds } = root._shared.geometry;
-
-  /**
-   * EditableBezierPathSourceArchive.subpaths を TSP.Path 相当の elements 配列へ変換する
-   * @param {Array<object>} subpaths
-   * @returns {Array<object>}
-   */
-  function convertEditableSubpaths(subpaths) {
-    const elements = [];
-    for (const sp of subpaths || []) {
-      const nodes = sp?.nodes || [];
-      if (nodes.length === 0) continue;
-      const ptOf = (p) => ({ x: Number(p?.x || 0), y: Number(p?.y || 0) });
-      const firstPt = ptOf(nodes[0].nodePoint);
-      elements.push({ type: 1, points: [firstPt] });
-      const segCount = sp.closed ? nodes.length : nodes.length - 1;
-      for (let i = 0; i < segCount; i++) {
-        const cur = nodes[i];
-        const nxt = nodes[(i + 1) % nodes.length];
-        const p0 = ptOf(cur.nodePoint);
-        const p1 = ptOf(nxt.nodePoint);
-        const outCp = cur.outControlPoint ? ptOf(cur.outControlPoint) : p0;
-        const inCp = nxt.inControlPoint ? ptOf(nxt.inControlPoint) : p1;
-        const isStraight = outCp.x === p0.x && outCp.y === p0.y && inCp.x === p1.x &&
-          inCp.y === p1.y;
-        if (isStraight) {
-          elements.push({ type: 2, points: [p1] });
-        } else {
-          elements.push({ type: 4, points: [outCp, inCp, p1] });
-        }
-      }
-      if (sp.closed) {
-        elements.push({ type: 5, points: [] });
-      }
-    }
-    return elements;
-  }
-
-  /**
-   * パス要素列を外接矩形 (0,0) 基準へシフトし naturalSize を実寸へ補正する
-   * @param {Array<object>} elements
-   * @param {number} initW
-   * @param {number} initH
-   * @returns {{ elements: Array<object>, natW: number, natH: number }}
-   */
-  function normalizeElementsToBBox(elements, initW, initH) {
-    let normalized = elements;
-    let natW = initW;
-    let natH = initH;
-    const bbox = computePathBounds(normalized, 1);
-    if (bbox) {
-      if (Math.abs(bbox.minX) > 1e-4 || Math.abs(bbox.minY) > 1e-4) {
-        normalized = normalized.map((el) => ({
-          ...el,
-          points: el.points.map((pt) => ({ x: pt.x - bbox.minX, y: pt.y - bbox.minY })),
-        }));
-      }
-      if (bbox.width > 1e-4) natW = bbox.width;
-      if (bbox.height > 1e-4) natH = bbox.height;
-    }
-    return { elements: normalized, natW, natH };
-  }
-
-  /**
-   * 抽出したベジェ・パラメトリックパス要素を正規化する
-   * @param {object} pathsource
-   * @param {number} targetW
-   * @param {number} targetH
-   */
-  function extractPathElements(pathsource, targetW, targetH) {
-    if (!pathsource) return null;
-    const bps = pathsource.bezierPathSource;
-    const connSrc = pathsource.connectionLinePathSource;
-    const clps = connSrc?.super;
-    const ebps = pathsource.editableBezierPathSource;
-    const cps = pathsource.calloutPathSource;
-    const sps = pathsource.scalarPathSource;
-    const pps = pathsource.pointPathSource;
-    const hFlip = Boolean(pathsource.horizontalFlip);
-    const vFlip = Boolean(pathsource.verticalFlip);
-    // 接続線 (3009) では connectionLinePathSource.super が実パス (type/outset 含む) を運ぶため clps を優先する
-    const src = clps || bps;
-
-    if (src?.path?.elements?.length) {
-      let elements = src.path.elements.map((el) => ({
-        type: Number(el.type),
-        points: (el.points || []).map((pt) => ({ x: Number(pt.x || 0), y: Number(pt.y || 0) })),
-      }));
-      let natW = Number(src.naturalSize?.width || 0);
-      let natH = Number(src.naturalSize?.height || 0);
-      if (!clps) {
-        const normed = normalizeElementsToBBox(elements, natW, natH);
-        elements = normed.elements;
-        natW = normed.natW;
-        natH = normed.natH;
-      } else {
-        // 接続線でも要素座標が naturalSize 枠から平行移動して保存されている場合は原点へ戻す
-        const rawBbox = computePathBounds(elements, 1);
-        if (rawBbox) {
-          const shiftX = rawBbox.minX > 1e-4 && rawBbox.maxX > natW + 1e-4 ? rawBbox.minX : 0;
-          const shiftY = rawBbox.minY > 1e-4 && rawBbox.maxY > natH + 1e-4 ? rawBbox.minY : 0;
-          if (shiftX > 0 || shiftY > 0) {
-            elements = elements.map((el) => ({
-              ...el,
-              points: el.points.map((pt) => ({ x: pt.x - shiftX, y: pt.y - shiftY })),
-            }));
-          }
-        }
-      }
-      const out = {
-        isConnection: Boolean(clps),
-        elements,
-        naturalWidth: natW,
-        naturalHeight: natH,
-        targetWidth: targetW,
-        targetHeight: targetH,
-        horizontalFlip: hFlip,
-        verticalFlip: vFlip,
-      };
-      if (connSrc) {
-        out.connectionType = Number(connSrc.type || 0);
-        out.outsetFrom = Number.isFinite(connSrc.outsetFrom)
-          ? Math.max(0, Number(connSrc.outsetFrom))
-          : 0;
-        out.outsetTo = Number.isFinite(connSrc.outsetTo)
-          ? Math.max(0, Number(connSrc.outsetTo))
-          : 0;
-      }
-      return out;
-    }
-
-    if (ebps?.subpaths?.length) {
-      const rawElements = convertEditableSubpaths(ebps.subpaths);
-      if (rawElements.length > 0) {
-        const normed = normalizeElementsToBBox(
-          rawElements,
-          Number(ebps.naturalSize?.width || targetW),
-          Number(ebps.naturalSize?.height || targetH),
-        );
-        return {
-          isConnection: false,
-          elements: normed.elements,
-          naturalWidth: normed.natW,
-          naturalHeight: normed.natH,
-          targetWidth: targetW,
-          targetHeight: targetH,
-          horizontalFlip: hFlip,
-          verticalFlip: vFlip,
-        };
-      }
-    }
-
-    if (cps) {
-      return {
-        isConnection: false,
-        elements: [],
-        callout: {
-          tailPosition: cps.tailPosition
-            ? { x: Number(cps.tailPosition.x || 0), y: Number(cps.tailPosition.y || 0) }
-            : { x: 20, y: (Number(cps.naturalSize?.height) || targetH) + 20 },
-          tailSize: Number(cps.tailSize || 24),
-          cornerRadius: Number(cps.cornerRadius || 12),
-          centerTail: Boolean(cps.centerTail),
-        },
-        naturalWidth: Number(cps.naturalSize?.width || targetW),
-        naturalHeight: Number(cps.naturalSize?.height || targetH),
-        targetWidth: targetW,
-        targetHeight: targetH,
-        horizontalFlip: hFlip,
-        verticalFlip: vFlip,
-      };
-    }
-
-    if (sps) {
-      return {
-        isConnection: false,
-        elements: [],
-        scalarType: Number(sps.type || 0),
-        scalarValue: Number(sps.scalar || 0),
-        naturalWidth: Number(sps.naturalSize?.width || targetW),
-        naturalHeight: Number(sps.naturalSize?.height || targetH),
-        targetWidth: targetW,
-        targetHeight: targetH,
-        horizontalFlip: hFlip,
-        verticalFlip: vFlip,
-      };
-    }
-
-    if (pps) {
-      return {
-        isConnection: false,
-        elements: [],
-        pointType: Number(pps.type || 0),
-        controlPoint: pps.point
-          ? { x: Number(pps.point.x || 0), y: Number(pps.point.y || 0) }
-          : null,
-        naturalWidth: Number(pps.naturalSize?.width || targetW),
-        naturalHeight: Number(pps.naturalSize?.height || targetH),
-        targetWidth: targetW,
-        targetHeight: targetH,
-        horizontalFlip: hFlip,
-        verticalFlip: vFlip,
-      };
-    }
-
-    return null;
-  }
-
-  extractor.path = {
-    convertEditableSubpaths,
-    extractPathElements,
-  };
-})();
-
-;
-// src/extractor/text_extractor.js — TSWP テキストストレージ・スマートフィールド・リスト装飾抽出
-
-(() => {
-  const root = globalThis.Key2Pdf ?? (globalThis.Key2Pdf = {});
-  const extractor = root._extractor ?? (root._extractor = {});
-  const { refId, mergeTriStateObject } = root._shared.style;
-  const {
-    resolveCharParaStyle,
-    resolveColumnStyle,
-    resolveListStyle,
-  } = extractor.style;
-
-  function toRoman(num, upper = true) {
-    const map = [
-      [1000, "M"],
-      [900, "CM"],
-      [500, "D"],
-      [400, "CD"],
-      [100, "C"],
-      [90, "XC"],
-      [50, "L"],
-      [40, "XL"],
-      [10, "X"],
-      [9, "IX"],
-      [5, "V"],
-      [4, "IV"],
-      [1, "I"],
-    ];
-    let n = Math.max(1, Math.floor(num));
-    let res = "";
-    for (const [val, sym] of map) {
-      while (n >= val) {
-        res += sym;
-        n -= val;
-      }
-    }
-    return upper ? res : res.toLowerCase();
-  }
-
-  function toAlpha(num, upper = true) {
-    let n = Math.max(1, Math.floor(num));
-    let res = "";
-    while (n > 0) {
-      n--;
-      res = String.fromCharCode((upper ? 65 : 97) + (n % 26)) + res;
-      n = Math.floor(n / 26);
-    }
-    return res;
-  }
-
-  function formatListNumber(numType, count) {
-    switch (Number(numType || 0)) {
-      case 1:
-        return `(${count})`;
-      case 2:
-        return `${count})`;
-      case 3:
-        return `${toRoman(count, true)}.`;
-      case 4:
-        return `(${toRoman(count, true)})`;
-      case 5:
-        return `${toRoman(count, true)})`;
-      case 6:
-        return `${toRoman(count, false)}.`;
-      case 7:
-        return `(${toRoman(count, false)})`;
-      case 8:
-        return `${toRoman(count, false)})`;
-      case 9:
-        return `${toAlpha(count, true)}.`;
-      case 10:
-        return `(${toAlpha(count, true)})`;
-      case 11:
-        return `${toAlpha(count, true)})`;
-      case 12:
-        return `${toAlpha(count, false)}.`;
-      case 13:
-        return `(${toAlpha(count, false)})`;
-      case 14:
-        return `${toAlpha(count, false)})`;
-      default:
-        return `${count}.`;
-    }
-  }
-
-  function applyCapitalization(text, capType) {
-    const t = String(text || "");
-    if (capType === 1 || capType === 2) return t.toUpperCase();
-    if (capType === 3) {
-      return t.replace(/\b\p{L}/gu, (ch) => ch.toLocaleUpperCase());
-    }
-    return t;
-  }
-
-  const APPLE_EPOCH_MS = Date.UTC(2001, 0, 1);
-
-  // ICU Date Format のロケール別リソース (Keynote で頻出する en / ja / zh、不明ロケールは en 扱い)
-  const DATE_LOCALE_DATA = {
-    en: {
-      monthsFull: [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-      ],
-      monthsShort: [
-        "Jan",
-        "Feb",
-        "Mar",
-        "Apr",
-        "May",
-        "Jun",
-        "Jul",
-        "Aug",
-        "Sep",
-        "Oct",
-        "Nov",
-        "Dec",
-      ],
-      weekdaysFull: [
-        "Sunday",
-        "Monday",
-        "Tuesday",
-        "Wednesday",
-        "Thursday",
-        "Friday",
-        "Saturday",
-      ],
-      weekdaysShort: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
-      ampm: ["AM", "PM"],
-      dateTimeSep: ", ",
-      datePatterns: { 1: "M/d/yy", 2: "MMM d, y", 3: "MMMM d, y", 4: "EEEE, MMMM d, y" },
-      timePatterns: { 1: "h:mm a", 2: "h:mm:ss a", 3: "h:mm:ss a", 4: "h:mm:ss a" },
-    },
-    ja: {
-      monthsFull: [
-        "1月",
-        "2月",
-        "3月",
-        "4月",
-        "5月",
-        "6月",
-        "7月",
-        "8月",
-        "9月",
-        "10月",
-        "11月",
-        "12月",
-      ],
-      monthsShort: [
-        "1月",
-        "2月",
-        "3月",
-        "4月",
-        "5月",
-        "6月",
-        "7月",
-        "8月",
-        "9月",
-        "10月",
-        "11月",
-        "12月",
-      ],
-      weekdaysFull: ["日曜日", "月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日"],
-      weekdaysShort: ["日", "月", "火", "水", "木", "金", "土"],
-      ampm: ["午前", "午後"],
-      dateTimeSep: " ",
-      datePatterns: { 1: "yy/MM/dd", 2: "yyyy/MM/dd", 3: "yyyy年M月d日", 4: "yyyy年M月d日EEEE" },
-      timePatterns: { 1: "H:mm", 2: "H:mm:ss", 3: "H:mm:ss", 4: "H:mm:ss" },
-    },
-    zh: {
-      monthsFull: [
-        "1月",
-        "2月",
-        "3月",
-        "4月",
-        "5月",
-        "6月",
-        "7月",
-        "8月",
-        "9月",
-        "10月",
-        "11月",
-        "12月",
-      ],
-      monthsShort: [
-        "1月",
-        "2月",
-        "3月",
-        "4月",
-        "5月",
-        "6月",
-        "7月",
-        "8月",
-        "9月",
-        "10月",
-        "11月",
-        "12月",
-      ],
-      weekdaysFull: ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"],
-      weekdaysShort: ["周日", "周一", "周二", "周三", "周四", "周五", "周六"],
-      ampm: ["上午", "下午"],
-      dateTimeSep: " ",
-      datePatterns: { 1: "yy/MM/dd", 2: "yyyy/MM/dd", 3: "yyyy年M月d日", 4: "yyyy年M月d日EEEE" },
-      timePatterns: { 1: "H:mm", 2: "H:mm:ss", 3: "H:mm:ss", 4: "H:mm:ss" },
-    },
-  };
-
-  /**
-   * localeIdentifier ("ja_JP" / "en-US" 等) からロケールキーを正規化する
-   * @param {string | undefined} localeIdentifier
-   * @returns {"en" | "ja" | "zh"}
-   */
-  function normalizeDateLocale(localeIdentifier) {
-    const lang = String(localeIdentifier || "").toLowerCase().split(/[_\-@;]/)[0];
-    return Object.prototype.hasOwnProperty.call(DATE_LOCALE_DATA, lang) ? lang : "en";
-  }
-
-  /**
-   * ICU / Unicode Date Format の単一トークンを描画する
-   * @param {string} ch
-   * @param {number} len
-   * @param {Date} date
-   * @param {"en" | "ja" | "zh"} loc
-   * @returns {string}
-   */
-  function renderIcuDateToken(ch, len, date, loc) {
-    const L = DATE_LOCALE_DATA[loc];
-    const pad2 = (v) => String(v).padStart(2, "0");
-    switch (ch) {
-      case "y":
-        return len === 2
-          ? pad2(date.getUTCFullYear() % 100)
-          : String(date.getUTCFullYear()).padStart(len, "0");
-      case "M": {
-        const m = date.getUTCMonth();
-        if (len >= 4) return L.monthsFull[m];
-        if (len === 3) return L.monthsShort[m];
-        return len >= 2 ? pad2(m + 1) : String(m + 1);
-      }
-      case "d":
-        return len >= 2 ? pad2(date.getUTCDate()) : String(date.getUTCDate());
-      case "E":
-        return len >= 4 ? L.weekdaysFull[date.getUTCDay()] : L.weekdaysShort[date.getUTCDay()];
-      case "H":
-        return len >= 2 ? pad2(date.getUTCHours()) : String(date.getUTCHours());
-      case "h": {
-        const h12 = date.getUTCHours() % 12 === 0 ? 12 : date.getUTCHours() % 12;
-        return len >= 2 ? pad2(h12) : String(h12);
-      }
-      case "m":
-        return len >= 2 ? pad2(date.getUTCMinutes()) : String(date.getUTCMinutes());
-      case "s":
-        return len >= 2 ? pad2(date.getUTCSeconds()) : String(date.getUTCSeconds());
-      case "a":
-        return L.ampm[date.getUTCHours() < 12 ? 0 : 1];
-      default:
-        return ch.repeat(len);
-    }
-  }
-
-  /**
-   * ICU / Unicode Date Format パターンで日付をフォーマットする
-   * @param {string} pattern
-   * @param {Date} date
-   * @param {string | undefined} localeIdentifier
-   * @returns {string}
-   */
-  function formatIcuDateTimePattern(pattern, date, localeIdentifier) {
-    const loc = normalizeDateLocale(localeIdentifier);
-    let out = "";
-    let i = 0;
-    const n = pattern.length;
-    while (i < n) {
-      const ch = pattern[i];
-      if (ch === "'") {
-        if (pattern[i + 1] === "'") {
-          out += "'";
-          i += 2;
-          continue;
-        }
-        let j = i + 1;
-        let lit = "";
-        while (j < n) {
-          if (pattern[j] === "'") {
-            if (pattern[j + 1] === "'") {
-              lit += "'";
-              j += 2;
-              continue;
-            }
-            break;
-          }
-          lit += pattern[j];
-          j++;
-        }
-        out += lit;
-        i = j + 1;
-        continue;
-      }
-      if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z")) {
-        let j = i;
-        while (j < n && pattern[j] === ch) j++;
-        out += renderIcuDateToken(ch, j - i, date, loc);
-        i = j;
-        continue;
-      }
-      out += ch;
-      i++;
-    }
-    return out;
-  }
-
-  /**
-   * DateTimeFormatterStyle からロケール別 ICU パターンを組み立てる
-   * @param {number} dateStyle
-   * @param {number} timeStyle
-   * @param {string | undefined} localeIdentifier
-   * @returns {string}
-   */
-  function dateTimeStylePattern(dateStyle, timeStyle, localeIdentifier) {
-    const loc = normalizeDateLocale(localeIdentifier);
-    const L = DATE_LOCALE_DATA[loc];
-    const d = Number(dateStyle) > 0 ? L.datePatterns[Number(dateStyle)] || "" : "";
-    const t = Number(timeStyle) > 0 ? L.timePatterns[Number(timeStyle)] || "" : "";
-    if (d && t) return d + L.dateTimeSep + t;
-    return d || t;
-  }
-
-  /**
-   * Apple epoch 秒 (2001-01-01 UTC 基準) をフォーマットする
-   * @param {number} seconds
-   * @param {{ format?: string, localeIdentifier?: string, dateStyle?: number, timeStyle?: number } | undefined} [field]
-   * @returns {string}
-   */
-  function formatAppleSecondsDate(seconds, field) {
-    if (!Number.isFinite(seconds)) return "";
-    const d = new Date(APPLE_EPOCH_MS + Number(seconds) * 1000);
-    if (Number.isNaN(d.getTime())) return "";
-    const format = field && typeof field.format === "string" ? field.format.trim() : "";
-    if (format) return formatIcuDateTimePattern(format, d, field.localeIdentifier);
-    const dateStyle = Number(field?.dateStyle || 0);
-    const timeStyle = Number(field?.timeStyle || 0);
-    if (dateStyle > 0 || timeStyle > 0) {
-      const pattern = dateTimeStylePattern(dateStyle, timeStyle, field?.localeIdentifier);
-      if (pattern) return formatIcuDateTimePattern(pattern, d, field?.localeIdentifier);
-    }
-    const yyyy = d.getUTCFullYear();
-    const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
-    const dd = String(d.getUTCDate()).padStart(2, "0");
-    return `${yyyy}-${mm}-${dd}`;
-  }
-
-  function normalizeStyleEntries(entries) {
-    if (!Array.isArray(entries)) return [];
-    return entries
-      .map((e) => ({
-        index: Number(e?.characterIndex || 0),
-        id: refId(e?.object),
-      }))
-      .sort((a, b) => a.index - b.index);
-  }
-
-  function findStyleIdAt(sortedEntries, charIndex) {
-    let found;
-    for (const entry of sortedEntries) {
-      if (entry.index <= charIndex) {
-        // object 未設定エントリは「文字ラン修飾をデフォルトに戻す」境界を表すため undefined のまま上書きする
-        found = entry.id;
-      } else {
-        break;
-      }
-    }
-    return found;
-  }
-
-  function findParaStyleIdAt(sortedEntries, charIndex) {
-    let found;
-    for (const entry of sortedEntries) {
-      if (entry.index <= charIndex) {
-        // 段落テーブルで object 未設定のエントリは直前の段落スタイルを引き継ぐ
-        if (entry.id !== undefined) found = entry.id;
-      } else {
-        break;
-      }
-    }
-    return found;
-  }
-
-  /**
-   * TSWP.NumberAttachmentArchive (type 2043) の numberFormat に応じて数値をフォーマットする
-   * @param {number} num
-   * @param {object | undefined} field
-   * @returns {string}
-   */
-  function formatNumberAttachment(num, field) {
-    const fmtName = String(field?.numberFormatName || "").toLowerCase();
-    const fmtCode = Number(field?.numberFormat || 0);
-    if (fmtName.includes("roman") || fmtCode === 1 || fmtCode === 2) {
-      return toRoman(num, fmtName.includes("upper") || fmtCode === 1);
-    }
-    if (fmtName.includes("alpha") || fmtCode === 3 || fmtCode === 4) {
-      return toAlpha(num, fmtName.includes("upper") || fmtCode === 3);
-    }
-    return String(num);
-  }
-
-  /**
-   * アタッチメント / スマートフィールドオブジェクトから表示テキストを解決する
-   * @param {Map<string, object>} un
-   * @param {string | undefined} objId
-   * @param {number | undefined} slideNumber
-   * @param {{ rawText?: string, index?: number, isSlideNumberPlaceholder?: boolean }} [ctx]
-   * @returns {string}
-   */
-  function resolveAttachmentOrFieldText(un, objId, slideNumber, ctx = {}) {
-    if (!objId) return "";
-    const msgs = un.get(objId)?.messages || [];
-    for (const m of msgs) {
-      const t = m?.info?.type;
-      const d = m?.data;
-      if (!d) continue;
-      if (t === 22) return slideNumber ? String(slideNumber) : "";
-      if (t === 2043) {
-        const explicit = d.stringValue || d.super?.stringEquivalent || "";
-        if (explicit) return String(explicit);
-        if (slideNumber && (ctx.isSlideNumberPlaceholder || Number(d.super?.kind || 0) === 0)) {
-          return formatNumberAttachment(slideNumber, d);
-        }
-        return "";
-      }
-      if (t === 2008) return String(d.customMarkString || d.super?.stringEquivalent || "*");
-      if (t === 14 || t === 2004 || t === 2007 || t === 2009) {
-        return String(d.stringEquivalent || "");
-      }
-      if (t === 2034) {
-        if (Number.isFinite(d.date?.seconds)) return formatAppleSecondsDate(d.date.seconds, d);
-        return String(d.format || "");
-      }
-      if (t === 2031 || t === 2032 || t === 2033) {
-        // ストレージ text 内に実際の表示文字列がある場合はそれを優先し、urlRef で上書きしない
-        const stored = ctx.rawText?.[ctx.index];
-        if (stored !== undefined && stored !== "\uFFFC") return "";
-        if (t === 2032) return String(d.urlRef || "");
-        return "";
-      }
-    }
-    return "";
-  }
-
-  /**
-   * TSWP.RubyFieldArchive (type 2042) からルビ文字列を解決する
-   * @param {Map<string, object>} un
-   * @param {string | undefined} rubyId
-   * @returns {string | null}
-   */
-  function resolveRubyText(un, rubyId) {
-    if (!rubyId) return null;
-    const msgs = un.get(rubyId)?.messages || [];
-    for (const m of msgs) {
-      if (m?.info?.type === 2042 && typeof m.data?.rubyText === "string" && m.data.rubyText) {
-        return m.data.rubyText;
-      }
-    }
-    return null;
-  }
-
-  /**
-   * TSWP Storage (type 2001 / 2005) から段落・文字ラン単位の装飾済みテキスト配列を抽出する
-   * @param {Map<string, object>} un
-   * @param {string | undefined} storageId
-   * @param {{ slideNumber?: number, isPlaceholder?: boolean, defaultFontSize?: number, defaultBold?: boolean, defaultParaStyleId?: string }} options
-   * @returns {{ plainText: string, paragraphs: Array<object>, align: string, lineHeight: number, fontSize: number, color: string, layoutStyle: object } | null}
-   */
-  function extractRichText(un, storageId, options = {}) {
-    if (!storageId) return null;
-    const storageMsg = (un.get(storageId)?.messages || []).find((m) =>
-      m?.info?.type === 2001 || m?.info?.type === 2005
-    )?.data;
-    if (!storageMsg) return null;
-
-    let rawText = Array.isArray(storageMsg.text)
-      ? storageMsg.text.join("")
-      : String(storageMsg.text || "");
-    if (!rawText) return null;
-
-    const attachmentEntries = normalizeStyleEntries(storageMsg.tableAttachment?.entries);
-    const smartfieldEntries = normalizeStyleEntries(storageMsg.tableSmartfield?.entries);
-    const highlightEntries = normalizeStyleEntries(storageMsg.tableHighlight?.entries);
-
-    const inlineMap = new Map();
-    const fieldIndexSet = new Set();
-    for (const e of [...attachmentEntries, ...smartfieldEntries]) {
-      if (!e.id) continue;
-      fieldIndexSet.add(e.index);
-      const resolved = resolveAttachmentOrFieldText(un, e.id, options.slideNumber, {
-        rawText,
-        index: e.index,
-        isSlideNumberPlaceholder: Boolean(options.isSlideNumberPlaceholder),
-      });
-      if (resolved) inlineMap.set(e.index, resolved);
-    }
-
-    const isSlideNumOnly = rawText === "\uFFFC" && Boolean(options.slideNumber) &&
-      !fieldIndexSet.has(0);
-    if (isSlideNumOnly) {
-      rawText = String(options.slideNumber);
-    }
-    const previewResolved = rawText.replace(/\uFFFC/g, (_ch, idx) => inlineMap.get(idx) || "");
-    if (!previewResolved.trim()) return null;
-
-    const paraEntries = normalizeStyleEntries(storageMsg.tableParaStyle?.entries);
-    const charEntries = normalizeStyleEntries(storageMsg.tableCharStyle?.entries);
-    const layoutEntries = normalizeStyleEntries(storageMsg.tableLayoutStyle?.entries);
-    const listEntries = normalizeStyleEntries(storageMsg.tableListStyle?.entries);
-    const rubyEntries = normalizeStyleEntries(storageMsg.tableRubyfield?.entries);
-    const paraDataEntries = Array.isArray(storageMsg.tableParaData?.entries)
-      ? storageMsg.tableParaData.entries
-        .map((e) => ({
-          index: Number(e?.characterIndex || 0),
-          level: Number(e?.first || 0),
-        }))
-        .sort((a, b) => a.index - b.index)
-      : [];
-    const layoutStyleId = findParaStyleIdAt(layoutEntries, 0);
-    const layoutStyle = layoutStyleId ? resolveColumnStyle(un, layoutStyleId) : {};
-
-    const findParaLevelAt = (charIndex) => {
-      let lv = 0;
-      for (const e of paraDataEntries) {
-        if (e.index <= charIndex) lv = e.level;
-        else break;
-      }
-      return Math.max(0, lv);
-    };
-
-    const splitPoints = new Set([0, rawText.length]);
-    for (const e of [...paraEntries, ...charEntries, ...highlightEntries, ...rubyEntries]) {
-      if (e.index > 0 && e.index < rawText.length) splitPoints.add(e.index);
-    }
-    for (let i = 0; i < rawText.length; i++) {
-      if (rawText[i] === "\n" || (!isSlideNumOnly && rawText[i] === "\uFFFC")) {
-        splitPoints.add(i);
-        if (i + 1 <= rawText.length) splitPoints.add(i + 1);
-      }
-    }
-
-    const sortedPoints = [...splitPoints].sort((a, b) => a - b);
-    const paragraphs = [];
-    let currentRuns = [];
-    let currentParaStyle = null;
-    let lastFontSize;
-    let lastFontName;
-
-    const baseParaId = findParaStyleIdAt(paraEntries, 0) || options.defaultParaStyleId || undefined;
-    const baseStyle = resolveCharParaStyle(un, baseParaId);
-    const listCounters = new Map();
-    let paraStartCharIndex = 0;
-    let lastEmittedRubyId;
-
-    const buildParagraph = (pStyle, runs, charStyleAtBreak = {}, paraIndex = 0) => {
-      const listId = findParaStyleIdAt(listEntries, paraIndex) ||
-        (pStyle.listStyleId !== undefined ? pStyle.listStyleId : baseStyle.listStyleId);
-      const listLevel = findParaLevelAt(paraIndex);
-      let listMarker = "";
-      let listIndent = 0;
-      let listMarkerColor = null;
-      let listMarkerFontName = null;
-      let listMarkerGeometry = null;
-      let listMarkerShadow = null;
-      if (listId) {
-        const ls = resolveListStyle(un, listId);
-        const lType = Number(ls.labelTypes?.[listLevel] ?? 0);
-        if (lType === 2) {
-          const str = ls.strings?.[listLevel];
-          listMarker = str ? `${str} ` : "• ";
-        } else if (lType === 3) {
-          const prev = listCounters.get(listLevel) || 0;
-          const nextCount = prev + 1;
-          listCounters.set(listLevel, nextCount);
-          for (const k of [...listCounters.keys()]) {
-            if (k > listLevel) listCounters.delete(k);
-          }
-          if (ls.tieredNumbers?.[listLevel]) {
-            const segs = [];
-            for (let lv = 0; lv <= listLevel; lv++) {
-              const cnt = listCounters.get(lv) || 1;
-              segs.push(formatListNumber(ls.numberTypes?.[lv] ?? 0, cnt).replace(/[.)]+$/, ""));
-            }
-            listMarker = `${segs.join(".")}. `;
-          } else {
-            listMarker = `${formatListNumber(ls.numberTypes?.[listLevel] ?? 0, nextCount)} `;
-          }
-        } else if (lType === 1) {
-          listMarker = "• ";
-        }
-        if (listMarker) {
-          const textInd = Number(ls.textIndents?.[listLevel] || 0);
-          const ind = Number(ls.indents?.[listLevel] || 0);
-          listIndent = Math.max(textInd, ind);
-          listMarkerColor = ls.fontColor || null;
-          listMarkerFontName = ls.fontName || null;
-          listMarkerGeometry = ls.geometries?.[listLevel] || null;
-          listMarkerShadow = ls.shadow || null;
-        }
-      }
-
-      const resolvedTabs = pStyle.tabs !== undefined
-        ? pStyle.tabs
-        : (Array.isArray(baseStyle.tabs) ? baseStyle.tabs : null);
-      const resolvedLineSpacing = pStyle.lineSpacing !== undefined
-        ? pStyle.lineSpacing
-        : (baseStyle.lineSpacing || null);
-      const resolvedLineHeight = pStyle.lineHeight === null
-        ? 1.0
-        : (pStyle.lineHeight || baseStyle.lineHeight || 1.0);
-      const resolvedFontName = charStyleAtBreak.fontName !== undefined
-        ? (charStyleAtBreak.fontName || undefined)
-        : (pStyle.fontName !== undefined
-          ? (pStyle.fontName || undefined)
-          : (lastFontName || baseStyle.fontName || undefined));
-
-      return {
-        align: pStyle.align || baseStyle.align || "left",
-        lineHeight: resolvedLineHeight,
-        lineSpacing: resolvedLineSpacing,
-        spaceBefore: Number(pStyle.spaceBefore || 0),
-        spaceAfter: Number(pStyle.spaceAfter || 0),
-        leftIndent: Math.max(Number(pStyle.leftIndent || 0), listIndent),
-        firstLineIndent: Number(pStyle.firstLineIndent || 0),
-        rightIndent: Number(pStyle.rightIndent || 0),
-        tabs: resolvedTabs,
-        defaultTabStops: Number.isFinite(pStyle.defaultTabStops)
-          ? Number(pStyle.defaultTabStops)
-          : Number.isFinite(baseStyle.defaultTabStops)
-          ? Number(baseStyle.defaultTabStops)
-          : 0,
-        decimalTab: pStyle.decimalTab !== undefined
-          ? pStyle.decimalTab
-          : (baseStyle.decimalTab || null),
-        paraBorders: pStyle.paraBorders !== undefined
-          ? pStyle.paraBorders
-          : (baseStyle.paraBorders || 0),
-        paraBorderStroke: pStyle.paraBorderStroke !== undefined
-          ? pStyle.paraBorderStroke
-          : baseStyle.paraBorderStroke,
-        ruleOffset: pStyle.ruleOffset !== undefined
-          ? pStyle.ruleOffset
-          : (baseStyle.ruleOffset || null),
-        ruleWidth: pStyle.ruleWidth !== undefined
-          ? pStyle.ruleWidth
-          : (baseStyle.ruleWidth ?? null),
-        paraFillColor: pStyle.paraFillColor || null,
-        listMarker,
-        listMarkerColor,
-        listMarkerFontName,
-        listMarkerGeometry,
-        listMarkerShadow,
-        fontSize: charStyleAtBreak.fontSize || pStyle.fontSize || lastFontSize ||
-          baseStyle.fontSize || options.defaultFontSize || 24,
-        fontName: resolvedFontName,
-        runs,
-      };
-    };
-
-    for (let p = 0; p < sortedPoints.length - 1; p++) {
-      const start = sortedPoints[p];
-      const end = sortedPoints[p + 1];
-      if (start >= end) continue;
-      const slice = rawText.slice(start, end);
-
-      if (slice === "\n") {
-        const pStyle = currentParaStyle ||
-          resolveCharParaStyle(un, findParaStyleIdAt(paraEntries, start) || baseParaId);
-        const cId = currentRuns.length === 0 ? findStyleIdAt(charEntries, start) : undefined;
-        const cStyle = cId ? resolveCharParaStyle(un, cId) : {};
-        paragraphs.push(buildParagraph(pStyle, currentRuns, cStyle, paraStartCharIndex));
-        currentRuns = [];
-        currentParaStyle = null;
-        paraStartCharIndex = end;
-        lastEmittedRubyId = undefined;
-        continue;
-      }
-
-      const cleanSlice = isSlideNumOnly
-        ? slice
-        : slice === "\uFFFC"
-        ? (inlineMap.get(start) || "")
-        : slice.replace(/\uFFFC/g, "");
-      if (!cleanSlice) continue;
-
-      const pId = findParaStyleIdAt(paraEntries, start) || baseParaId;
-      const cId = findStyleIdAt(charEntries, start);
-      const hlId = findStyleIdAt(highlightEntries, start);
-      const rubyId = findStyleIdAt(rubyEntries, start);
-      let rubyText = null;
-      if (rubyId) {
-        if (rubyId !== lastEmittedRubyId) {
-          rubyText = resolveRubyText(un, rubyId);
-          lastEmittedRubyId = rubyId;
-        }
-      } else {
-        lastEmittedRubyId = undefined;
-      }
-      const pResolved = resolveCharParaStyle(un, pId);
-      const cResolved = cId ? resolveCharParaStyle(un, cId) : {};
-      currentParaStyle = pResolved;
-
-      // 3値マージ: CharacterStyle 側の null クリア (*Null) が ParagraphStyle 側の値を上書きする
-      const merged = mergeTriStateObject(pResolved, cResolved);
-      const fontSize = merged.fontSize || options.defaultFontSize || 24;
-      const bold = Boolean(merged.bold ?? options.defaultBold);
-      const italic = Boolean(merged.italic);
-      const color = merged.color || merged.tsdFillColor || "#000000";
-      const bg = merged.backgroundColor !== undefined
-        ? (merged.backgroundColor || (hlId ? "rgba(255, 243, 161, 0.75)" : null))
-        : (hlId ? "rgba(255, 243, 161, 0.75)" : null);
-      lastFontSize = fontSize;
-      if (merged.fontName) lastFontName = merged.fontName;
-      else if (merged.fontName === null) lastFontName = undefined;
-
-      currentRuns.push({
-        text: applyCapitalization(cleanSlice, merged.capitalization),
-        fontSize: merged.capitalization === 2 ? Math.max(10, fontSize * 0.85) : fontSize,
-        fontName: merged.fontName || undefined,
-        color,
-        textFillGradient: merged.textFillGradient || null,
-        backgroundColor: bg,
-        bold,
-        italic,
-        underline: Boolean(merged.underline),
-        wordUnderline: Boolean(merged.wordUnderline),
-        underlineColor: merged.underlineColor || null,
-        underlineWidth: Number(merged.underlineWidth) > 0 ? Number(merged.underlineWidth) : null,
-        strikethru: Boolean(merged.strikethru),
-        wordStrikethru: Boolean(merged.wordStrikethru),
-        strikethruColor: merged.strikethruColor || null,
-        strikethruWidth: Number(merged.strikethruWidth) > 0 ? Number(merged.strikethruWidth) : null,
-        superscript: Number(merged.superscript || 0),
-        tracking: Number.isFinite(merged.tracking) ? Number(merged.tracking) : 0,
-        baselineShift: Number.isFinite(merged.baselineShift) ? Number(merged.baselineShift) : 0,
-        textStroke: merged.textStroke || null,
-        textShadow: merged.textShadow || null,
-        rubyText,
-      });
-    }
-
-    if (currentRuns.length > 0 || paragraphs.length === 0) {
-      const pStyle = currentParaStyle || baseStyle;
-      paragraphs.push(buildParagraph(pStyle, currentRuns, {}, paraStartCharIndex));
-    } else if (rawText.endsWith("\n")) {
-      const lastIdx = rawText.length - 1;
-      const pStyle = resolveCharParaStyle(
-        un,
-        findParaStyleIdAt(paraEntries, lastIdx) || baseParaId,
-      );
-      const cId = findStyleIdAt(charEntries, lastIdx);
-      const cStyle = cId ? resolveCharParaStyle(un, cId) : {};
-      paragraphs.push(buildParagraph(pStyle, [], cStyle, rawText.length));
-    }
-
-    return {
-      plainText: previewResolved,
-      paragraphs,
-      align: baseStyle.align || "left",
-      lineHeight: baseStyle.lineHeight || 1.0,
-      lineSpacing: baseStyle.lineSpacing || null,
-      fontSize: baseStyle.fontSize || options.defaultFontSize || 24,
-      color: baseStyle.color || baseStyle.tsdFillColor || "#000000",
-      layoutStyle,
-    };
-  }
-
-  extractor.text = {
-    toRoman,
-    toAlpha,
-    formatListNumber,
-    applyCapitalization,
-    normalizeDateLocale,
-    renderIcuDateToken,
-    formatIcuDateTimePattern,
-    dateTimeStylePattern,
-    formatAppleSecondsDate,
-    normalizeStyleEntries,
-    findStyleIdAt,
-    findParaStyleIdAt,
-    resolveAttachmentOrFieldText,
-    extractRichText,
-  };
-})();
-
-;
-// src/extractor/table_extractor.js — TST テーブル (モデル・ヘッダ・結合・罫線3値・リッチセル) 抽出
-
-(() => {
-  const root = globalThis.Key2Pdf ?? (globalThis.Key2Pdf = {});
-  const extractor = root._extractor ?? (root._extractor = {});
-  const { refId, mergeTriStateObject, materializeBorders } = root._shared.style;
-  const {
-    resolveShapeStyle,
-    resolveCellStyle,
-    resolveCharParaStyle,
-    resolveTableStyle,
-    parseCellStroke,
-  } = extractor.style;
-  const { formatAppleSecondsDate, extractRichText } = extractor.text;
-
-  /**
-   * TST.HeaderStorageBucket (type 6006) から列幅/行高さ・非表示インデックス・ヘッダ個別スタイルを解決する
-   * @param {Map<string, object>} un
-   * @param {object | undefined} headerStorageOrRef
-   * @param {number} count
-   * @param {number} defaultSize
-   * @param {number} targetTotal
-   * @returns {{ sizes: number[], hiddenIndices: Set<number>, cellStyleIds: Array<string | undefined>, textStyleIds: Array<string | undefined> }}
-   */
-  function extractTableHeaderMeta(un, headerStorageOrRef, count, defaultSize, targetTotal) {
-    const rawSizes = Array(count).fill(defaultSize);
-    const hiddenIndices = new Set();
-    const cellStyleIds = Array(count).fill(undefined);
-    const textStyleIds = Array(count).fill(undefined);
-    const bucketRefs = [];
-    const directId = refId(headerStorageOrRef);
-    if (directId) {
-      bucketRefs.push(directId);
-    } else if (Array.isArray(headerStorageOrRef?.buckets)) {
-      for (const bRef of headerStorageOrRef.buckets) {
-        const bId = refId(bRef);
-        if (bId) bucketRefs.push(bId);
-      }
-    }
-
-    let hasExplicitSizes = false;
-    for (const bId of bucketRefs) {
-      const bucket = (un.get(bId)?.messages || []).find((m) => m?.info?.type === 6006)?.data;
-      for (const hdr of bucket?.headers || []) {
-        const idx = Number(hdr?.index);
-        if (!Number.isInteger(idx) || idx < 0 || idx >= count) continue;
-        const sz = Number(hdr?.size);
-        if (Number.isFinite(sz) && sz > 0) {
-          rawSizes[idx] = sz;
-          hasExplicitSizes = true;
-        }
-        if (Number(hdr?.hidingState || 0) > 0) {
-          hiddenIndices.add(idx);
-        }
-        const csId = refId(hdr?.cellStyle);
-        if (csId) cellStyleIds[idx] = csId;
-        const tsId = refId(hdr?.textStyle);
-        if (tsId) textStyleIds[idx] = tsId;
-      }
-    }
-
-    const visibleSizes = [];
-    for (let i = 0; i < count; i++) {
-      if (!hiddenIndices.has(i)) visibleSizes.push(rawSizes[i]);
-    }
-    const visCount = visibleSizes.length;
-    let sizes = visibleSizes;
-    if (targetTotal > 0 && visCount > 0) {
-      if (!hasExplicitSizes) {
-        sizes = Array(visCount).fill(targetTotal / visCount);
-      } else {
-        const sum = visibleSizes.reduce((acc, v) => acc + v, 0);
-        if (sum > 0 && Math.abs(sum - targetTotal) > 0.5) {
-          const factor = targetTotal / sum;
-          sizes = visibleSizes.map((v) => v * factor);
-        }
-      }
-    }
-    return { sizes, hiddenIndices, cellStyleIds, textStyleIds };
-  }
-
-  function decodeCellId(cellIdObj) {
-    if (!cellIdObj) return null;
-    if (cellIdObj.expandedCoord) {
-      return {
-        row: Number(cellIdObj.expandedCoord.row || 0),
-        col: Number(cellIdObj.expandedCoord.column || 0),
-      };
-    }
-    if (Number.isFinite(cellIdObj.packedData)) {
-      const p = Number(cellIdObj.packedData) >>> 0;
-      return {
-        row: p & 0xffff,
-        col: (p >>> 16) & 0xff,
-      };
-    }
-    return null;
-  }
-
-  function decodeAstMergeRanges(modelData, rowCount, colCount) {
-    const formulas = modelData?.mergeOwner?.formulaStore?.formulas;
-    if (!Array.isArray(formulas) || formulas.length === 0) return [];
-    const merges = [];
-    for (const f of formulas) {
-      const nodes = f?.formula?.aSTNodeArray?.aSTNode || [];
-      for (const node of nodes) {
-        const tract = node?.aSTColonTract;
-        if (!tract) continue;
-        const absRows = Array.isArray(tract.absoluteRow) ? tract.absoluteRow : [];
-        const absCols = Array.isArray(tract.absoluteColumn) ? tract.absoluteColumn : [];
-        if (absRows.length === 0 || absCols.length === 0) continue;
-        const rRange = absRows[0];
-        const cRange = absCols[0];
-        const r0 = Number(rRange?.rangeBegin);
-        const r1 = Number.isFinite(rRange?.rangeEnd) ? Number(rRange.rangeEnd) : r0;
-        const c0 = Number(cRange?.rangeBegin);
-        const c1 = Number.isFinite(cRange?.rangeEnd) ? Number(cRange.rangeEnd) : c0;
-        const rowSpan = r1 - r0 + 1;
-        const colSpan = c1 - c0 + 1;
-        if (
-          Number.isInteger(r0) &&
-          Number.isInteger(c0) &&
-          r0 >= 0 &&
-          c0 >= 0 &&
-          r0 < rowCount &&
-          c0 < colCount &&
-          rowSpan >= 1 &&
-          colSpan >= 1 &&
-          (rowSpan > 1 || colSpan > 1)
-        ) {
-          merges.push({ row: r0, col: c0, rowSpan, colSpan });
-        }
-      }
-    }
-    return merges;
-  }
-
-  /**
-   * TST.MergeRegionMapArchive (type 6144) および mergeOwner.formulaStore から結合セル範囲一覧を抽出する
-   * @param {Map<string, object>} un
-   * @param {object} modelData
-   * @param {number} rowCount
-   * @param {number} colCount
-   * @returns {Array<{ row: number, col: number, rowSpan: number, colSpan: number }>}
-   */
-  function extractTableMerges(un, modelData, rowCount, colCount) {
-    const merges = [];
-    const seen = new Set();
-    const pushMerge = (m) => {
-      const key = `${m.row},${m.col}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      merges.push(m);
-    };
-
-    const mergeId = refId(modelData?.baseDataStore?.mergeRegionMap) || refId(modelData?.mergeOwner);
-    if (mergeId) {
-      const mergeData = (un.get(mergeId)?.messages || []).find((m) => m?.info?.type === 6144)?.data;
-      for (const cr of mergeData?.cellRange || []) {
-        const origin = decodeCellId(cr?.origin);
-        const sz = cr?.size;
-        if (!origin || !sz) continue;
-        const colSpan = Number.isFinite(sz.numColumns)
-          ? Number(sz.numColumns)
-          : (Number(sz.packedData || 0) >>> 0) & 0xffff;
-        const rowSpan = Number.isFinite(sz.numRows)
-          ? Number(sz.numRows)
-          : (Number(sz.packedData || 0) >>> 16) & 0xffff;
-        if (
-          origin.row >= 0 &&
-          origin.col >= 0 &&
-          origin.row < rowCount &&
-          origin.col < colCount &&
-          rowSpan >= 1 &&
-          colSpan >= 1 &&
-          (rowSpan > 1 || colSpan > 1)
-        ) {
-          pushMerge({ row: origin.row, col: origin.col, rowSpan, colSpan });
-        }
-      }
-    }
-
-    for (const m of decodeAstMergeRanges(modelData, rowCount, colCount)) {
-      pushMerge(m);
-    }
-    return merges;
-  }
-
-  /**
-   * TST.TableModelArchive.tableStyle → TST.TableStyleArchive (6003) 継承チェーンからテーブル全体スタイルを解決する
-   * @param {Map<string, object>} un
-   * @param {object} modelData
-   * @returns {{ alternatingRows: boolean, bandedFillColor: string | null, tableStyle: object | null }}
-   */
-  function extractTableBanding(un, modelData) {
-    const fallback = { alternatingRows: true, bandedFillColor: null, tableStyle: null };
-    const styleId = refId(modelData?.tableStyle);
-    if (!styleId) return fallback;
-    const style = resolveTableStyle(un, styleId);
-    if (!style?.hasTableProperties) return fallback;
-    return {
-      alternatingRows: style.bandedRows === undefined ? true : style.bandedRows === true,
-      bandedFillColor: style.bandedFillColor || null,
-      tableStyle: style,
-    };
-  }
-
-  /**
-   * TST.StrokeSidecarArchive (6305) / TST.StrokeLayerArchive (6306) からセル辺ごとの明示罫線を抽出する
-   * @param {Map<string, object>} un
-   * @param {object} modelData
-   * @returns {Map<string, object> | null}
-   */
-  function extractStrokeSidecar(un, modelData) {
-    const scId = refId(modelData?.strokeSidecar);
-    const sc = scId
-      ? (un.get(scId)?.messages || []).find((m) => m?.info?.type === 6305)?.data
-      : null;
-    if (!sc) return null;
-
-    const sideMap = new Map();
-    const recordEdge = (r, c, side, border, order) => {
-      const key = `${r},${c}`;
-      let entry = sideMap.get(key);
-      if (!entry) {
-        entry = { borders: {}, orders: {} };
-        sideMap.set(key, entry);
-      }
-      const prevOrder = entry.orders[side] ?? -1;
-      if (order >= prevOrder) {
-        entry.borders[side] = border;
-        entry.orders[side] = order;
-      }
-    };
-
-    const layerGroups = [
-      ["top", true, sc.topRowStrokeLayers],
-      ["bottom", true, sc.bottomRowStrokeLayers],
-      ["left", false, sc.leftColumnStrokeLayers],
-      ["right", false, sc.rightColumnStrokeLayers],
-    ];
-
-    for (const [side, isRowLayer, refs] of layerGroups) {
-      for (const layerRef of refs || []) {
-        const layerId = refId(layerRef);
-        const layer = layerId
-          ? (un.get(layerId)?.messages || []).find((m) => m?.info?.type === 6306)?.data
-          : layerRef?.strokeRuns
-          ? layerRef
-          : null;
-        if (!layer) continue;
-        const baseIdx = Number(layer.rowColumnIndex || 0);
-        const runs = [...(layer.strokeRuns || [])].sort(
-          (a, b) => Number(a?.order || 0) - Number(b?.order || 0),
-        );
-        for (const run of runs) {
-          const parsed = parseCellStroke(run?.stroke);
-          if (parsed === undefined) continue;
-          const origin = Number(run?.origin || 0);
-          const len = Math.max(0, Number(run?.length || 0));
-          const order = Number(run?.order || 0);
-          for (let offset = 0; offset < len; offset++) {
-            const idx = origin + offset;
-            if (idx < 0) continue;
-            if (isRowLayer) {
-              recordEdge(baseIdx, idx, side, parsed, order);
-            } else {
-              recordEdge(idx, baseIdx, side, parsed, order);
-            }
-          }
-        }
-      }
-    }
-
-    if (sideMap.size === 0) return null;
-    const out = new Map();
-    for (const [key, entry] of sideMap.entries()) {
-      out.set(key, entry.borders);
-    }
-    return out;
-  }
-
-  function pickFirstDefined(...vals) {
-    for (const v of vals) {
-      if (v !== undefined) return v;
-    }
-    return undefined;
-  }
-
-  /**
-   * TST.TableStylePropertiesArchive のグリッド罫線・可視フラグからセル(top/right/bottom/left)境界を計算する
-   * @returns {{ borders: object, hasExplicitBorders: boolean } | null}
-   */
-  function resolveTableGridCellBorders(
-    tableStyle,
-    vrTop,
-    vcLeft,
-    vrBottom,
-    vcRight,
-    visRowIdx,
-    visColIdx,
-    rowCount,
-    hdrRows,
-    hdrCols,
-    footerRows,
-  ) {
-    if (!tableStyle?.hasGridSpec) return null;
-    const gs = tableStyle.gridStrokes || {};
-    const visRowCount = visRowIdx.length;
-    const visColCount = visColIdx.length;
-
-    const zoneForRow = (origR) => ({
-      isHdrRow: origR < hdrRows,
-      isFooter: footerRows > 0 && origR >= rowCount - footerRows,
-    });
-    const zoneForCol = (origC) => ({
-      isHdrCol: origC < hdrCols,
-    });
-
-    const evalHStroke = (origR, origC, isOuter, isHrSep, isFooterSep) => {
-      const { isHdrRow, isFooter } = zoneForRow(origR);
-      const { isHdrCol } = zoneForCol(origC);
-      if (isOuter) {
-        const visible = (isHdrRow ? tableStyle.tableHeaderBorderVisible !== false : true) &&
-          tableStyle.tableBorderVisible !== false;
-        if (!visible) return null;
-        return isHdrRow
-          ? pickFirstDefined(gs.headerRowBorderStroke, gs.tableBodyHorizontalBorderStroke)
-          : isFooter
-          ? pickFirstDefined(gs.footerRowBorderStroke, gs.tableBodyHorizontalBorderStroke)
-          : isHdrCol
-          ? pickFirstDefined(gs.headerColumnBorderStroke, gs.tableBodyHorizontalBorderStroke)
-          : gs.tableBodyHorizontalBorderStroke;
-      }
-      if (isFooterSep) {
-        if (tableStyle.footerSeparatorVisible === false) return null;
-        return pickFirstDefined(
-          gs.footerRowSeparatorStroke,
-          tableStyle.hStrokesVisible === false ? null : gs.tableBodyHorizontalStroke,
-        );
-      }
-      if (isHrSep) {
-        if (tableStyle.hrSeparatorVisible === false) return null;
-        return pickFirstDefined(
-          gs.headerRowSeparatorStroke,
-          tableStyle.hStrokesVisible === false ? null : gs.tableBodyHorizontalStroke,
-        );
-      }
-      if (tableStyle.hStrokesVisible === false) return null;
-      return isHdrRow
-        ? pickFirstDefined(gs.headerRowHorizontalStroke, gs.tableBodyHorizontalStroke)
-        : isFooter
-        ? pickFirstDefined(gs.footerRowHorizontalStroke, gs.tableBodyHorizontalStroke)
-        : isHdrCol
-        ? pickFirstDefined(gs.headerColumnHorizontalStroke, gs.tableBodyHorizontalStroke)
-        : gs.tableBodyHorizontalStroke;
-    };
-
-    const evalVStroke = (origR, origC, isOuter, isHcSep) => {
-      const { isHdrRow, isFooter } = zoneForRow(origR);
-      const { isHdrCol } = zoneForCol(origC);
-      if (isOuter) {
-        const visible =
-          ((isHdrRow || isHdrCol) ? tableStyle.tableHeaderBorderVisible !== false : true) &&
-          tableStyle.tableBorderVisible !== false;
-        if (!visible) return null;
-        return isHdrCol
-          ? pickFirstDefined(gs.headerColumnBorderStroke, gs.tableBodyVerticalBorderStroke)
-          : isHdrRow
-          ? pickFirstDefined(gs.headerRowBorderStroke, gs.tableBodyVerticalBorderStroke)
-          : isFooter
-          ? pickFirstDefined(gs.footerRowBorderStroke, gs.tableBodyVerticalBorderStroke)
-          : gs.tableBodyVerticalBorderStroke;
-      }
-      if (isHcSep) {
-        if (tableStyle.hcSeparatorVisible === false) return null;
-        return pickFirstDefined(
-          gs.headerColumnSeparatorStroke,
-          tableStyle.vStrokesVisible === false ? null : gs.tableBodyVerticalStroke,
-        );
-      }
-      if (tableStyle.vStrokesVisible === false) return null;
-      return isHdrRow
-        ? pickFirstDefined(gs.headerRowVerticalStroke, gs.tableBodyVerticalStroke)
-        : isFooter
-        ? pickFirstDefined(gs.footerRowVerticalStroke, gs.tableBodyVerticalStroke)
-        : isHdrCol
-        ? pickFirstDefined(gs.headerColumnVerticalStroke, gs.tableBodyVerticalStroke)
-        : gs.tableBodyVerticalStroke;
-    };
-
-    const rTop = visRowIdx[vrTop];
-    const rBot = visRowIdx[vrBottom];
-    const cLeft = visColIdx[vcLeft];
-    const cRight = visColIdx[vcRight];
-    const topZone = zoneForRow(rTop);
-    const botZone = zoneForRow(rBot);
-    const leftZone = zoneForCol(cLeft);
-    const rightZone = zoneForCol(cRight);
-
-    const prevRZone = vrTop > 0 ? zoneForRow(visRowIdx[vrTop - 1]) : null;
-    const nextRZone = vrBottom < visRowCount - 1 ? zoneForRow(visRowIdx[vrBottom + 1]) : null;
-    const prevCZone = vcLeft > 0 ? zoneForCol(visColIdx[vcLeft - 1]) : null;
-    const nextCZone = vcRight < visColCount - 1 ? zoneForCol(visColIdx[vcRight + 1]) : null;
-
-    const top = evalHStroke(
-      rTop,
-      cLeft,
-      vrTop === 0,
-      Boolean(prevRZone?.isHdrRow && !topZone.isHdrRow),
-      Boolean(topZone.isFooter && !prevRZone?.isFooter),
-    );
-    const bottom = evalHStroke(
-      rBot,
-      cLeft,
-      vrBottom === visRowCount - 1,
-      Boolean(botZone.isHdrRow && nextRZone && !nextRZone.isHdrRow),
-      Boolean(!botZone.isFooter && nextRZone?.isFooter),
-    );
-    const left = evalVStroke(
-      rTop,
-      cLeft,
-      vcLeft === 0,
-      Boolean(prevCZone?.isHdrCol && !leftZone.isHdrCol),
-    );
-    const right = evalVStroke(
-      rTop,
-      cRight,
-      vcRight === visColCount - 1,
-      Boolean(rightZone.isHdrCol && nextCZone && !nextCZone.isHdrCol),
-    );
-
-    const borders = {};
-    let hasExplicitBorders = false;
-    for (
-      const [side, val] of [["top", top], ["right", right], ["bottom", bottom], ["left", left]]
-    ) {
-      if (val !== undefined) {
-        borders[side] = val;
-        hasExplicitBorders = true;
-      }
-    }
-    return hasExplicitBorders ? { borders, hasExplicitBorders } : null;
-  }
-
-  function formatTableNumberCell(rawStr, fmt) {
-    if (!fmt || Number(fmt.formatType) !== 256) return rawStr;
-    const str = String(rawStr ?? "").trim();
-    if (!/^-?\d+(?:\.\d+)?$/.test(str)) return rawStr;
-    let formatted = str;
-    const dec = Number(fmt.decimalPlaces);
-    if (Number.isInteger(dec) && dec >= 0 && dec <= 20) {
-      const num = Number(str);
-      if (Number.isFinite(num) && Math.abs(num) < 1e15) {
-        formatted = num.toFixed(dec);
-      }
-    }
-    if (fmt.showThousandsSeparator === true) {
-      const [intPart, fracPart] = formatted.split(".");
-      const withCommas = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-      formatted = fracPart !== undefined ? `${withCommas}.${fracPart}` : withCommas;
-    }
-    return formatted;
-  }
-
-  /**
-   * TST.RichTextPayloadArchive (6218)・styleTable・formatTable・日付セル (l === 5) を補完する
-   * @param {Map<string, object>} un
-   * @param {object} modelData
-   * @param {Array<Array<string>>} rows
-   * @param {Record<string, string | undefined>} [zoneTextStyleIds]
-   * @returns {{ richCells: Map<string, object>, cellStyleRefIds: Map<string, string>, textStyleRefIds: Map<string, string> }}
-   */
-  function extractTableCellsMeta(un, modelData, rows, zoneTextStyleIds = {}) {
-    const richCells = new Map();
-    const cellStyleRefIds = new Map();
-    const textStyleRefIds = new Map();
-
-    const styleTableId = refId(modelData?.baseDataStore?.styleTable);
-    const styleRefByKey = new Map();
-    if (styleTableId) {
-      const styleList = (un.get(styleTableId)?.messages || []).find((m) =>
-        m?.info?.type === 6005 || m?.info?.type === 6201
-      )?.data;
-      for (const entry of styleList?.entries || []) {
-        const sRef = refId(entry?.reference);
-        if (Number.isFinite(entry?.key) && sRef) {
-          styleRefByKey.set(Number(entry.key), sRef);
-        }
-      }
-    }
-
-    const fmtTableId = refId(modelData?.baseDataStore?.formatTable);
-    const formatByKey = new Map();
-    if (fmtTableId) {
-      const fmtList = (un.get(fmtTableId)?.messages || []).find((m) =>
-        m?.info?.type === 6005 || m?.info?.type === 6201
-      )?.data;
-      for (const entry of fmtList?.entries || []) {
-        if (Number.isFinite(entry?.key) && entry?.format) {
-          formatByKey.set(Number(entry.key), entry.format);
-        }
-      }
-    }
-
-    const rtTableId = refId(modelData?.baseDataStore?.richTextTable);
-    const payloadStorageByKey = new Map();
-    const directPayloads = [];
-    if (rtTableId) {
-      const rtList = (un.get(rtTableId)?.messages || []).find((m) =>
-        m?.info?.type === 6005 || m?.info?.type === 6201
-      )?.data;
-      for (const entry of rtList?.entries || []) {
-        const payloadId = refId(entry?.richTextPayload);
-        const payload = payloadId
-          ? (un.get(payloadId)?.messages || []).find((m) => m?.info?.type === 6218)?.data
-          : null;
-        const storageId = refId(payload?.storage);
-        if (!payload || !storageId) continue;
-        if (payload.cellid) {
-          const coord = decodeCellId(payload.cellid);
-          if (coord && rows[coord.row]?.[coord.col] !== undefined) {
-            directPayloads.push({ row: coord.row, col: coord.col, storageId });
-          }
-        }
-        if (Number.isFinite(entry?.key)) {
-          payloadStorageByKey.set(Number(entry.key), storageId);
-        }
-      }
-    }
-
-    const rowCount = Number(modelData?.numberOfRows || rows.length);
-    const hdrRows = Number(modelData?.numberOfHeaderRows || 0);
-    const hdrCols = Number(modelData?.numberOfHeaderColumns || 0);
-    const footerRows = Number(modelData?.numberOfFooterRows || 0);
-    const defaultTsForCell = (r, c) => {
-      if (footerRows > 0 && r >= rowCount - footerRows) return zoneTextStyleIds.footer;
-      if (r < hdrRows) return zoneTextStyleIds.headerRow;
-      if (c < hdrCols) return zoneTextStyleIds.headerCol;
-      return zoneTextStyleIds.body;
-    };
-
-    const tileSize = Math.max(1, Number(modelData?.baseDataStore?.tiles?.tileSize || 256));
-    for (const tileRef of modelData?.baseDataStore?.tiles?.tiles || []) {
-      const tileId = refId(tileRef?.tile);
-      const tileData = tileId
-        ? (un.get(tileId)?.messages || []).find((m) => m?.info?.type === 6002)?.data
-        : null;
-      const baseRow = Number(tileRef?.tileid || 0) * tileSize;
-      for (const rInfo of tileData?.rowInfos || []) {
-        const r = baseRow + Number(rInfo?.tileRowIndex || 0);
-        const buf = rInfo?.cellStorageBuffer;
-        const offs = rInfo?.cellOffsets;
-        if (!rows[r] || !buf?.length || !offs?.length) continue;
-        const wide = Boolean(rInfo?.hasWideOffsets);
-        const stride = wide ? 4 : 2;
-        const sentinel = wide ? 0xffffffff : 0xffff;
-        const dv = new DataView(offs.buffer, offs.byteOffset, offs.byteLength);
-        const present = [];
-        for (let c = 0; c < Math.min(rows[r].length, Math.floor(offs.length / stride)); c++) {
-          const off = wide ? dv.getUint32(c * 4, true) : dv.getUint16(c * 2, true);
-          if (off < sentinel) present.push({ col: c, off });
-        }
-        for (let i = 0; i < present.length; i++) {
-          const cur = present[i];
-          const end = i + 1 < present.length ? present[i + 1].off : buf.length;
-          const cellLen = end - cur.off;
-          if (cellLen < 12 || buf[cur.off] !== 5) continue;
-          const cellType = buf[cur.off + 1];
-          const cDv = new DataView(buf.buffer, buf.byteOffset + cur.off, cellLen);
-          const flags = cDv.getUint32(8, true);
-          let pos = 12;
-          if (flags & 1) pos += 16;
-          if (flags & 2) {
-            if (cellType === 5 && pos + 8 <= cellLen) {
-              const formatted = formatAppleSecondsDate(cDv.getFloat64(pos, true));
-              if (formatted && !rows[r][cur.col]) rows[r][cur.col] = formatted;
-            }
-            pos += 8;
-          }
-          if (flags & 4) pos += 8;
-          let stringOrLegacyRtId = null;
-          if (flags & 8) {
-            if (pos + 4 <= cellLen) stringOrLegacyRtId = cDv.getUint32(pos, true);
-            pos += 4;
-          }
-          let richTextId = null;
-          if (flags & 16) {
-            if (pos + 4 <= cellLen) richTextId = cDv.getUint32(pos, true);
-            pos += 4;
-          }
-          if (flags & 32) {
-            if (pos + 4 <= cellLen) {
-              const csId = styleRefByKey.get(cDv.getUint32(pos, true));
-              if (csId) cellStyleRefIds.set(`${r},${cur.col}`, csId);
-            }
-            pos += 4;
-          }
-          let cellTsId;
-          if (flags & 64) {
-            if (pos + 4 <= cellLen) {
-              cellTsId = styleRefByKey.get(cDv.getUint32(pos, true));
-              if (cellTsId) textStyleRefIds.set(`${r},${cur.col}`, cellTsId);
-            }
-            pos += 4;
-          }
-          for (const skipBit of [128, 256, 512, 1024, 2048]) {
-            if (flags & skipBit) pos += 4;
-          }
-          let baseFmtId = null;
-          if (flags & 4096) {
-            if (pos + 4 <= cellLen) baseFmtId = cDv.getUint32(pos, true);
-            pos += 4;
-          }
-          let numberFmtId = null;
-          if (flags & 8192) {
-            if (pos + 4 <= cellLen) numberFmtId = cDv.getUint32(pos, true);
-            pos += 4;
-          }
-          if ((cellType === 2 || cellType === 10) && rows[r][cur.col]) {
-            const numFmt = numberFmtId !== null ? formatByKey.get(numberFmtId) : null;
-            const baseFmt = baseFmtId !== null ? formatByKey.get(baseFmtId) : null;
-            const fmt = (numFmt && Number(numFmt.formatType) === 256) ? numFmt : baseFmt;
-            if (fmt) rows[r][cur.col] = formatTableNumberCell(rows[r][cur.col], fmt);
-          }
-
-          if (cellType === 9) {
-            const rtKey = richTextId ?? stringOrLegacyRtId;
-            const storageId = rtKey !== null ? payloadStorageByKey.get(rtKey) : undefined;
-            if (storageId) {
-              const rich = extractRichText(un, storageId, {
-                defaultParaStyleId: cellTsId || defaultTsForCell(r, cur.col),
-              });
-              if (rich?.plainText) {
-                rows[r][cur.col] = rich.plainText;
-                richCells.set(`${r},${cur.col}`, rich);
-              }
-            }
-          }
-        }
-      }
-    }
-
-    for (const dp of directPayloads) {
-      const cellKey = `${dp.row},${dp.col}`;
-      if (richCells.has(cellKey)) continue;
-      const rich = extractRichText(un, dp.storageId, {
-        defaultParaStyleId: textStyleRefIds.get(cellKey) || defaultTsForCell(dp.row, dp.col),
-      });
-      if (rich?.plainText && !rows[dp.row][dp.col]) {
-        rows[dp.row][dp.col] = rich.plainText;
-        richCells.set(cellKey, rich);
-      }
-    }
-
-    return { richCells, cellStyleRefIds, textStyleRefIds };
-  }
-
-  /**
-   * 旧互換エクスポート用ラッパ
-   * @param {Map<string, object>} un
-   * @param {object} modelData
-   * @param {Array<Array<string>>} rows
-   * @returns {Map<string, object>}
-   */
-  function applyDateAndRichTextTableCells(un, modelData, rows) {
-    return extractTableCellsMeta(un, modelData, rows).richCells;
-  }
-
-  /**
-   * TST.TableInfoArchive (type 6000) から描画用のテーブルアイテムを抽出する
-   * @param {Map<string, object>} un
-   * @param {object} helpers
-   * @param {string} drawableId
-   * @param {object} data
-   * @param {object | undefined} geom
-   * @param {{ x: number, y: number, angleDeg: number }} pos
-   * @param {number} inheritedOpacity
-   * @param {number} zIndex
-   * @returns {object | null}
-   */
-  function extractTableItem(un, helpers, drawableId, data, geom, pos, inheritedOpacity, zIndex) {
-    const modelId = refId(data?.tableModel);
-    const modelData = modelId
-      ? (un.get(modelId)?.messages || []).find((m) => m?.info?.type === 6001)?.data
-      : null;
-    const rowCount = Math.max(0, Number(modelData?.numberOfRows || 0));
-    const colCount = Math.max(0, Number(modelData?.numberOfColumns || 0));
-    if (!geom || rowCount <= 0 || colCount <= 0) return null;
-
-    const geomW = Number(geom.size?.width || 0);
-    const geomH = Number(geom.size?.height || 0);
-    const rawRows = helpers.parseTableRows(un, modelData);
-    const cellsMeta = extractTableCellsMeta(un, modelData, rawRows, {
-      body: refId(modelData.bodyTextStyle),
-      headerRow: refId(modelData.headerRowTextStyle),
-      headerCol: refId(modelData.headerColumnTextStyle),
-      footer: refId(modelData.footerRowTextStyle),
-    });
-    const rawRichCells = cellsMeta.richCells;
-    const banding = extractTableBanding(un, modelData);
-    const sidecarBorders = extractStrokeSidecar(un, modelData);
-
-    const tableNameEnabled = modelData.tableNameEnabled === true;
-    const tableName = typeof modelData.tableName === "string" ? modelData.tableName : "";
-    const hasTableName = tableNameEnabled && tableName.length > 0;
-    const tableNameTextStyle = hasTableName
-      ? resolveCharParaStyle(un, refId(modelData.tableNameStyle))
-      : null;
-    const tableNameShapeStyle = hasTableName
-      ? resolveShapeStyle(un, refId(modelData.tableNameShapeStyle))
-      : null;
-    const rawTitleH = Number(modelData.tableNameHeight || 0);
-    const tableNameHeight = hasTableName
-      ? (rawTitleH > 0
-        ? rawTitleH
-        : Math.max(24, Math.round(Number(tableNameTextStyle?.fontSize || 18) * 1.6)))
-      : 0;
-    const bodyTargetH = geomH > 0 ? Math.max(0, geomH - tableNameHeight) : 0;
-
-    const colMeta = extractTableHeaderMeta(
-      un,
-      modelData?.baseDataStore?.columnHeaders,
-      colCount,
-      Number(modelData.defaultColumnWidth || 98),
-      geomW,
-    );
-    const rowMeta = extractTableHeaderMeta(
-      un,
-      modelData?.baseDataStore?.rowHeaders,
-      rowCount,
-      Number(modelData.defaultRowHeight || 22),
-      bodyTargetH,
-    );
-
-    const visibleRowIdx = [];
-    for (let r = 0; r < rowCount; r++) {
-      if (!rowMeta.hiddenIndices.has(r)) visibleRowIdx.push(r);
-    }
-    const visibleColIdx = [];
-    for (let c = 0; c < colCount; c++) {
-      if (!colMeta.hiddenIndices.has(c)) visibleColIdx.push(c);
-    }
-    const rows = visibleRowIdx.map((r) => visibleColIdx.map((c) => rawRows[r]?.[c] ?? ""));
-
-    const rawMerges = extractTableMerges(un, modelData, rowCount, colCount);
-    const rowMap = new Map(visibleRowIdx.map((origR, newR) => [origR, newR]));
-    const colMap = new Map(visibleColIdx.map((origC, newC) => [origC, newC]));
-    const merges = rawMerges
-      .map((m) => {
-        const nr = rowMap.get(m.row);
-        const nc = colMap.get(m.col);
-        if (nr === undefined || nc === undefined) return null;
-        let nrSpan = 0;
-        for (let rr = m.row; rr < m.row + m.rowSpan; rr++) {
-          if (rowMap.has(rr)) nrSpan++;
-        }
-        let ncSpan = 0;
-        for (let cc = m.col; cc < m.col + m.colSpan; cc++) {
-          if (colMap.has(cc)) ncSpan++;
-        }
-        return nrSpan > 0 && ncSpan > 0
-          ? { row: nr, col: nc, rowSpan: nrSpan, colSpan: ncSpan }
-          : null;
-      })
-      .filter(Boolean);
-    const mergeSpanByHead = new Map(merges.map((m) => [`${m.row},${m.col}`, m]));
-
-    const hdrRows = Number(modelData.numberOfHeaderRows || 0);
-    const hdrCols = Number(modelData.numberOfHeaderColumns || 0);
-    const footerRows = Number(modelData.numberOfFooterRows || 0);
-    const bodyCs = resolveCellStyle(un, refId(modelData.bodyCellStyle));
-    const hdrRowCs = resolveCellStyle(un, refId(modelData.headerRowStyle));
-    const hdrColCs = resolveCellStyle(un, refId(modelData.headerColumnStyle));
-    const ftrRowCs = resolveCellStyle(un, refId(modelData.footerRowStyle));
-    const bodyTs = resolveCharParaStyle(un, refId(modelData.bodyTextStyle));
-    const hdrRowTs = resolveCharParaStyle(un, refId(modelData.headerRowTextStyle));
-    const hdrColTs = resolveCharParaStyle(un, refId(modelData.headerColumnTextStyle));
-    const ftrRowTs = resolveCharParaStyle(un, refId(modelData.footerRowTextStyle));
-
-    let hasAnyCustomStyle = false;
-    const cellStyles = visibleRowIdx.map((r, vr) =>
-      visibleColIdx.map((c, vc) => {
-        const isFooter = footerRows > 0 && r >= rowCount - footerRows;
-        const isHdrRow = r < hdrRows;
-        const isHdrCol = c < hdrCols;
-        const baseCs = isFooter ? ftrRowCs : isHdrRow ? hdrRowCs : isHdrCol ? hdrColCs : bodyCs;
-        const baseTs = isFooter ? ftrRowTs : isHdrRow ? hdrRowTs : isHdrCol ? hdrColTs : bodyTs;
-        const rowCs = resolveCellStyle(un, rowMeta.cellStyleIds[r]);
-        const colCs = resolveCellStyle(un, colMeta.cellStyleIds[c]);
-        const cellCs = resolveCellStyle(un, cellsMeta.cellStyleRefIds.get(`${r},${c}`));
-        const rowTs = resolveCharParaStyle(un, rowMeta.textStyleIds[r]);
-        const colTs = resolveCharParaStyle(un, colMeta.textStyleIds[c]);
-        const cellTs = resolveCharParaStyle(un, cellsMeta.textStyleRefIds.get(`${r},${c}`));
-        const merged = mergeTriStateObject(
-          baseTs,
-          rowTs,
-          colTs,
-          cellTs,
-          baseCs,
-          rowCs,
-          colCs,
-          cellCs,
-        );
-
-        const mergeHead = mergeSpanByHead.get(`${vr},${vc}`);
-        const vrBottom = mergeHead
-          ? Math.min(visibleRowIdx.length - 1, vr + mergeHead.rowSpan - 1)
-          : vr;
-        const vcRight = mergeHead
-          ? Math.min(visibleColIdx.length - 1, vc + mergeHead.colSpan - 1)
-          : vc;
-        const gridEdge = resolveTableGridCellBorders(
-          banding.tableStyle,
-          vr,
-          vc,
-          vrBottom,
-          vcRight,
-          visibleRowIdx,
-          visibleColIdx,
-          rowCount,
-          hdrRows,
-          hdrCols,
-          footerRows,
-        );
-
-        const rBot = visibleRowIdx[vrBottom];
-        const cRight = visibleColIdx[vcRight];
-        const scTop = sidecarBorders?.get(`${r},${c}`)?.top;
-        const scLeft = sidecarBorders?.get(`${r},${c}`)?.left;
-        const scBottom = sidecarBorders?.get(`${rBot},${c}`)?.bottom;
-        const scRight = sidecarBorders?.get(`${r},${cRight}`)?.right;
-        const sidecarSrc = scTop !== undefined || scLeft !== undefined || scBottom !== undefined ||
-            scRight !== undefined
-          ? {
-            hasExplicitBorders: true,
-            borders: { top: scTop, right: scRight, bottom: scBottom, left: scLeft },
-          }
-          : null;
-
-        // 4辺別罫線は辺単位で3値継承する (tableStyleGrid → baseCs → rowCs → colCs → cellCs → strokeSidecar)
-        const mergedBorders = {};
-        let hasExplicitBorders = false;
-        for (const src of [gridEdge, baseCs, rowCs, colCs, cellCs, sidecarSrc]) {
-          if (src?.hasExplicitBorders) hasExplicitBorders = true;
-          if (src?.borders && typeof src.borders === "object") {
-            for (const side of ["top", "right", "bottom", "left"]) {
-              if (src.borders[side] !== undefined) {
-                mergedBorders[side] = src.borders[side];
-              }
-            }
-          }
-        }
-        const borders = materializeBorders(mergedBorders, hasExplicitBorders);
-        if (Object.keys(merged).length === 0 && !hasExplicitBorders) return null;
-
-        hasAnyCustomStyle = true;
-        const hasFillValue = Boolean(merged.fillColor || merged.fillGradient);
-        const explicitCellTransparent = Boolean(
-          !hasFillValue &&
-            (cellCs?.hasExplicitFill || rowCs?.hasExplicitFill || colCs?.hasExplicitFill),
-        );
-        return {
-          fillColor: merged.fillColor || null,
-          fillGradient: merged.fillGradient || null,
-          transparentFill: Boolean(merged.hasExplicitFill && !hasFillValue),
-          cellTransparentFill: explicitCellTransparent,
-          borderColor: merged.borderColor || null,
-          borders,
-          color: merged.color || merged.tsdFillColor || null,
-          fontSize: merged.fontSize || null,
-          fontName: merged.fontName || null,
-          bold: typeof merged.bold === "boolean" ? merged.bold : undefined,
-          italic: typeof merged.italic === "boolean" ? merged.italic : undefined,
-          align: merged.align || null,
-          verticalAlign: merged.verticalAlign || null,
-          padding: merged.padding || null,
-          textWrap: typeof merged.textWrap === "boolean" ? merged.textWrap : undefined,
-          tabs: Array.isArray(merged.tabs) ? merged.tabs : null,
-          defaultTabStops: Number.isFinite(merged.defaultTabStops)
-            ? Number(merged.defaultTabStops)
-            : 0,
-          decimalTab: typeof merged.decimalTab === "string" ? merged.decimalTab : null,
-        };
-      })
-    );
-
-    const richCells = visibleRowIdx.map((origR) =>
-      visibleColIdx.map((origC) => {
-        const rich = rawRichCells.get(`${origR},${origC}`);
-        if (!rich) return null;
-        return {
-          plainText: rich.plainText,
-          paragraphs: rich.paragraphs,
-          align: rich.align,
-          lineHeight: rich.lineHeight,
-          lineSpacing: rich.lineSpacing,
-          fontSize: rich.fontSize,
-          color: rich.color,
-        };
-      })
-    );
-    const hasRichCells = richCells.some((row) => row.some(Boolean));
-
-    const tableItem = {
-      id: drawableId,
-      kind: "table",
-      zIndex,
-      x: pos.x,
-      y: pos.y,
-      angle: pos.angleDeg,
-      width: geomW || colMeta.sizes.reduce((s, w) => s + w, 0),
-      height: geomH || (tableNameHeight + rowMeta.sizes.reduce((s, h) => s + h, 0)),
-      rows,
-      cellStyles: hasAnyCustomStyle ? cellStyles : undefined,
-      richCells: hasRichCells ? richCells : undefined,
-      columnWidths: colMeta.sizes,
-      rowHeights: rowMeta.sizes,
-      merges,
-      headerRows: visibleRowIdx.filter((r) => r < hdrRows).length,
-      headerColumns: visibleColIdx.filter((c) => c < hdrCols).length,
-      alternatingRows: banding.alternatingRows,
-      bandedFillColor: banding.bandedFillColor,
-      fontSize: 28,
-      inheritedOpacity,
-    };
-    if (hasTableName) {
-      tableItem.tableName = tableName;
-      tableItem.tableNameEnabled = true;
-      tableItem.tableNameHeight = tableNameHeight;
-      tableItem.tableNameBorderEnabled = modelData.tableNameBorderEnabled === true;
-      if (tableNameTextStyle && Object.keys(tableNameTextStyle).length > 0) {
-        tableItem.tableNameTextStyle = tableNameTextStyle;
-      }
-      if (tableNameShapeStyle && Object.keys(tableNameShapeStyle).length > 0) {
-        tableItem.tableNameShapeStyle = tableNameShapeStyle;
-      }
-    }
-    return tableItem;
-  }
-
-  extractor.table = {
-    extractTableHeaderMeta,
-    decodeCellId,
-    extractTableMerges,
-    extractTableBanding,
-    applyDateAndRichTextTableCells,
-    extractTableItem,
-  };
-})();
-
-;
-// src/extractor/chart_extractor.js — TSCH.ChartDrawableArchive (5021) と関連スタイル群の抽出
-
-(() => {
-  const root = globalThis.Key2Pdf ?? (globalThis.Key2Pdf = {});
-  const extractor = root._extractor ?? (root._extractor = {});
-  const { refId, toRgba, walkStyleChain } = root._shared.style;
-  const { parseFillArchive, parseStrokeArchive, buildCompactStrokeStyle } = extractor.style;
-  const { extractRichText } = extractor.text;
-
-  /**
-   * 可変長 varint を BigInt としてデコードする (TSP.Reference.identifier は uint64 のため)
-   * @param {Uint8Array} bytes
-   * @param {{ offset: number }} state
-   * @returns {bigint}
-   */
-  function decodeVarintBig(bytes, state) {
-    let val = 0n;
-    let shift = 0n;
-    while (state.offset < bytes.length && shift < 70n) {
-      const b = bytes[state.offset++];
-      val += BigInt(b & 0x7f) << shift;
-      if (!(b & 0x80)) return val;
-      shift += 7n;
-    }
-    return val;
-  }
-
-  /**
-   * protobuf wire value をスキップする
-   * @param {Uint8Array} bytes
-   * @param {{ offset: number }} st
-   * @param {number} wireType
-   */
-  function skipWireValue(bytes, st, wireType) {
-    if (wireType === 0) decodeVarintBig(bytes, st);
-    else if (wireType === 1) st.offset += 8;
-    else if (wireType === 2) st.offset += Number(decodeVarintBig(bytes, st));
-    else if (wireType === 5) st.offset += 4;
-    else throw new Error(`unsupported wireType: ${wireType}`);
-  }
-
-  /**
-   * TSP.Reference バイナリから identifier 文字列を取り出す (実スキーマ: #1 identifier uint64)
-   * @param {Uint8Array} bytes
-   * @returns {string | null}
-   */
-  function parseReferenceId(bytes) {
-    const st = { offset: 0 };
-    while (st.offset < bytes.length) {
-      const tag = decodeVarintBig(bytes, st);
-      const fieldNo = Number(tag >> 3n);
-      const wireType = Number(tag & 7n);
-      if (fieldNo === 1 && wireType === 0) return String(decodeVarintBig(bytes, st));
-      skipWireValue(bytes, st, wireType);
-    }
-    return null;
-  }
-
-  /**
-   * TSP.SparseReferenceArray バイナリを [{ index, id }] へ展開する
-   * @param {Uint8Array} bytes
-   * @returns {Array<{ index: number | null, id: string | null }>}
-   */
-  function parseSparseReferences(bytes) {
-    const result = [];
-    const st = { offset: 0 };
-    while (st.offset < bytes.length) {
-      const tag = decodeVarintBig(bytes, st);
-      const fieldNo = Number(tag >> 3n);
-      const wireType = Number(tag & 7n);
-      if (fieldNo === 2 && wireType === 2) {
-        const len = Number(decodeVarintBig(bytes, st));
-        const entry = bytes.subarray(st.offset, st.offset + len);
-        st.offset += len;
-        const es = { offset: 0 };
-        let index = 0;
-        let id = null;
-        while (es.offset < entry.length) {
-          const etag = decodeVarintBig(entry, es);
-          const ef = Number(etag >> 3n);
-          const ew = Number(etag & 7n);
-          if (ef === 1 && ew === 0) index = Number(decodeVarintBig(entry, es));
-          else if (ef === 2 && ew === 2) {
-            const elen = Number(decodeVarintBig(entry, es));
-            id = parseReferenceId(entry.subarray(es.offset, es.offset + elen));
-            es.offset += elen;
-          } else skipWireValue(entry, es, ew);
-        }
-        result.push({ index, id });
-      } else skipWireValue(bytes, st, wireType);
-    }
-    return result;
-  }
-
-  /**
-   * TSCH.RectArchive (または TSP.Point/TSP.Size) バイナリを手動デコードする
-   * @param {Uint8Array} bytes
-   * @returns {{ a: number, b: number } | null}
-   */
-  function parsePointOrSize(bytes) {
-    const st = { offset: 0 };
-    let a = NaN;
-    let b = NaN;
-    while (st.offset < bytes.length) {
-      const tag = decodeVarintBig(bytes, st);
-      const fieldNo = Number(tag >> 3n);
-      const wireType = Number(tag & 7n);
-      if ((fieldNo === 1 || fieldNo === 2) && wireType === 1 && st.offset + 8 <= bytes.length) {
-        const view = new DataView(bytes.buffer, bytes.byteOffset + st.offset, 8);
-        st.offset += 8;
-        if (fieldNo === 1) a = view.getFloat64(0, true);
-        else b = view.getFloat64(0, true);
-      } else if (
-        (fieldNo === 1 || fieldNo === 2) && wireType === 5 && st.offset + 4 <= bytes.length
-      ) {
-        const view = new DataView(bytes.buffer, bytes.byteOffset + st.offset, 4);
-        st.offset += 4;
-        if (fieldNo === 1) a = view.getFloat32(0, true);
-        else b = view.getFloat32(0, true);
-      } else skipWireValue(bytes, st, wireType);
-    }
-    if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
-    return { a, b };
-  }
-
-  /**
-   * 5021 の unknown field #10000 から length-prefixed ChartArchive ペイロードを取り出す
-   * @param {object} chartDrawableData
-   * @returns {Uint8Array | null}
-   */
-  function getChartArchivePayload(chartDrawableData) {
-    const unknownSym = Object.getOwnPropertySymbols(chartDrawableData || {}).find((s) =>
-      String(s).includes("protobuf-ts/unknown")
-    );
-    const unknownFields = unknownSym ? chartDrawableData[unknownSym] : null;
-    const f10000 = Array.isArray(unknownFields)
-      ? unknownFields.find((f) => f?.no === 10000 && f?.wireType === 2)
-      : null;
-    if (!(f10000?.data instanceof Uint8Array)) return null;
-    const st = { offset: 0 };
-    const len = Number(decodeVarintBig(f10000.data, st));
-    return f10000.data.subarray(st.offset, st.offset + len);
-  }
-
-  /**
-   * TSCH.ChartArchive バイナリ (5021 の unknown field #10000 内) を手動ウォークする
-   * @param {Uint8Array} payload
-   * @returns {object}
-   */
-  function parseChartArchive(payload) {
-    const out = {
-      chartType: null,
-      legendFrame: null,
-      chartStyleId: null,
-      chartNonStyleId: null,
-      legendStyleId: null,
-      valueAxisStyleIds: [],
-      valueAxisNonStyleIds: [],
-      categoryAxisStyleIds: [],
-      categoryAxisNonStyleIds: [],
-      seriesThemeStyleIds: [],
-      seriesPrivateStyles: [],
-      seriesNonStyles: [],
-    };
-    const st = { offset: 0 };
-    while (st.offset < payload.length) {
-      const tag = decodeVarintBig(payload, st);
-      const fieldNo = Number(tag >> 3n);
-      const wireType = Number(tag & 7n);
-      if (wireType === 0) {
-        const v = decodeVarintBig(payload, st);
-        if (fieldNo === 1) out.chartType = Number(v);
-        continue;
-      }
-      if (wireType !== 2) {
-        skipWireValue(payload, st, wireType);
-        continue;
-      }
-      const len = Number(decodeVarintBig(payload, st));
-      const sub = payload.subarray(st.offset, st.offset + len);
-      st.offset += len;
-      if (fieldNo === 3) {
-        const rs = { offset: 0 };
-        let origin = null;
-        let size = null;
-        while (rs.offset < sub.length) {
-          const rtag = decodeVarintBig(sub, rs);
-          const rf = Number(rtag >> 3n);
-          const rw = Number(rtag & 7n);
-          if (rw === 2) {
-            const rlen = Number(decodeVarintBig(sub, rs));
-            const rsub = sub.subarray(rs.offset, rs.offset + rlen);
-            rs.offset += rlen;
-            if (rf === 1) origin = parsePointOrSize(rsub);
-            else if (rf === 2) size = parsePointOrSize(rsub);
-          } else skipWireValue(sub, rs, rw);
-        }
-        if (origin && size) {
-          out.legendFrame = { x: origin.a, y: origin.b, width: size.a, height: size.b };
-        }
-      } else if ([9, 10, 11, 12, 13, 14, 15, 16, 17].includes(fieldNo)) {
-        const id = parseReferenceId(sub);
-        if (fieldNo === 9) out.chartStyleId = id;
-        else if (fieldNo === 10) out.chartNonStyleId = id;
-        else if (fieldNo === 11) out.legendStyleId = id;
-        else if (fieldNo === 13) out.valueAxisStyleIds.push(id);
-        else if (fieldNo === 14) out.valueAxisNonStyleIds.push(id);
-        else if (fieldNo === 15) out.categoryAxisStyleIds.push(id);
-        else if (fieldNo === 16) out.categoryAxisNonStyleIds.push(id);
-        else if (fieldNo === 17) out.seriesThemeStyleIds.push(id);
-      } else if (fieldNo === 18) out.seriesPrivateStyles = parseSparseReferences(sub);
-      else if (fieldNo === 19) out.seriesNonStyles = parseSparseReferences(sub);
-    }
-    return out;
-  }
-
-  /**
-   * TSCH.ChartArchive.chartType 整数コードを描画チャート種別へ写像する
-   * @param {number | null | undefined} ct
-   * @returns {string | null}
-   */
-  function mapChartTypeCode(ct) {
-    if (ct === 5 || ct === 16) return "pie";
-    if (ct === 25 || ct === 26) return "donut";
-    if (ct === 4 || ct === 8 || ct === 15 || ct === 19) return "area";
-    if (ct === 6 || ct === 7 || ct === 17 || ct === 18) return "stackedBar";
-    if (ct === 1 || ct === 2 || ct === 12 || ct === 13 || ct === 20 || ct === 21) return "bar";
-    if (ct === 3 || ct === 14) return "line";
-    return null;
-  }
-
-  /**
-   * 5021 の unknown field #10000 からパース済み ChartArchive コンテキストを1度だけ取得する
-   * @param {object} chartDrawableData
-   * @returns {object | null}
-   */
-  function parseChartContext(chartDrawableData) {
-    try {
-      const payload = getChartArchivePayload(chartDrawableData);
-      return payload ? parseChartArchive(payload) : null;
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * オブジェクト ID から TSS.StyleArchive.parent を辿りつつ指定型メッセージのデータを継承マージする
-   * @param {Map<string, object>} un
-   * @param {string | null | undefined} id
-   * @param {Set<number>} types
-   * @returns {object | null}
-   */
-  function resolveChartStyleChain(un, id, types) {
-    if (!id) return null;
-    const res = walkStyleChain(
-      un,
-      String(id),
-      (m) => Boolean(m?.data && types.has(m?.info?.type)),
-      (state, msgs) => {
-        state._found = true;
-        for (const m of msgs) {
-          for (const [k, v] of Object.entries(m.data || {})) {
-            if (v !== undefined) state[k] = v;
-          }
-        }
-      },
-      () => ({ _found: false }),
-    );
-    if (!res._found) return null;
-    delete res._found;
-    return res;
-  }
-
-  /**
-   * TSCH.ChartDrawableArchive (5021) の実スタイル情報を抽出する
-   * @param {Map<string, object>} un
-   * @param {object} chartDrawableData
-   * @param {number} width
-   * @param {number} height
-   * @param {string | null} chartType
-   * @param {{ parsed?: object | null }} [options]
-   * @returns {object}
-   */
-  function extractChartDetails(un, chartDrawableData, width, height, chartType, options = {}) {
-    const details = {};
-    const parsed = options.parsed !== undefined
-      ? options.parsed
-      : parseChartContext(chartDrawableData);
-    if (!parsed) return details;
-
-    // 凡例フレーム (ChartArchive #3 legendFrame) → 位置
-    if (parsed.legendFrame) {
-      details.legendFrame = parsed.legendFrame;
-      const w = Number(width) || 0;
-      const h = Number(height) || 0;
-      const cx = parsed.legendFrame.x + parsed.legendFrame.width / 2;
-      const cy = parsed.legendFrame.y + parsed.legendFrame.height / 2;
-      if (w > 0 && h > 0) {
-        details.legendPosition = cx >= w * 0.5
-          ? "right"
-          : cx < w * 0.25
-          ? "left"
-          : cy >= h * 0.5
-          ? "bottom"
-          : "top";
-      } else {
-        details.legendPosition = "right";
-      }
-    }
-
-    // チャートスタイル (5010/5022: 背景塗り・枠線・タイトル文字色)
-    const chartStyle = resolveChartStyleChain(un, parsed.chartStyleId, new Set([5010, 5022]));
-    if (chartStyle) {
-      if (chartStyle.tschchartinfodefaultbackgroundfill) {
-        const bg = parseFillArchive(chartStyle.tschchartinfodefaultbackgroundfill);
-        if (bg.fillColor || bg.fillGradient) {
-          details.backgroundFill = { fillColor: bg.fillColor, fillGradient: bg.fillGradient };
-        }
-      }
-      if (chartStyle.tschchartinfodefaultshowborder !== false) {
-        const bs = parseStrokeArchive(chartStyle.tschchartinfodefaultborderstroke);
-        if (bs && Number(bs.width) > 0) {
-          details.borderStroke = buildCompactStrokeStyle(bs, "#000000", bs.width);
-        }
-      }
-      if (chartStyle.tschchartinfodefaulttitlecolor) {
-        const tc = toRgba(chartStyle.tschchartinfodefaulttitlecolor);
-        if (tc) details.titleColor = tc;
-      }
-    }
-
-    // 凡例スタイル (5013/5024: 背景塗り・枠線)
-    const legendStyle = resolveChartStyleChain(un, parsed.legendStyleId, new Set([5013, 5024]));
-    if (legendStyle) {
-      if (legendStyle.tschlegendmodeldefaultfill) {
-        const lf = parseFillArchive(legendStyle.tschlegendmodeldefaultfill);
-        if (lf.fillColor || lf.fillGradient) {
-          details.legendFill = { fillColor: lf.fillColor, fillGradient: lf.fillGradient };
-        }
-      }
-      if (legendStyle.tschlegendmodeldefaultstroke) {
-        const ls = parseStrokeArchive(legendStyle.tschlegendmodeldefaultstroke);
-        if (ls && Number(ls.width) > 0) {
-          details.legendStroke = buildCompactStrokeStyle(ls, "#000000", ls.width);
-        }
-      }
-    }
-
-    // チャート非スタイル (5014/5023: title / showlegend / piestartangle / showtitle)
-    const nonStyle = resolveChartStyleChain(un, parsed.chartNonStyleId, new Set([5014, 5023]));
-    if (nonStyle) {
-      const titleStr = nonStyle.tschchartinfodefaulttitle || nonStyle.title;
-      if (typeof titleStr === "string" && titleStr) details.title = titleStr;
-      const showLegend = nonStyle.tschchartinfodefaultshowlegend ?? nonStyle.showLegend;
-      if (typeof showLegend === "boolean") details.showLegend = showLegend;
-      const showTitle = nonStyle.tschchartinfodefaultshowtitle ?? nonStyle.showTitle;
-      if (typeof showTitle === "boolean") details.showTitle = showTitle;
-      if (Number.isFinite(Number(nonStyle.tschchartinfodefaultpiestartangle))) {
-        details.pieStartAngle = Number(nonStyle.tschchartinfodefaultpiestartangle);
-      }
-    }
-
-    // drawable の title (TSD.DrawableArchive #10 → TSWP storage) もタイトル候補にする
-    const titleRefId = refId(chartDrawableData?.super?.title);
-    if (!details.title && titleRefId) {
-      const rich = extractRichText(un, titleRefId, {});
-      if (rich?.plainText) details.title = rich.plainText;
-    }
-    if (details.title && details.showTitle === undefined) {
-      details.showTitle = chartDrawableData?.super?.titleHidden !== true;
-    }
-
-    // 軸スタイル (5012/5026)
-    for (const id of parsed.valueAxisStyleIds) {
-      const sd = resolveChartStyleChain(un, id, new Set([5012, 5026]));
-      if (!sd) continue;
-      if (
-        typeof sd.tschchartaxisvalueshowaxis === "boolean" && details.showValueAxis === undefined
-      ) {
-        details.showValueAxis = sd.tschchartaxisvalueshowaxis;
-      }
-      if (
-        typeof sd.tschchartaxisvalueshowmajorgridlines === "boolean" &&
-        details.showValueMajorGridlines === undefined
-      ) {
-        details.showValueMajorGridlines = sd.tschchartaxisvalueshowmajorgridlines;
-      }
-    }
-    for (const id of parsed.categoryAxisStyleIds) {
-      const sd = resolveChartStyleChain(un, id, new Set([5012, 5026]));
-      if (sd && typeof sd.tschchartaxiscategoryshowaxis === "boolean") {
-        details.showCategoryAxis = sd.tschchartaxiscategoryshowaxis;
-        break;
-      }
-    }
-
-    // 値軸・カテゴリ軸の非スタイル (5016/5027)
-    for (const id of parsed.valueAxisNonStyleIds) {
-      const nd = resolveChartStyleChain(un, id, new Set([5016, 5027]));
-      if (!nd) continue;
-      if (Number.isFinite(nd.tschchartaxisdefaultusermin?.numberArchive)) {
-        details.valueAxisMin = Number(nd.tschchartaxisdefaultusermin.numberArchive);
-      }
-      if (Number.isFinite(nd.tschchartaxisdefaultusermax?.numberArchive)) {
-        details.valueAxisMax = Number(nd.tschchartaxisdefaultusermax.numberArchive);
-      }
-      if (typeof nd.tschchartaxisvalueshowlabels === "boolean") {
-        details.showValueAxisLabels = nd.tschchartaxisvalueshowlabels;
-      }
-      if (typeof nd.tschchartaxiscategoryshowlabels === "boolean") {
-        details.showCategoryAxisLabels = nd.tschchartaxiscategoryshowlabels;
-      }
-    }
-    for (const id of parsed.categoryAxisNonStyleIds) {
-      const nd = resolveChartStyleChain(un, id, new Set([5016, 5027]));
-      if (!nd) continue;
-      if (typeof nd.tschchartaxiscategoryshowlabels === "boolean") {
-        details.showCategoryAxisLabels = nd.tschchartaxiscategoryshowlabels;
-        break;
-      }
-    }
-
-    // シリーズ実色: seriesPrivateStyles (#18) + seriesThemeStyles (#17) → 5011 fill
-    const styleEntries = [...parsed.seriesPrivateStyles];
-    parsed.seriesThemeStyleIds.forEach((id, idx) => {
-      if (id && !styleEntries.some((e) => e.index === idx)) styleEntries.push({ index: idx, id });
-    });
-    const seriesColors = [];
-    for (const e of styleEntries) {
-      if (e?.id == null || e?.index == null) continue;
-      const sd = resolveChartStyleChain(un, e.id, new Set([5011, 5028]));
-      if (!sd) continue;
-      let fill = null;
-      if (chartType === "area") fill = sd.tschchartseriesareafill;
-      else if (chartType === "pie" || chartType === "donut") fill = sd.tschchartseriespiefill;
-      else if (chartType === "bar" || chartType === "stackedBar") {
-        fill = sd.tschchartseriesbarfill || sd.tschchartseriescolumnfill;
-      }
-      fill = fill || sd.tschchartseriesdefaultfill || sd.fill || null;
-      let color = fill ? parseFillArchive(fill).fillColor : null;
-      if (!color && chartType === "line" && sd.tschchartserieslinestroke?.color) {
-        color = toRgba(sd.tschchartserieslinestroke.color);
-      }
-      if (color) seriesColors[e.index] = color;
-    }
-    if (seriesColors.some(Boolean)) details.seriesColors = seriesColors;
-
-    // データラベル: seriesNonStyles (#19) → 5015 の showvaluelabels 系フィールド
-    const labelFieldByType = {
-      bar: "tschchartseriesbarshowvaluelabels",
-      stackedBar: "tschchartseriesbarshowvaluelabels",
-      line: "tschchartserieslineshowvaluelabels",
-      area: "tschchartseriesareashowvaluelabels",
-      pie: "tschchartseriespieshowvaluelabels",
-      donut: "tschchartseriespieshowvaluelabels",
-    };
-    const labelField = labelFieldByType[chartType] || "tschchartseriesdefaultshowvaluelabels";
-    for (const e of parsed.seriesNonStyles) {
-      if (e?.id == null) continue;
-      const nd = resolveChartStyleChain(un, e.id, new Set([5015, 5029]));
-      if (!nd) continue;
-      const flag = nd[labelField] ?? nd.tschchartseriesdefaultshowvaluelabels;
-      if (flag === true) {
-        details.showValueLabels = true;
-        break;
-      }
-    }
-    return details;
-  }
-
-  extractor.chart = {
-    decodeVarintBig,
-    skipWireValue,
-    parseReferenceId,
-    parseSparseReferences,
-    parsePointOrSize,
-    getChartArchivePayload,
-    parseChartArchive,
-    mapChartTypeCode,
-    parseChartContext,
-    resolveChartStyleChain,
-    extractChartDetails,
-  };
-})();
-
-;
-// src/rich_keynote_extractor.js — Keynote (.key / .iwa) からグループ・接続線・スタイル・文字ランを含むリッチシーンを抽出
-
-(() => {
-  const root = globalThis.Key2Pdf ?? (globalThis.Key2Pdf = {});
-
-  const DEFAULT_SCENE_WIDTH = 1920;
-  const DEFAULT_SCENE_HEIGHT = 1080;
-  const KNOWN_DRAWABLE_TYPES = new Set([7, 12, 2011, 3004, 3005, 3007, 3008, 3009, 5021, 6000]);
-
-  const { applyParentTransform } = root._shared.geometry;
-  const {
-    refId,
-    getGeometry,
-    getPathSource,
-    getStorageId,
-    getObjectStyleId,
-  } = root._shared.style;
-  const { resolveShapeStyle, resolveSlideStyle, parseLineEnd } = root._extractor.style;
-  const { extractPathElements } = root._extractor.path;
-  const { extractRichText } = root._extractor.text;
-  const { extractTableItem } = root._extractor.table;
-  const { parseChartContext, mapChartTypeCode, extractChartDetails } = root._extractor.chart;
-
-  function pickNaturalSize(pathsource, type, data) {
-    return pathsource?.bezierPathSource?.naturalSize ||
-      pathsource?.connectionLinePathSource?.super?.naturalSize ||
-      pathsource?.editableBezierPathSource?.naturalSize ||
-      pathsource?.calloutPathSource?.naturalSize ||
-      pathsource?.scalarPathSource?.naturalSize ||
-      pathsource?.pointPathSource?.naturalSize ||
-      ((type === 3005 || type === 3007) ? (data.naturalSize || data.originalSize) : undefined);
-  }
-
-  function applyDirectLineEndOverrides(shapeStyle, data) {
-    const directHead = data?.headLineEnd || data?.super?.headLineEnd ||
-      data?.super?.super?.headLineEnd;
-    if (directHead && typeof directHead === "object") {
-      shapeStyle.headLineEnd = parseLineEnd(directHead);
-    }
-    const directTail = data?.tailLineEnd || data?.super?.tailLineEnd ||
-      data?.super?.super?.tailLineEnd;
-    if (directTail && typeof directTail === "object") {
-      shapeStyle.tailLineEnd = parseLineEnd(directTail);
-    }
-  }
-
-  function extractDrawableHyperlink(data) {
-    let cur = data;
-    for (let depth = 0; depth < 6 && cur && typeof cur === "object"; depth++) {
-      if (typeof cur.hyperlinkUrl === "string") {
-        const trimmed = cur.hyperlinkUrl.trim();
-        if (trimmed) return trimmed;
-      }
-      cur = cur.super;
-    }
-    return null;
-  }
-
-  function buildMediaStyle(shapeStyle) {
-    const hasMediaDecoration = shapeStyle.strokeWidth > 0 ||
-      Boolean(shapeStyle.frame?.frameName) ||
-      Boolean(shapeStyle.patternedStroke?.patternName) ||
-      Boolean(shapeStyle.shadow) ||
-      Boolean(shapeStyle.reflection);
-    if (!hasMediaDecoration) return null;
-    const out = {
-      strokeColor: shapeStyle.strokeColor || null,
-      strokeWidth: shapeStyle.strokeWidth || 0,
-      strokeCap: shapeStyle.strokeCap || null,
-      strokeJoin: shapeStyle.strokeJoin || null,
-      miterLimit: shapeStyle.miterLimit || null,
-      dashPattern: shapeStyle.dashPattern || null,
-      smartStroke: shapeStyle.smartStroke || null,
-      shadow: shapeStyle.shadow || null,
-      reflection: shapeStyle.reflection || null,
-    };
-    if (shapeStyle.frame?.frameName) out.frame = shapeStyle.frame;
-    if (shapeStyle.patternedStroke?.patternName) out.patternedStroke = shapeStyle.patternedStroke;
-    return out;
-  }
-
-  class RichKeynoteExtractor {
-    /**
-     * .key ファイルバイト列からリッチ描画用シーンを構築する
-     * @param {ArrayBuffer | Uint8Array} inputBytes
-     * @returns {Promise<{ scenes: Array<object>, decodedMessages: number, skippedFrames: number }>}
-     */
-    static async extractDocument(inputBytes) {
-      const parser = globalThis.ManabaExtIworkParser || root.__rawIworkParser;
-      if (!parser?.__decodeRaw) {
-        throw new Error("iwork_parser_raw_bridge_unavailable");
-      }
-
-      const buffer = inputBytes instanceof Uint8Array
-        ? inputBytes.buffer.slice(
-          inputBytes.byteOffset,
-          inputBytes.byteOffset + inputBytes.byteLength,
-        )
-        : inputBytes;
-
-      const decoded = await parser.__decodeRaw(buffer);
-      const { zip, limits, objects: un, decodedMessages, skippedFrames, helpers } = decoded;
-
-      const docMsg = [...un.values()]
-        .flatMap((entry) => entry.messages || [])
-        .find((m) => m?.info?.type === 2)?.data;
-
-      const slideNodeIds = [];
-      const visitedNodes = new Set();
-      const collectSlideNodes = (nodeId) => {
-        if (!nodeId || visitedNodes.has(nodeId)) return;
-        visitedNodes.add(nodeId);
-        const nodeMsg = (un.get(nodeId)?.messages || []).find((m) => m?.info?.type === 4)?.data;
-        if (!nodeMsg) return;
-        if (refId(nodeMsg.slide) && nodeMsg.isHidden !== true) slideNodeIds.push(nodeId);
-        for (const childRef of nodeMsg.children || []) {
-          collectSlideNodes(refId(childRef));
-        }
-      };
-
-      for (const sRef of docMsg?.slideTree?.slides || []) {
-        collectSlideNodes(refId(sRef));
-      }
-      collectSlideNodes(refId(docMsg?.slideTree?.rootSlideNode));
-
-      const sceneW = Math.max(320, Number(docMsg?.size?.width) || DEFAULT_SCENE_WIDTH);
-      const sceneH = Math.max(240, Number(docMsg?.size?.height) || DEFAULT_SCENE_HEIGHT);
-      const dataFiles = Object.keys(zip.files).filter((f) => /(?:^|\/)data\//i.test(f));
-
-      const mediaCache = new Map();
-      const loadMediaById = async (mediaId) => {
-        if (!mediaId) return null;
-        if (mediaCache.has(mediaId)) return mediaCache.get(mediaId);
-        const mediaPath = helpers.findDataFile(dataFiles, mediaId);
-        let loaded = null;
-        if (mediaPath) {
-          const fileObj = zip.file(mediaPath);
-          if (fileObj) {
-            const bytes = await helpers.readZipBytes(fileObj, mediaPath, limits);
-            const mimeType = helpers.detectMime(mediaPath);
-            loaded = { bytes, mimeType };
-          }
-        }
-        mediaCache.set(mediaId, loaded);
-        return loaded;
-      };
-
-      const scenes = [];
-      for (const [slideIdx, nodeId] of slideNodeIds.entries()) {
-        const nodeData = (un.get(nodeId)?.messages || []).find((m) => m?.info?.type === 4)?.data;
-        const slideId = refId(nodeData?.slide);
-        const slideData = slideId
-          ? (un.get(slideId)?.messages || []).find((m) => m?.info?.type === 5)?.data
-          : null;
-        if (!slideData) continue;
-
-        const masterId = refId(slideData.templateSlide) || refId(slideData.master);
-        const masterData = masterId
-          ? (un.get(masterId)?.messages || []).find((m) =>
-            m?.info?.type === 5 || m?.info?.type === 6
-          )?.data
-          : null;
-        const slideStyleId = refId(slideData.style) || refId(masterData?.style);
-        const background = resolveSlideStyle(un, slideStyleId);
-        if (background.fillImage?.mediaId) {
-          const bgMedia = await loadMediaById(background.fillImage.mediaId);
-          background.fillImage = bgMedia ? { ...background.fillImage, ...bgMedia } : null;
-        }
-
-        const items = [];
-        const itemBoundsById = new Map();
-        const zState = { value: 0 };
-
-        const masterNumPhId = refId(masterData?.slideNumberPlaceholder);
-        const masterPlaceholderIds = new Set(
-          [
-            refId(masterData?.titlePlaceholder),
-            refId(masterData?.bodyPlaceholder),
-            refId(masterData?.objectPlaceholder),
-            masterNumPhId,
-          ].filter(Boolean),
-        );
-        const slideNumPhId = refId(slideData.slideNumberPlaceholder);
-        const masterNumPhEntry = masterNumPhId ? un.get(masterNumPhId) : null;
-        const masterNumPhData = masterNumPhEntry
-          ? ((masterNumPhEntry.messages || []).find((m) =>
-            m?.info?.type === 7 || m?.info?.type === 12
-          )?.data || null)
-          : null;
-        const walkedDrawableIds = new Set();
-
-        const isPlaceholderHidden = (drawableId, type, data) => {
-          if (type !== 7 && type !== 12) return false;
-          const kind = Number(data?.kind || 0);
-          if (kind === 1 || (slideNumPhId && drawableId === slideNumPhId)) {
-            if (nodeData?.isSlideNumberVisible === false) return true;
-            if (docMsg?.slideNumbersVisible === false) return true;
-            if (background.slideNumberPlaceholderVisibility === false) return true;
-          }
-          if (kind === 2 && background.titlePlaceholderVisibility === false) return true;
-          if (kind === 3 && background.bodyPlaceholderVisibility === false) return true;
-          if (kind === 4 && background.objectPlaceholderVisibility === false) return true;
-          return false;
-        };
-
-        const walkDrawable = async (drawableId, parentTransform) => {
-          if (!drawableId) return;
-          walkedDrawableIds.add(drawableId);
-          const objEntry = un.get(drawableId);
-          const primary = (objEntry?.messages || []).find((m) =>
-            KNOWN_DRAWABLE_TYPES.has(m?.info?.type)
-          ) || objEntry?.messages?.[0];
-          if (!primary) return;
-
-          const type = primary.info?.type;
-          const data = primary.data || {};
-          if (isPlaceholderHidden(drawableId, type, data)) return;
-
-          const isSlideNumPh = (type === 7 || type === 12) &&
-            (Number(data?.kind || 0) === 1 ||
-              Boolean(slideNumPhId && drawableId === slideNumPhId) ||
-              Boolean(masterNumPhId && drawableId === masterNumPhId));
-          const geom = getGeometry(data) ||
-            (isSlideNumPh && masterNumPhData ? getGeometry(masterNumPhData) : undefined);
-          const rawX = Number(geom?.position?.x || 0);
-          const rawY = Number(geom?.position?.y || 0);
-          const rawAngle = Number(geom?.angle || 0);
-          const geomW = Number(geom?.size?.width || 0);
-          const geomH = Number(geom?.size?.height || 0);
-          const pathsource = getPathSource(data) ||
-            (isSlideNumPh && masterNumPhData ? getPathSource(masterNumPhData) : undefined);
-          const natSize = pickNaturalSize(pathsource, type, data) ||
-            (isSlideNumPh && masterNumPhData
-              ? pickNaturalSize(pathsource, type, masterNumPhData)
-              : undefined);
-          const natW = Number(natSize?.width || 0);
-          const natH = Number(natSize?.height || 0);
-
-          const isTextBox = Boolean(data.isTextBox) || type === 7 || type === 12;
-          const hyperlinkUrl = extractDrawableHyperlink(data) || parentTransform?.hyperlinkUrl ||
-            null;
-          const styleObjId = getObjectStyleId(objEntry, data) ||
-            (isSlideNumPh && masterNumPhEntry
-              ? getObjectStyleId(masterNumPhEntry, masterNumPhData)
-              : undefined);
-          const shapeStyle = resolveShapeStyle(un, styleObjId);
-          applyDirectLineEndOverrides(shapeStyle, data);
-          if (Number.isFinite(data?.strokePatternOffsetDistance)) {
-            shapeStyle.dashOffset = Number(data.strokePatternOffsetDistance);
-          }
-
-          const inheritedOpacity = Math.min(
-            1,
-            Math.max(0, Number(parentTransform?.opacity ?? 1)),
-          );
-          const ownOpacity = Number.isFinite(shapeStyle.opacity)
-            ? Math.min(1, Math.max(0, Number(shapeStyle.opacity)))
-            : 1;
-          if (shapeStyle.fillImage?.mediaId) {
-            const fillMedia = await loadMediaById(shapeStyle.fillImage.mediaId);
-            shapeStyle.fillImage = fillMedia ? { ...shapeStyle.fillImage, ...fillMedia } : null;
-          }
-
-          const lineEps = 1e-4;
-          const hasExplicitZeroLine = !isTextBox && geom?.size &&
-            ((geomW > lineEps && Math.abs(geomH) <= lineEps) ||
-              (Math.abs(geomW) <= lineEps && geomH > lineEps));
-          const resolvedW = hasExplicitZeroLine && Math.abs(geomW) <= lineEps
-            ? 0
-            : geomW > 0
-            ? geomW
-            : natW > 0
-            ? natW
-            : sceneW;
-          const resolvedH = hasExplicitZeroLine && Math.abs(geomH) <= lineEps
-            ? 0
-            : geomH > 0
-            ? geomH
-            : natH > 0
-            ? natH
-            : 48;
-
-          const pos = applyParentTransform(
-            rawX,
-            rawY,
-            rawAngle,
-            geomW || natW,
-            geomH || natH,
-            parentTransform,
-          );
-
-          // 3008: TSD.GroupArchive (グループを再帰展開し不透明度・座標・回転角を伝播)
-          if (type === 3008) {
-            const hasGroupLinkBox = Boolean(hyperlinkUrl) && geomW > 1e-4 && geomH > 1e-4;
-            if (hasGroupLinkBox) {
-              items.push({
-                id: `link-${drawableId}`,
-                kind: "link",
-                zIndex: zState.value++,
-                x: pos.x,
-                y: pos.y,
-                width: resolvedW,
-                height: resolvedH,
-                angle: pos.angleDeg,
-                hyperlinkUrl,
-              });
-            }
-            const nextTransform = {
-              offsetX: pos.x,
-              offsetY: pos.y,
-              width: geomW,
-              height: geomH,
-              angleDeg: pos.angleDeg,
-              opacity: inheritedOpacity * ownOpacity,
-              hyperlinkUrl: hasGroupLinkBox ? null : hyperlinkUrl,
-            };
-            for (const childRef of data.children || []) {
-              await walkDrawable(refId(childRef), nextTransform);
-            }
-            return;
-          }
-
-          itemBoundsById.set(drawableId, {
-            x: pos.x,
-            y: pos.y,
-            width: resolvedW,
-            height: resolvedH,
-            angle: pos.angleDeg,
-          });
-
-          // 3005: ImageArchive / 3007: MovieArchive
-          if (type === 3005 || type === 3007) {
-            const mediaId = type === 3007
-              ? (data.audioOnly
-                ? (refId(data.audioOnlyImageData) || refId(data.databaseAudioOnlyImageData) ||
-                  refId(data.posterImageData) || refId(data.databasePosterImageData))
-                : (refId(data.posterImageData) || refId(data.databasePosterImageData) ||
-                  refId(data.audioOnlyImageData) || refId(data.databaseAudioOnlyImageData)))
-              : (refId(data.adjustedImageData) || refId(data.enhancedImageData) ||
-                refId(data.data) || refId(data.databaseData));
-            const media = await loadMediaById(mediaId);
-            let thumbnailMedia = null;
-            if (type === 3005) {
-              const thumbId = refId(data.thumbnailAdjustedImageData) ||
-                refId(data.thumbnailData) || refId(data.databaseThumbnailData);
-              if (thumbId) thumbnailMedia = await loadMediaById(thumbId);
-            }
-            let maskRect = null;
-            let maskPath = null;
-            let maskAngle = 0;
-            let instantAlphaPath = null;
-            if (type === 3005) {
-              const maskId = refId(data.mask);
-              if (maskId) {
-                const maskMsg = (un.get(maskId)?.messages || []).find((m) => m?.info?.type === 3006)
-                  ?.data;
-                const maskGeom = getGeometry(maskMsg);
-                maskAngle = Number(maskGeom?.angle || 0);
-                if (maskGeom?.size?.width > 0 && maskGeom?.size?.height > 0) {
-                  maskRect = {
-                    x: Number(maskGeom.position?.x || 0),
-                    y: Number(maskGeom.position?.y || 0),
-                    width: Number(maskGeom.size.width),
-                    height: Number(maskGeom.size.height),
-                  };
-                }
-                const mp = maskMsg?.pathsource || getPathSource(maskMsg);
-                if (mp) {
-                  const mw = maskRect?.width || resolvedW;
-                  const mh = maskRect?.height || resolvedH;
-                  maskPath = extractPathElements(mp, mw, mh);
-                }
-              }
-              if (data.instantAlphaPath?.elements?.length) {
-                const iaNatW = Number(data.naturalSize?.width || resolvedW) || resolvedW;
-                const iaNatH = Number(data.naturalSize?.height || resolvedH) || resolvedH;
-                instantAlphaPath = {
-                  isConnection: false,
-                  elements: data.instantAlphaPath.elements.map((el) => ({
-                    type: Number(el.type),
-                    points: (el.points || []).map((pt) => ({
-                      x: Number(pt.x || 0),
-                      y: Number(pt.y || 0),
-                    })),
-                  })),
-                  naturalWidth: iaNatW,
-                  naturalHeight: iaNatH,
-                  targetWidth: resolvedW,
-                  targetHeight: resolvedH,
-                  horizontalFlip: false,
-                  verticalFlip: false,
-                };
-              }
-            }
-            const thumbnailBytes = thumbnailMedia?.bytes || null;
-            const thumbnailMimeType = thumbnailMedia?.mimeType || "image/png";
-            items.push({
-              id: drawableId,
-              kind: "image",
-              zIndex: zState.value++,
-              x: pos.x,
-              y: pos.y,
-              width: resolvedW,
-              height: resolvedH,
-              angle: pos.angleDeg,
-              opacity: Number.isFinite(shapeStyle.opacity) ? shapeStyle.opacity : 1,
-              inheritedOpacity,
-              mediaStyle: buildMediaStyle(shapeStyle),
-              maskRect,
-              maskPath,
-              maskAngle,
-              instantAlphaPath,
-              bytes: media?.bytes || null,
-              mimeType: media?.mimeType || "image/png",
-              thumbnailBytes,
-              thumbnailMimeType,
-              fallbackBytes: thumbnailBytes,
-              fallbackMimeType: thumbnailMimeType,
-              hyperlinkUrl,
-            });
-            return;
-          }
-
-          // 5021: Chart
-          if (type === 5021) {
-            const chart = helpers.parseChart(data);
-            if (chart) {
-              const chartCtx = parseChartContext(data);
-              const detailedType = mapChartTypeCode(chartCtx?.chartType);
-              const baseChart = detailedType ? { ...chart, type: detailedType } : chart;
-              const details = extractChartDetails(un, data, resolvedW, resolvedH, baseChart.type, {
-                parsed: chartCtx,
-              });
-              const { seriesColors, ...chartExtra } = details;
-              if (Array.isArray(seriesColors) && seriesColors.some(Boolean)) {
-                baseChart.series = baseChart.series.map((s, i) =>
-                  seriesColors[i] ? { ...s, color: seriesColors[i] } : s
-                );
-              }
-              items.push({
-                id: drawableId,
-                kind: "chart",
-                zIndex: zState.value++,
-                x: pos.x,
-                y: pos.y,
-                width: resolvedW,
-                height: resolvedH,
-                angle: pos.angleDeg,
-                inheritedOpacity,
-                chart: { ...baseChart, ...chartExtra },
-                hyperlinkUrl,
-              });
-            }
-            return;
-          }
-
-          // 6000: Table
-          if (type === 6000) {
-            const tableItem = extractTableItem(
-              un,
-              helpers,
-              drawableId,
-              data,
-              geom,
-              pos,
-              inheritedOpacity,
-              zState.value,
-            );
-            if (tableItem) {
-              if (hyperlinkUrl) tableItem.hyperlinkUrl = hyperlinkUrl;
-              zState.value++;
-              items.push(tableItem);
-            }
-            return;
-          }
-
-          // 3009: ConnectionLineArchive
-          if (type === 3009) {
-            const pathInfo = extractPathElements(pathsource, resolvedW, resolvedH);
-            if (pathInfo) {
-              items.push({
-                id: drawableId,
-                kind: "connection",
-                zIndex: zState.value++,
-                x: pos.x,
-                y: pos.y,
-                width: resolvedW,
-                height: resolvedH,
-                angle: pos.angleDeg,
-                connectedFromId: refId(data.connectedFrom),
-                connectedToId: refId(data.connectedTo),
-                pathInfo,
-                shapeStyle,
-                inheritedOpacity,
-                hyperlinkUrl,
-              });
-            }
-            return;
-          }
-
-          // 2011 / 3004 / 7 / 12: Shape / TextBox / Placeholder
-          const storageId = getStorageId(data) ||
-            (isSlideNumPh && masterNumPhData ? getStorageId(masterNumPhData) : undefined);
-          const defaultParaStyleId = shapeStyle?.paragraphStyle || undefined;
-
-          const richText = extractRichText(un, storageId, {
-            slideNumber: slideIdx + 1,
-            isPlaceholder: type === 7 || type === 12,
-            isSlideNumberPlaceholder: isSlideNumPh,
-            defaultFontSize: data.kind === 2 ? 48 : data.kind === 3 ? 28 : 24,
-            defaultBold: data.kind === 2,
-            defaultParaStyleId,
-          });
-          const effectiveVerticalAlign = richText?.layoutStyle?.verticalAlign ||
-            shapeStyle.verticalAlign;
-          const effectivePadding = richText?.layoutStyle?.padding || shapeStyle.padding;
-
-          const hasVisibleShape = Boolean(shapeStyle.fillColor) ||
-            Boolean(shapeStyle.fillGradient) ||
-            Boolean(shapeStyle.fillImage?.bytes) ||
-            Boolean(shapeStyle.shadow) ||
-            Boolean(shapeStyle.frame?.frameName) ||
-            Boolean(shapeStyle.patternedStroke?.patternName) ||
-            shapeStyle.strokeWidth > 0 ||
-            Boolean(shapeStyle.headLineEnd) ||
-            Boolean(shapeStyle.tailLineEnd);
-
-          const pathInfo = hasVisibleShape
-            ? extractPathElements(pathsource, resolvedW, resolvedH)
-            : null;
-
-          let resolvedX = pos.x;
-          let resolvedY = pos.y;
-          if (richText) {
-            if (geomW === 0 && natW > 0) {
-              if (richText.align === "center") resolvedX = pos.x - natW / 2;
-              else if (richText.align === "right") resolvedX = pos.x - natW;
-            }
-            if (geomH === 0 && natH > 0) {
-              if (effectiveVerticalAlign === "middle") resolvedY = pos.y - natH / 2;
-              else if (effectiveVerticalAlign === "bottom") resolvedY = pos.y - natH;
-            }
-            itemBoundsById.set(drawableId, {
-              x: resolvedX,
-              y: resolvedY,
-              width: resolvedW,
-              height: resolvedH,
-              angle: pos.angleDeg,
-            });
-          }
-
-          const hasExplicitBox = geomW > 1e-4 && geomH > 1e-4;
-          const isAutoSizedShapeText = Boolean(richText) &&
-            (geomW <= 1e-4 || geomH <= 1e-4) &&
-            !hasExplicitZeroLine;
-
-          const emittedShape = hasVisibleShape && !isAutoSizedShapeText;
-          if (emittedShape) {
-            items.push({
-              id: drawableId,
-              kind: "shape",
-              zIndex: zState.value++,
-              x: resolvedX,
-              y: resolvedY,
-              width: resolvedW,
-              height: resolvedH,
-              angle: pos.angleDeg,
-              shapeStyle,
-              pathInfo,
-              isLine: hasExplicitZeroLine,
-              inheritedOpacity,
-              hyperlinkUrl,
-            });
-          }
-
-          if (richText) {
-            const { layoutStyle: layoutSt, ...richTextFields } = richText;
-            const columns = layoutSt?.columns !== undefined
-              ? layoutSt.columns
-              : (shapeStyle.columns ?? null);
-            const shrinkToFit = layoutSt?.shrinkToFit ?? Boolean(shapeStyle.shrinkToFit);
-            items.push({
-              id: `text-${drawableId}`,
-              kind: "text",
-              zIndex: zState.value++,
-              x: pos.x,
-              y: pos.y,
-              resolvedX,
-              resolvedY,
-              width: resolvedW,
-              height: resolvedH,
-              geomWidth: geomW,
-              geomHeight: geomH,
-              hasExplicitBox,
-              naturalWidth: natW,
-              naturalHeight: natH,
-              angle: pos.angleDeg,
-              opacity: ownOpacity,
-              inheritedOpacity,
-              padding: effectivePadding,
-              verticalAlign: effectiveVerticalAlign,
-              shrinkToFit,
-              columns,
-              columnContinuous: Boolean(layoutSt?.continuous),
-              boxShapeStyle: isAutoSizedShapeText && hasVisibleShape ? shapeStyle : null,
-              shapeFillColor: shapeStyle.fillColor || null,
-              shapeFillGradient: shapeStyle.fillGradient || null,
-              hyperlinkUrl: emittedShape ? null : hyperlinkUrl,
-              ...richTextFields,
-            });
-          } else if (!emittedShape && hyperlinkUrl && resolvedW > 0 && resolvedH > 0) {
-            items.push({
-              id: `link-${drawableId}`,
-              kind: "link",
-              zIndex: zState.value++,
-              x: resolvedX,
-              y: resolvedY,
-              width: resolvedW,
-              height: resolvedH,
-              angle: pos.angleDeg,
-              hyperlinkUrl,
-            });
-          }
-        };
-
-        const rootTransform = { offsetX: 0, offsetY: 0, angleDeg: 0, opacity: 1 };
-        const masterDrawableSet = new Set();
-        if (masterData) {
-          for (const dRef of masterData.drawablesZOrder || masterData.ownedDrawables || []) {
-            const dId = refId(dRef);
-            if (!dId) continue;
-            masterDrawableSet.add(dId);
-            if (masterPlaceholderIds.has(dId)) continue;
-            await walkDrawable(dId, rootTransform);
-          }
-        }
-        for (const dRef of slideData.drawablesZOrder || slideData.ownedDrawables || []) {
-          await walkDrawable(refId(dRef), rootTransform);
-        }
-        if (slideNumPhId && !walkedDrawableIds.has(slideNumPhId)) {
-          await walkDrawable(slideNumPhId, rootTransform);
-        } else if (
-          !slideNumPhId &&
-          masterNumPhId &&
-          !walkedDrawableIds.has(masterNumPhId) &&
-          (nodeData?.isSlideNumberVisible === true || masterDrawableSet.has(masterNumPhId))
-        ) {
-          await walkDrawable(masterNumPhId, rootTransform);
-        }
-
-        // 接続線へ接続先ボックスの座標を紐づける
-        for (const item of items) {
-          if (item.kind === "connection") {
-            item.fromBounds = item.connectedFromId
-              ? itemBoundsById.get(item.connectedFromId) || null
-              : null;
-            item.toBounds = item.connectedToId
-              ? itemBoundsById.get(item.connectedToId) || null
-              : null;
-          }
-        }
-
-        const noteId = refId(slideData.note);
-        const noteData = noteId
-          ? (un.get(noteId)?.messages || []).find((m) => m?.info?.type === 15)?.data
-          : null;
-        const noteRich = extractRichText(un, refId(noteData?.containedStorage), {});
-        const notes = noteRich?.plainText ? [noteRich.plainText] : [];
-
-        scenes.push({
-          id: `slide-${slideIdx + 1}`,
-          slideNumber: slideIdx + 1,
-          width: sceneW,
-          height: sceneH,
-          background,
-          items,
-          notes,
-        });
-      }
-
-      return { scenes, decodedMessages, skippedFrames };
-    }
-  }
-
-  root.RichKeynoteExtractor = RichKeynoteExtractor;
-})();
-
-;
-// src/renderer/box_context.js — 共通ボックスモデル (不透明度/回転/反転/クリップ)・塗りと線スタイル・反射ペイント
-
-(() => {
-  const root = globalThis.Key2Pdf ?? (globalThis.Key2Pdf = {});
-  const renderer = root._renderer ?? (root._renderer = {});
-  const { effectiveOpacity, toCanvasRadians } = root._shared.geometry;
-
-  /**
-   * 描画要素の共通座標変換・不透明度・クリップフレームを適用し、完了時に復元する
-   * @param {object} ctx
-   * @param {{
-   *   x?: number,
-   *   y?: number,
-   *   width?: number,
-   *   height?: number,
-   *   angle?: number,
-   *   ownOpacity?: number,
-   *   inheritedOpacity?: number,
-   *   flipX?: boolean,
-   *   flipY?: boolean,
-   *   clipRect?: { x: number, y: number, width: number, height: number } | null,
-   *   pivotX?: number,
-   *   pivotY?: number,
-   * }} opts
-   * @param {(frame: { opacity: number, angleDeg: number, cx: number, cy: number, lineTransform: { angleDeg: number, cx: number, cy: number } | null }) => unknown} fn
-   */
+  // src/renderer/box_context.ts
   function withBoxFrame(ctx, opts, fn) {
     const x = Number(opts?.x) || 0;
     const y = Number(opts?.y) || 0;
     const width = Number(opts?.width) || 0;
     const height = Number(opts?.height) || 0;
     const angleDeg = Number(opts?.angle) || 0;
-    const cx = opts?.pivotX ?? (x + width / 2);
-    const cy = opts?.pivotY ?? (y + height / 2);
+    const cx = opts?.pivotX ?? x + width / 2;
+    const cy = opts?.pivotY ?? y + height / 2;
     const opacity = effectiveOpacity(opts?.ownOpacity ?? 1, opts?.inheritedOpacity ?? 1);
     const lineTransform = angleDeg ? { angleDeg, cx, cy } : null;
     const prevAlpha = ctx.globalAlpha;
-
     ctx.save();
     if (opacity < 1) {
       ctx.globalAlpha = opacity;
@@ -5626,46 +800,36 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       ctx.restore();
     }
   }
-
   function multiplyColorAlpha(color, factor) {
-    if (!Number.isFinite(factor) || factor >= 1) return color;
-    const m = String(color || "").match(
-      /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i,
-    );
-    if (!m) return color;
+    if (!Number.isFinite(factor) || factor >= 1)
+      return color;
+    const m = String(color || "").match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+    if (!m)
+      return color;
     const a = (m[4] !== undefined ? Number(m[4]) : 1) * Math.max(0, factor);
     return `rgba(${m[1]}, ${m[2]}, ${m[3]}, ${Number(a.toFixed(3))})`;
   }
-
   function applyCanvasShadow(ctx, shadow) {
-    if (!shadow || shadow.type === "contact" || shadow.type === "curved") return;
-    const rad = (-(Number(shadow.angle) || 0) * Math.PI) / 180;
+    if (!shadow || shadow.type === "contact" || shadow.type === "curved")
+      return;
+    const rad = -(Number(shadow.angle) || 0) * Math.PI / 180;
     const off = Number(shadow.offset) || 0;
     ctx.shadowColor = shadow.color || "rgba(0, 0, 0, 0.35)";
     ctx.shadowBlur = Math.max(0, Number(shadow.radius) || 0);
     ctx.shadowOffsetX = Math.cos(rad) * off;
     ctx.shadowOffsetY = Math.sin(rad) * off;
   }
-
   function clearCanvasShadow(ctx) {
     ctx.shadowColor = "transparent";
     ctx.shadowBlur = 0;
     ctx.shadowOffsetX = 0;
     ctx.shadowOffsetY = 0;
   }
-
-  /**
-   * ContactShadow (type === "contact") および CurvedShadow (type === "curved") をボックス下端に描画する
-   * @param {object} ctx
-   * @param {object | null | undefined} shadow
-   * @param {number} rx
-   * @param {number} ry
-   * @param {number} absW
-   * @param {number} absH
-   */
   function drawBoxShadowUnderlay(ctx, shadow, rx, ry, absW, absH) {
-    if (!shadow || (shadow.type !== "contact" && shadow.type !== "curved")) return;
-    if (absW <= 0 || absH <= 0) return;
+    if (!shadow || shadow.type !== "contact" && shadow.type !== "curved")
+      return;
+    if (absW <= 0 || absH <= 0)
+      return;
     ctx.save();
     ctx.fillStyle = shadow.color || "rgba(0, 0, 0, 0.35)";
     if (Number(shadow.radius) > 0) {
@@ -5675,12 +839,8 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     ctx.beginPath();
     if (shadow.type === "contact") {
       const cHeight = Number(shadow.contactHeight);
-      const ellH = Number.isFinite(cHeight) && cHeight > 0
-        ? (cHeight <= 2 ? Math.max(4, Math.min(absH * 0.25, 24) * cHeight) : cHeight)
-        : Math.max(6, Math.min(absH * 0.15, 16));
-      const cOff = Number.isFinite(shadow.contactOffset)
-        ? Number(shadow.contactOffset)
-        : Number(shadow.offset ?? 6);
+      const ellH = Number.isFinite(cHeight) && cHeight > 0 ? cHeight <= 2 ? Math.max(4, Math.min(absH * 0.25, 24) * cHeight) : cHeight : Math.max(6, Math.min(absH * 0.15, 16));
+      const cOff = Number.isFinite(shadow.contactOffset) ? Number(shadow.contactOffset) : Number(shadow.offset ?? 6);
       const cx = rx + absW / 2;
       const cy = ry + absH + cOff;
       const rxEll = Math.max(4, absW * 0.45);
@@ -5704,31 +864,16 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       const midDrop = Math.max(1, baseOff * 0.4 - curveVal * 6);
       ctx.moveTo(rx + 4, ry + absH);
       ctx.quadraticCurveTo(rx + absW / 2, ry + absH + midDrop, rx + absW - 4, ry + absH);
-      ctx.quadraticCurveTo(
-        rx + absW / 2,
-        ry + absH + endDrop,
-        rx + 4,
-        ry + absH,
-      );
+      ctx.quadraticCurveTo(rx + absW / 2, ry + absH + endDrop, rx + 4, ry + absH);
       ctx.closePath();
     }
     ctx.fill();
     clearCanvasShadow(ctx);
     ctx.restore();
   }
-
-  /**
-   * 異なる命名系（shapeStyle と border/cell/paraBorder ストローク）を共通表現へ正規化する
-   * @param {object | null | undefined} style
-   * @param {number} [overrideWidth]
-   * @param {string} [overrideColor]
-   * @returns {object}
-   */
   function normalizeStrokeStyle(style, overrideWidth, overrideColor) {
     const s = style || {};
-    const strokeWidth = overrideWidth !== undefined
-      ? Number(overrideWidth)
-      : Number(s.strokeWidth ?? s.width ?? 0);
+    const strokeWidth = overrideWidth !== undefined ? Number(overrideWidth) : Number(s.strokeWidth ?? s.width ?? 0);
     return {
       strokeColor: overrideColor || s.strokeColor || s.color || "#000000",
       strokeWidth,
@@ -5739,20 +884,16 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       dashOffset: Number.isFinite(s.dashOffset) ? Number(s.dashOffset) : null,
       smartStroke: s.smartStroke || null,
       frame: s.frame || null,
-      patternedStroke: s.patternedStroke || null,
+      patternedStroke: s.patternedStroke || null
     };
   }
-
-  /**
-   * TSD.PatternedStrokeArchive の patternName から決定的な破線パターンを解決する
-   * @param {object} style
-   * @returns {number[] | null}
-   */
   function patternedStrokeDashPattern(style) {
     const ps = style?.patternedStroke;
-    if (!ps || typeof ps !== "object") return null;
+    if (!ps || typeof ps !== "object")
+      return null;
     const name = typeof ps.patternName === "string" ? ps.patternName.trim().toLowerCase() : "";
-    if (!name) return null;
+    if (!name)
+      return null;
     const w = Math.max(1, Number(style?.strokeWidth ?? style?.width) || 2);
     if (/dot/.test(name) && !/dash/.test(name)) {
       return [Number(w.toFixed(3)), Number((w * 1.4).toFixed(3))];
@@ -5762,7 +903,7 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         Number((w * 4).toFixed(3)),
         Number((w * 1.5).toFixed(3)),
         Number(w.toFixed(3)),
-        Number((w * 1.5).toFixed(3)),
+        Number((w * 1.5).toFixed(3))
       ];
     }
     if (/short/.test(name)) {
@@ -5772,66 +913,51 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       return [Number((w * 5).toFixed(3)), Number((w * 2).toFixed(3))];
     }
     let hash = 2166136261 >>> 0;
-    for (let i = 0; i < name.length; i++) {
+    for (let i = 0;i < name.length; i++) {
       hash ^= name.charCodeAt(i);
       hash = Math.imul(hash, 16777619) >>> 0;
     }
     return [
-      Number((w * (1.8 + (hash % 30) / 10)).toFixed(3)),
-      Number((w * (1.0 + ((hash >>> 6) % 20) / 10)).toFixed(3)),
+      Number((w * (1.8 + hash % 30 / 10)).toFixed(3)),
+      Number((w * (1 + (hash >>> 6) % 20 / 10)).toFixed(3))
     ];
   }
-
-  /**
-   * smartStroke (TSD.SmartStrokeArchive) の strokeName から決定的なブラシ風 dash パターンを生成する
-   * @param {object} style
-   * @returns {number[] | null}
-   */
   function smartStrokeDashPattern(style) {
     const ss = style?.smartStroke;
-    if (!ss || typeof ss !== "object") return null;
+    if (!ss || typeof ss !== "object")
+      return null;
     const name = typeof ss.strokeName === "string" ? ss.strokeName : "";
-    if (!name) return null;
+    if (!name)
+      return null;
     let hash = 2166136261 >>> 0;
-    for (let i = 0; i < name.length; i++) {
+    for (let i = 0;i < name.length; i++) {
       hash ^= name.charCodeAt(i);
       hash = Math.imul(hash, 16777619) >>> 0;
     }
     const w = Math.max(1, Number(style?.strokeWidth ?? style?.width) || 1);
     const unit = Math.max(2, w * 0.8);
-    const on = unit * (0.55 + (hash % 45) / 100);
-    const off = unit * (0.2 + ((hash >>> 7) % 55) / 100);
+    const on = unit * (0.55 + hash % 45 / 100);
+    const off = unit * (0.2 + (hash >>> 7) % 55 / 100);
     const seed = Number.isFinite(ss.randomSeed) ? Math.abs(Number(ss.randomSeed)) : 0;
     const phase = seed % 7;
     return [Number((on + phase).toFixed(3)), Number(off.toFixed(3))];
   }
-
-  /**
-   * 実効 dash パターンを解決する (明示 dashPattern を優先、無ければ smartStroke ブラシ)
-   * @param {object} style
-   * @returns {number[] | null}
-   */
   function resolveStrokeDash(style) {
     if (Array.isArray(style?.dashPattern) && style.dashPattern.some((n) => Number(n) > 0)) {
       return style.dashPattern.filter((n) => Number(n) > 0).map(Number);
     }
     return smartStrokeDashPattern(style) || patternedStrokeDashPattern(style);
   }
-
-  /**
-   * ストロークスタイル (色・太さ・キャップ・ジョイン・マイターリミット・破線) を ctx へ適用する
-   * @param {object} ctx
-   * @param {object} style
-   * @param {number} [overrideWidth]
-   * @param {string} [overrideColor]
-   */
   function applyStrokeStyle(ctx, style, overrideWidth, overrideColor) {
     const norm = normalizeStrokeStyle(style, overrideWidth, overrideColor);
     ctx.strokeStyle = norm.strokeColor;
     ctx.lineWidth = norm.strokeWidth;
-    if (norm.strokeCap) ctx.lineCap = norm.strokeCap;
-    if (norm.strokeJoin) ctx.lineJoin = norm.strokeJoin;
-    if (Number.isFinite(norm.miterLimit)) ctx.miterLimit = norm.miterLimit;
+    if (norm.strokeCap)
+      ctx.lineCap = norm.strokeCap;
+    if (norm.strokeJoin)
+      ctx.lineJoin = norm.strokeJoin;
+    if (Number.isFinite(norm.miterLimit))
+      ctx.miterLimit = norm.miterLimit;
     const dash = resolveStrokeDash(norm);
     if (dash) {
       ctx.setLineDash(dash);
@@ -5840,56 +966,41 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       }
     }
   }
-
   function clearStrokeDash(ctx) {
     ctx.setLineDash([]);
     ctx.lineDashOffset = 0;
   }
-
-  /**
-   * 明示的な dashPattern による上書きが無い有効な smartStroke か判定する
-   * @param {object} style
-   * @returns {boolean}
-   */
   function hasActiveSmartStroke(style) {
     const name = style?.smartStroke?.strokeName;
-    if (typeof name !== "string" || !name) return false;
+    if (typeof name !== "string" || !name)
+      return false;
     if (Array.isArray(style?.dashPattern) && style.dashPattern.some((n) => Number(n) > 0)) {
       return false;
     }
     return true;
   }
-
   function hashSmartStrokeSeed(strokeName, randomSeed, patternOffsetDistance = null) {
     let hash = 2166136261 >>> 0;
-    for (let i = 0; i < strokeName.length; i++) {
+    for (let i = 0;i < strokeName.length; i++) {
       hash ^= strokeName.charCodeAt(i);
       hash = Math.imul(hash, 16777619) >>> 0;
     }
-    const seedVal = Number.isFinite(Number(randomSeed))
-      ? Math.abs(Math.round(Number(randomSeed)))
-      : 0;
-    const offsetVal = Number.isFinite(Number(patternOffsetDistance))
-      ? Math.abs(Math.round(Number(patternOffsetDistance) * 100))
-      : 0;
-    return (hash ^ Math.imul(seedVal + 1, 2654435761) ^ Math.imul(offsetVal + 1, 1597334677)) >>>
-      0;
+    const seedVal = Number.isFinite(Number(randomSeed)) ? Math.abs(Math.round(Number(randomSeed))) : 0;
+    const offsetVal = Number.isFinite(Number(patternOffsetDistance)) ? Math.abs(Math.round(Number(patternOffsetDistance) * 100)) : 0;
+    return (hash ^ Math.imul(seedVal + 1, 2654435761) ^ Math.imul(offsetVal + 1, 1597334677)) >>> 0;
   }
-
   function createSmartStrokeRng(seed) {
-    let state = (seed >>> 0) || 1;
+    let state = seed >>> 0 || 1;
     return () => {
-      state = (state + 0x6d2b79f5) >>> 0;
-      let t = Math.imul(state ^ (state >>> 15), 1 | state);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      state = state + 1831565813 >>> 0;
+      let t = Math.imul(state ^ state >>> 15, 1 | state);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
     };
   }
-
   function clampUnit(n, min = 0, max = 1) {
     return Math.min(max, Math.max(min, n));
   }
-
   function resolveSmartStrokeProfile(strokeName, parameterValues = null) {
     const name = String(strokeName || "").toLowerCase();
     let base;
@@ -5901,7 +1012,7 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         grainDensity: 0.75,
         passAlpha: 0.44,
         widthSpread: 1,
-        angleBias: 0,
+        angleBias: 0
       };
     } else if (/charcoal|pencil|graphite/.test(name)) {
       base = {
@@ -5911,7 +1022,7 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         grainDensity: 0.48,
         passAlpha: 0.52,
         widthSpread: 0.95,
-        angleBias: 0,
+        angleBias: 0
       };
     } else if (/watercolor|wash|aquarelle/.test(name)) {
       base = {
@@ -5919,9 +1030,9 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         jitterRatio: 0.24,
         gapProb: 0.03,
         grainDensity: 0.18,
-        passAlpha: 0.30,
+        passAlpha: 0.3,
         widthSpread: 1.25,
-        angleBias: 0,
+        angleBias: 0
       };
     } else if (/calligraphy|nib|fountain|ink/.test(name)) {
       base = {
@@ -5931,7 +1042,7 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         grainDensity: 0.08,
         passAlpha: 0.72,
         widthSpread: 0.9,
-        angleBias: 0.65,
+        angleBias: 0.65
       };
     } else if (/brush|paint|sumi|dry/.test(name)) {
       base = {
@@ -5941,7 +1052,7 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         grainDensity: 0.35,
         passAlpha: 0.42,
         widthSpread: 1.1,
-        angleBias: 0.2,
+        angleBias: 0.2
       };
     } else if (/marker|felt|highlighter/.test(name)) {
       base = {
@@ -5951,7 +1062,7 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         grainDensity: 0.12,
         passAlpha: 0.64,
         widthSpread: 1.05,
-        angleBias: 0,
+        angleBias: 0
       };
     } else {
       base = {
@@ -5961,14 +1072,14 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         grainDensity: 0.25,
         passAlpha: 0.58,
         widthSpread: 1,
-        angleBias: 0,
+        angleBias: 0
       };
     }
-
     if (parameterValues && typeof parameterValues === "object") {
       for (const [rawKey, rawVal] of Object.entries(parameterValues)) {
         const val = Number(rawVal);
-        if (!Number.isFinite(val) || val < 0) continue;
+        if (!Number.isFinite(val) || val < 0)
+          continue;
         const k = rawKey.toLowerCase();
         const factor = val > 2 ? Math.min(2.5, val / 100) : Math.max(0.1, val);
         if (/rough|jitter|noise|wobble/.test(k)) {
@@ -5986,37 +1097,31 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     }
     return base;
   }
-
   function subdivideSmartPolyline(pts, step, maxPoints = 400) {
-    if (!Array.isArray(pts) || pts.length < 2) return [];
+    if (!Array.isArray(pts) || pts.length < 2)
+      return [];
     let totalLen = 0;
-    for (let i = 1; i < pts.length; i++) {
+    for (let i = 1;i < pts.length; i++) {
       totalLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
     }
-    if (totalLen <= 1e-6) return [];
+    if (totalLen <= 0.000001)
+      return [];
     const effStep = Math.max(step, totalLen / maxPoints);
     const out = [pts[0]];
-    for (let i = 1; i < pts.length; i++) {
+    for (let i = 1;i < pts.length; i++) {
       const a = pts[i - 1];
       const b = pts[i];
       const segLen = Math.hypot(b.x - a.x, b.y - a.y);
-      if (segLen <= 1e-6) continue;
+      if (segLen <= 0.000001)
+        continue;
       const count = Math.max(1, Math.ceil(segLen / effStep));
-      for (let k = 1; k <= count; k++) {
+      for (let k = 1;k <= count; k++) {
         const t = k / count;
         out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
       }
     }
     return out;
   }
-
-  /**
-   * smartStroke 向けのプロシージャルブラシ質感（ジッター多重芯線 + 粒状かすれ）を描画する
-   * @param {object} ctx
-   * @param {Array<Array<{ x: number, y: number }>>} polylines
-   * @param {object} style
-   * @param {string} [overrideColor]
-   */
   function drawSmartStrokeBrush(ctx, polylines, style, overrideColor) {
     if (!hasActiveSmartStroke(style) || !Array.isArray(polylines) || polylines.length === 0) {
       return;
@@ -6024,41 +1129,28 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     const norm = normalizeStrokeStyle(style, undefined, overrideColor);
     const w = Math.max(1, Number(norm.strokeWidth) || 1);
     const color = norm.strokeColor;
-    const profile = resolveSmartStrokeProfile(
-      norm.smartStroke.strokeName,
-      norm.smartStroke.parameterValues,
-    );
-    const rng = createSmartStrokeRng(
-      hashSmartStrokeSeed(
-        norm.smartStroke.strokeName,
-        norm.smartStroke.randomSeed,
-        norm.smartStroke.patternOffsetDistance,
-      ),
-    );
+    const profile = resolveSmartStrokeProfile(norm.smartStroke.strokeName, norm.smartStroke.parameterValues);
+    const rng = createSmartStrokeRng(hashSmartStrokeSeed(norm.smartStroke.strokeName, norm.smartStroke.randomSeed, norm.smartStroke.patternOffsetDistance));
     const step = Math.max(2.5, Math.min(6, w * 0.55));
-    const sampledLines = polylines
-      .map((pl) => subdivideSmartPolyline(pl, step))
-      .filter((pl) => pl.length >= 2);
-    if (sampledLines.length === 0) return;
-
+    const sampledLines = polylines.map((pl) => subdivideSmartPolyline(pl, step)).filter((pl) => pl.length >= 2);
+    if (sampledLines.length === 0)
+      return;
     const baseAlpha = Number.isFinite(Number(ctx.globalAlpha)) ? Number(ctx.globalAlpha) : 1;
     ctx.save();
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-
-    for (let pass = 0; pass < profile.passes; pass++) {
+    for (let pass = 0;pass < profile.passes; pass++) {
       const passScale = (pass === 0 ? 0.56 : 0.32) * (profile.widthSpread || 1);
       const passWidth = Math.max(1, w * passScale);
       ctx.lineWidth = passWidth;
       ctx.globalAlpha = baseAlpha * (pass === 0 ? profile.passAlpha : profile.passAlpha * 0.72);
       const maxJitter = w * profile.jitterRatio;
-
       for (const pl of sampledLines) {
         ctx.beginPath();
         let penDown = false;
-        for (let i = 0; i < pl.length; i++) {
+        for (let i = 0;i < pl.length; i++) {
           const prev = pl[Math.max(0, i - 1)];
           const next = pl[Math.min(pl.length - 1, i + 1)];
           const tx = next.x - prev.x;
@@ -6066,18 +1158,14 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
           const tLen = Math.hypot(tx, ty) || 1;
           const nx = -ty / tLen;
           const ny = tx / tLen;
-          const biasScale = profile.angleBias
-            ? 1 + profile.angleBias * Math.abs((tx * 0.707 + ty * 0.707) / tLen)
-            : 1;
+          const biasScale = profile.angleBias ? 1 + profile.angleBias * Math.abs((tx * 0.707 + ty * 0.707) / tLen) : 1;
           const jitter = (rng() * 2 - 1) * maxJitter * biasScale;
           const px = pl[i].x + nx * jitter;
           const py = pl[i].y + ny * jitter;
-
           if (!penDown) {
             ctx.moveTo(px, py);
             penDown = true;
           } else if (i < pl.length - 1 && rng() < profile.gapProb) {
-            // 紙目の引っかかりによる微細な途切れ
             ctx.moveTo(px, py);
           } else {
             ctx.lineTo(px, py);
@@ -6086,13 +1174,13 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         ctx.stroke();
       }
     }
-
     if (profile.grainDensity > 0 && typeof ctx.rect === "function") {
       ctx.globalAlpha = baseAlpha * 0.3;
       ctx.beginPath();
       for (const pl of sampledLines) {
-        for (let i = 0; i < pl.length; i++) {
-          if (rng() > profile.grainDensity) continue;
+        for (let i = 0;i < pl.length; i++) {
+          if (rng() > profile.grainDensity)
+            continue;
           const prev = pl[Math.max(0, i - 1)];
           const next = pl[Math.min(pl.length - 1, i + 1)];
           const tx = next.x - prev.x;
@@ -6109,69 +1197,49 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       }
       ctx.fill();
     }
-
     ctx.globalAlpha = baseAlpha;
     ctx.restore();
   }
-
-  /**
-   * ポリライン群の外接矩形を算出する
-   * @param {Array<Array<{ x: number, y: number }>>} polylines
-   * @returns {{ minX: number, minY: number, maxX: number, maxY: number } | null}
-   */
   function computePolylinesBounds(polylines) {
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
     for (const pl of polylines || []) {
       for (const pt of pl || []) {
-        if (!Number.isFinite(pt?.x) || !Number.isFinite(pt?.y)) continue;
-        if (pt.x < minX) minX = pt.x;
-        if (pt.y < minY) minY = pt.y;
-        if (pt.x > maxX) maxX = pt.x;
-        if (pt.y > maxY) maxY = pt.y;
+        if (!Number.isFinite(pt?.x) || !Number.isFinite(pt?.y))
+          continue;
+        if (pt.x < minX)
+          minX = pt.x;
+        if (pt.y < minY)
+          minY = pt.y;
+        if (pt.x > maxX)
+          maxX = pt.x;
+        if (pt.y > maxY)
+          maxY = pt.y;
       }
     }
-    if (!Number.isFinite(minX)) return null;
+    if (!Number.isFinite(minX))
+      return null;
     return { minX, minY, maxX, maxY };
   }
-
-  /**
-   * 塗りつぶし矢尻等の閉領域に smartStroke（チョーク等の粒状かすれと輪郭ブラシ）を描画する
-   * 呼び出し前に ctx 上で対象パスがトレース済みである前提
-   * @param {object} ctx
-   * @param {Array<Array<{ x: number, y: number }>>} polylines
-   * @param {object} style
-   * @param {string} [overrideColor]
-   * @returns {boolean}
-   */
   function drawSmartStrokeFilledRegion(ctx, polylines, style, overrideColor) {
     if (!hasActiveSmartStroke(style) || !Array.isArray(polylines) || polylines.length === 0) {
       return false;
     }
     const bounds = computePolylinesBounds(polylines);
-    if (!bounds) return false;
+    if (!bounds)
+      return false;
     const bw = Math.max(0, bounds.maxX - bounds.minX);
     const bh = Math.max(0, bounds.maxY - bounds.minY);
-    if (bw <= 1e-6 && bh <= 1e-6) return false;
-
+    if (bw <= 0.000001 && bh <= 0.000001)
+      return false;
     const norm = normalizeStrokeStyle(style, undefined, overrideColor);
     const w = Math.max(1.5, Number(norm.strokeWidth) || 2);
     const color = norm.strokeColor;
-    const profile = resolveSmartStrokeProfile(
-      norm.smartStroke.strokeName,
-      norm.smartStroke.parameterValues,
-    );
-    const rng = createSmartStrokeRng(
-      hashSmartStrokeSeed(
-        norm.smartStroke.strokeName,
-        norm.smartStroke.randomSeed,
-        norm.smartStroke.patternOffsetDistance,
-      ) ^ 0x9e3779b9,
-    );
+    const profile = resolveSmartStrokeProfile(norm.smartStroke.strokeName, norm.smartStroke.parameterValues);
+    const rng = createSmartStrokeRng(hashSmartStrokeSeed(norm.smartStroke.strokeName, norm.smartStroke.randomSeed, norm.smartStroke.patternOffsetDistance) ^ 2654435769);
     const baseAlpha = Number.isFinite(Number(ctx.globalAlpha)) ? Number(ctx.globalAlpha) : 1;
-
     ctx.save();
     if (typeof ctx.clip === "function") {
       ctx.clip();
@@ -6179,15 +1247,15 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     ctx.fillStyle = color;
     ctx.globalAlpha = baseAlpha * Math.max(0.28, 0.56 - profile.gapProb * 1.4);
     ctx.fill();
-
     if (typeof ctx.rect === "function") {
       const cell = Math.max(1.3, Math.min(2.2, w * 0.25), Math.max(bw, bh) / 36);
       const skipProb = Math.min(0.45, profile.gapProb * 1.4);
       ctx.globalAlpha = baseAlpha * 0.88;
       ctx.beginPath();
-      for (let gy = bounds.minY; gy <= bounds.maxY; gy += cell) {
-        for (let gx = bounds.minX; gx <= bounds.maxX; gx += cell) {
-          if (rng() < skipProb) continue;
+      for (let gy = bounds.minY;gy <= bounds.maxY; gy += cell) {
+        for (let gx = bounds.minX;gx <= bounds.maxX; gx += cell) {
+          if (rng() < skipProb)
+            continue;
           const jx = (rng() * 2 - 1) * cell * 0.35;
           const jy = (rng() * 2 - 1) * cell * 0.35;
           const rw = cell * (0.65 + rng() * 0.5);
@@ -6199,25 +1267,10 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     }
     ctx.restore();
     ctx.globalAlpha = baseAlpha;
-
     const edgeWidth = Math.max(1.5, Math.min(w * 0.45, 4));
-    drawSmartStrokeBrush(
-      ctx,
-      polylines,
-      { ...norm, strokeWidth: edgeWidth, strokeColor: color },
-      color,
-    );
+    drawSmartStrokeBrush(ctx, polylines, { ...norm, strokeWidth: edgeWidth, strokeColor: color }, color);
     return true;
   }
-
-  /**
-   * ctx 上でトレース済みの現行パスに対し、通常線・破線・smartStroke ブラシを一貫して描画する
-   * @param {object} ctx
-   * @param {object | null | undefined} style
-   * @param {() => Array<Array<{ x: number, y: number }>>} [getPolylinesFn]
-   * @param {number} [overrideWidth]
-   * @param {string} [overrideColor]
-   */
   function strokeCurrentPath(ctx, style, getPolylinesFn, overrideWidth, overrideColor) {
     const norm = normalizeStrokeStyle(style, overrideWidth, overrideColor);
     const hasDash = Boolean(resolveStrokeDash(norm));
@@ -6229,49 +1282,28 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       ctx.stroke();
       ctx.restore();
       ctx.globalAlpha = prevAlpha;
-      if (hasDash) clearStrokeDash(ctx);
+      if (hasDash)
+        clearStrokeDash(ctx);
       drawSmartStrokeBrush(ctx, getPolylinesFn(), norm, norm.strokeColor);
     } else {
       ctx.stroke();
-      if (hasDash) clearStrokeDash(ctx);
+      if (hasDash)
+        clearStrokeDash(ctx);
     }
   }
-
-  /**
-   * 矩形枠に対して通常線・破線・smartStroke ブラシを一貫して描画する
-   * @param {object} ctx
-   * @param {number} x
-   * @param {number} y
-   * @param {number} w
-   * @param {number} h
-   * @param {object | null | undefined} style
-   * @param {number} [overrideWidth]
-   * @param {string} [overrideColor]
-   */
-  function drawFrameBorder(
-    ctx,
-    rx,
-    ry,
-    absW,
-    absH,
-    frame,
-    strokeColor,
-    strokeWidth,
-    tracePathFn = null,
-  ) {
-    if (!frame?.frameName || absW <= 0 || absH <= 0) return false;
-    const scale = Number.isFinite(Number(frame.assetScale)) && Number(frame.assetScale) > 0
-      ? Number(frame.assetScale)
-      : 1;
+  function drawFrameBorder(ctx, rx, ry, absW, absH, frame, strokeColor, strokeWidth, tracePathFn = null) {
+    if (!frame?.frameName || absW <= 0 || absH <= 0)
+      return false;
+    const scale = Number.isFinite(Number(frame.assetScale)) && Number(frame.assetScale) > 0 ? Number(frame.assetScale) : 1;
     const w = Math.max(2, (Number(strokeWidth) || 3) * scale * 1.5);
     const color = strokeColor || "#1f2937";
     const name = String(frame.frameName).toLowerCase();
     const baseAlpha = Number.isFinite(Number(ctx.globalAlpha)) ? Number(ctx.globalAlpha) : 1;
     const cx = rx + absW / 2;
     const cy = ry + absH / 2;
-
     const strokeContour = (inset = 0) => {
-      if (inset > 0 && (absW <= inset * 2 || absH <= inset * 2)) return;
+      if (inset > 0 && (absW <= inset * 2 || absH <= inset * 2))
+        return;
       if (typeof tracePathFn === "function") {
         if (inset > 0) {
           ctx.save();
@@ -6288,7 +1320,6 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         ctx.strokeRect(rx + inset, ry + inset, absW - inset * 2, absH - inset * 2);
       }
     };
-
     ctx.save();
     if (/shadow|formal|drop/.test(name)) {
       ctx.shadowColor = "rgba(0, 0, 0, 0.28)";
@@ -6322,7 +1353,6 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     ctx.restore();
     return true;
   }
-
   function strokeRectWithStyle(ctx, x, y, w, h, style, overrideWidth, overrideColor) {
     const norm = normalizeStrokeStyle(style, overrideWidth, overrideColor);
     if (norm.frame?.frameName) {
@@ -6332,28 +1362,23 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     if (hasActiveSmartStroke(norm)) {
       ctx.beginPath();
       ctx.rect(x, y, w, h);
-      strokeCurrentPath(
-        ctx,
-        norm,
-        () => [[
+      strokeCurrentPath(ctx, norm, () => [
+        [
           { x, y },
           { x: x + w, y },
           { x: x + w, y: y + h },
           { x, y: y + h },
-          { x, y },
-        ]],
-      );
+          { x, y }
+        ]
+      ]);
       return;
     }
     const hasDash = Boolean(resolveStrokeDash(norm));
     applyStrokeStyle(ctx, norm);
     ctx.strokeRect(x, y, w, h);
-    if (hasDash) clearStrokeDash(ctx);
+    if (hasDash)
+      clearStrokeDash(ctx);
   }
-
-  /**
-   * 放射グラデーションの start/end (TSD.TransformGradientArchive) を描画ボックスへ写像する
-   */
   function mapGradientPoint(pt, rx, ry, absW, absH, baseNaturalSize) {
     const natW = Number(baseNaturalSize?.width);
     const natH = Number(baseNaturalSize?.height);
@@ -6361,7 +1386,6 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     const sy = Number.isFinite(natH) && natH > 0 ? absH / natH : absH;
     return { x: rx + Number(pt.x) * sx, y: ry + Number(pt.y) * sy };
   }
-
   function buildCanvasFillStyle(ctx, style, rx, ry, absW, absH) {
     const grad = style?.fillGradient;
     if (grad && Array.isArray(grad.stops) && grad.stops.length > 0) {
@@ -6380,12 +1404,13 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
           x0 = p0.x;
           y0 = p0.y;
           r1 = Math.hypot(p1.x - x0, p1.y - y0);
-          if (!(r1 > 0)) r1 = Math.max(absW, absH) / 2;
+          if (!(r1 > 0))
+            r1 = Math.max(absW, absH) / 2;
         }
         canvasGrad = ctx.createRadialGradient(x0, y0, 0, x0, y0, r1);
       } else if (typeof ctx.createLinearGradient === "function") {
         const rawAngle = Number(grad.angle || 0);
-        const rad = Math.abs(rawAngle) > Math.PI * 2 + 0.01 ? (rawAngle * Math.PI) / 180 : rawAngle;
+        const rad = Math.abs(rawAngle) > Math.PI * 2 + 0.01 ? rawAngle * Math.PI / 180 : rawAngle;
         const r = Math.hypot(absW, absH) / 2;
         const dx = Math.cos(rad) * r;
         const dy = Math.sin(rad) * r;
@@ -6402,9 +1427,9 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     }
     return style?.fillColor || null;
   }
-
   function drawBitmapWithTechnique(ctx, bitmap, fillImage, rx, ry, absW, absH) {
-    if (!bitmap || absW <= 0 || absH <= 0) return;
+    if (!bitmap || absW <= 0 || absH <= 0)
+      return;
     const tech = Number(fillImage?.technique ?? 3);
     const imgW = Number(bitmap.width || fillImage?.fillWidth || absW) || absW;
     const imgH = Number(bitmap.height || fillImage?.fillHeight || absH) || absH;
@@ -6413,8 +1438,8 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     } else if (tech === 2) {
       const tileW = Math.max(8, Number(fillImage?.fillWidth) || imgW);
       const tileH = Math.max(8, Number(fillImage?.fillHeight) || imgH);
-      for (let ty = ry; ty < ry + absH; ty += tileH) {
-        for (let tx = rx; tx < rx + absW; tx += tileW) {
+      for (let ty = ry;ty < ry + absH; ty += tileH) {
+        for (let tx = rx;tx < rx + absW; tx += tileW) {
           ctx.drawImage(bitmap, tx, ty, tileW, tileH);
         }
       }
@@ -6440,22 +1465,13 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       ctx.restore();
     }
   }
-
-  /**
-   * 要素の下方に3スライス垂直反転・フェード付きの反射パスを描画する (図形・画像で共通利用)
-   * @param {object} ctx
-   * @param {object | null | undefined} reflection
-   * @param {number} rx
-   * @param {number} ry
-   * @param {number} absW
-   * @param {number} absH
-   * @param {() => void} drawContentFn
-   */
   function drawBoxReflection(ctx, reflection, rx, ry, absW, absH, drawContentFn) {
-    if (!reflection || typeof reflection !== "object") return;
+    if (!reflection || typeof reflection !== "object")
+      return;
     const rawOpacity = Number(reflection.opacity);
     const reflOpacity = Number.isFinite(rawOpacity) ? Math.min(1, Math.max(0, rawOpacity)) : 0;
-    if (reflOpacity <= 0) return;
+    if (reflOpacity <= 0)
+      return;
     const slices = 3;
     const sliceH = absH / slices;
     const baseAlpha = Number(ctx.globalAlpha) || 1;
@@ -6463,7 +1479,7 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     ctx.beginPath();
     ctx.rect(rx, ry + absH, absW, absH);
     ctx.clip();
-    for (let i = 0; i < slices; i++) {
+    for (let i = 0;i < slices; i++) {
       ctx.save();
       ctx.beginPath();
       ctx.rect(rx, ry + absH + i * sliceH, absW, sliceH + 0.5);
@@ -6479,56 +1495,12 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     ctx.restore();
   }
 
-  renderer.box = {
-    withBoxFrame,
-    multiplyColorAlpha,
-    applyCanvasShadow,
-    clearCanvasShadow,
-    drawBoxShadowUnderlay,
-    normalizeStrokeStyle,
-    smartStrokeDashPattern,
-    patternedStrokeDashPattern,
-    hasActiveSmartStroke,
-    drawSmartStrokeBrush,
-    drawSmartStrokeFilledRegion,
-    drawFrameBorder,
-    resolveStrokeDash,
-    applyStrokeStyle,
-    clearStrokeDash,
-    strokeCurrentPath,
-    strokeRectWithStyle,
-    mapGradientPoint,
-    buildCanvasFillStyle,
-    drawBitmapWithTechnique,
-    drawBoxReflection,
-  };
-})();
-
-;
-// src/renderer/text_layout.js — フォント解決・日本語約物/禁則折り返し・多段組・装飾ラン描画
-
-(() => {
-  const root = globalThis.Key2Pdf ?? (globalThis.Key2Pdf = {});
-  const renderer = root._renderer ?? (root._renderer = {});
-  const { rotatePointAround } = root._shared.geometry;
-  const {
-    withBoxFrame,
-    applyCanvasShadow,
-    clearCanvasShadow,
-    strokeCurrentPath,
-    buildCanvasFillStyle,
-  } = renderer.box;
-
-  const SANS_FONT_STACK =
-    '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", "Noto Sans JP", system-ui, sans-serif';
-  const SERIF_FONT_STACK =
-    '"Hiragino Mincho ProN", "Yu Mincho", "MS PMincho", "Times New Roman", "Noto Serif JP", Georgia, serif';
-  const ROUNDED_FONT_STACK =
-    '"Hiragino Maru Gothic ProN", "Hiragino Sans", "Yu Gothic", "Meiryo", "Noto Sans JP", system-ui, sans-serif';
-  const MONO_FONT_STACK =
-    '"Menlo", "Monaco", "SFMono-Regular", "Consolas", "Noto Sans Mono CJK JP", monospace';
-
-  const POSTSCRIPT_FAMILY_MAP = [
+  // src/renderer/text_layout.ts
+  var SANS_FONT_STACK = '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", "Noto Sans JP", system-ui, sans-serif';
+  var SERIF_FONT_STACK = '"Hiragino Mincho ProN", "Yu Mincho", "MS PMincho", "Times New Roman", "Noto Serif JP", Georgia, serif';
+  var ROUNDED_FONT_STACK = '"Hiragino Maru Gothic ProN", "Hiragino Sans", "Yu Gothic", "Meiryo", "Noto Sans JP", system-ui, sans-serif';
+  var MONO_FONT_STACK = '"Menlo", "Monaco", "SFMono-Regular", "Consolas", "Noto Sans Mono CJK JP", monospace';
+  var POSTSCRIPT_FAMILY_MAP = [
     [/^HiraKakuProN/i, '"Hiragino Kaku Gothic ProN", "Hiragino Sans"'],
     [/^HiraginoSans/i, '"Hiragino Sans"'],
     [/^HiraMinProN/i, '"Hiragino Mincho ProN"'],
@@ -6544,71 +1516,52 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     [/^UDEVGothic/i, '"UDEV Gothic", "UDEVGothic", "Osaka-Mono"'],
     [/^HackGen/i, '"HackGen", "Osaka-Mono"'],
     [/^Cica/i, '"Cica", "Osaka-Mono"'],
-    [/^Ricty/i, '"Ricty", "Osaka-Mono"'],
+    [/^Ricty/i, '"Ricty", "Osaka-Mono"']
   ];
-
   function isMonoFont(fontName) {
-    return /menlo|monaco|courier|consolas|sfmono|sourcecodepro|firacode|jetbrains|inconsolata|udevgothic|cica|ricty|hackgen|bizud.*gothic|mono/i
-      .test(String(fontName || ""));
+    return /menlo|monaco|courier|consolas|sfmono|sourcecodepro|firacode|jetbrains|inconsolata|udevgothic|cica|ricty|hackgen|bizud.*gothic|mono/i.test(String(fontName || ""));
   }
-
   function isSerifFont(fontName) {
-    return /mincho|minpron|times|georgia|palatino|baskerville|garamond|cochin|serif/i
-      .test(String(fontName || ""));
+    return /mincho|minpron|times|georgia|palatino|baskerville|garamond|cochin|serif/i.test(String(fontName || ""));
   }
-
   function isRoundedFont(fontName) {
     return /maru|round/i.test(String(fontName || ""));
   }
-
   function isCjkFont(fontName) {
-    return /hira|hiragino|yugo|yumin|noto.*(?:jp|cjk|sc|tc|kr)|meiryo|gothic|mincho|osaka|toppan|tsukushi/i
-      .test(String(fontName || ""));
+    return /hira|hiragino|yugo|yumin|noto.*(?:jp|cjk|sc|tc|kr)|meiryo|gothic|mincho|osaka|toppan|tsukushi/i.test(String(fontName || ""));
   }
-
   function hasCjkChars(text) {
     return /[\u3000-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/.test(String(text || ""));
   }
-
   function resolveFontWeight(run) {
-    if (run?.bold) return "700";
+    if (run?.bold)
+      return "700";
     const fn = String(run?.fontName || "");
-    if (/(?:bold|heavy|black|extrab|ultrab|-w[7-9]\b)/i.test(fn)) return "700";
-    if (/(?:semibold|demibold|-w[56]\b)/i.test(fn)) return "600";
-    if (/(?:medium|-w4\b)/i.test(fn)) return "500";
-    if (/(?:light|thin|ultralight|-w[12]\b)/i.test(fn)) return "300";
+    if (/(?:bold|heavy|black|extrab|ultrab|-w[7-9]\b)/i.test(fn))
+      return "700";
+    if (/(?:semibold|demibold|-w[56]\b)/i.test(fn))
+      return "600";
+    if (/(?:medium|-w4\b)/i.test(fn))
+      return "500";
+    if (/(?:light|thin|ultralight|-w[12]\b)/i.test(fn))
+      return "300";
     return "";
   }
-
   function resolveCssFamilyStack(fontName) {
     const raw = String(fontName || "").trim();
-    const fallback = isMonoFont(raw)
-      ? MONO_FONT_STACK
-      : isSerifFont(raw)
-      ? SERIF_FONT_STACK
-      : isRoundedFont(raw)
-      ? ROUNDED_FONT_STACK
-      : SANS_FONT_STACK;
-    if (!raw) return fallback;
-
+    const fallback = isMonoFont(raw) ? MONO_FONT_STACK : isSerifFont(raw) ? SERIF_FONT_STACK : isRoundedFont(raw) ? ROUNDED_FONT_STACK : SANS_FONT_STACK;
+    if (!raw)
+      return fallback;
     for (const [pattern, cssName] of POSTSCRIPT_FAMILY_MAP) {
-      if (pattern.test(raw)) return `${cssName}, ${fallback}`;
+      if (pattern.test(raw))
+        return `${cssName}, ${fallback}`;
     }
-    const baseName = raw.replace(
-      /[-_](?:Regular|Bold|Italic|Oblique|Medium|Light|Semibold|W\d+).*$/i,
-      "",
-    )
-      .replace(/PS(?:MT|BoldMT|ItalicMT)?$/i, "")
-      .replace(/[^A-Za-z0-9\s\-_]/g, "")
-      .trim();
+    const baseName = raw.replace(/[-_](?:Regular|Bold|Italic|Oblique|Medium|Light|Semibold|W\d+).*$/i, "").replace(/PS(?:MT|BoldMT|ItalicMT)?$/i, "").replace(/[^A-Za-z0-9\s\-_]/g, "").trim();
     return baseName ? `"${baseName}", ${fallback}` : fallback;
   }
-
   function buildFont(run) {
     const baseSize = Math.max(10, Number(run?.fontSize) || 22);
-    const fontSize = run?.superscript === 1 || run?.superscript === 2
-      ? Math.max(8, Math.round(baseSize * 0.65))
-      : baseSize;
+    const fontSize = run?.superscript === 1 || run?.superscript === 2 ? Math.max(8, Math.round(baseSize * 0.65)) : baseSize;
     const fn = String(run?.fontName || "");
     const isItalic = Boolean(run?.italic) || /(?:italic|oblique)/i.test(fn);
     const italic = isItalic ? "italic " : "";
@@ -6617,24 +1570,19 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     const family = resolveCssFamilyStack(fn);
     return `${italic}${weightPrefix}${fontSize}px ${family}`;
   }
-
   function effectiveRunFontSize(run) {
     const base = Math.max(10, Number(run?.fontSize) || 22);
-    return run?.superscript === 1 || run?.superscript === 2
-      ? Math.max(8, Math.round(base * 0.65))
-      : base;
+    return run?.superscript === 1 || run?.superscript === 2 ? Math.max(8, Math.round(base * 0.65)) : base;
   }
-
-  const PALT_OPEN_CHARS = "（「『【〔〈《";
-  const PALT_CLOSE_CHARS = "）」』】〕〉》、。";
-
+  var PALT_OPEN_CHARS = "（「『【〔〈《";
+  var PALT_CLOSE_CHARS = "）」』】〕〉》、。";
   function isPaltChar(ch) {
     return PALT_OPEN_CHARS.includes(ch) || PALT_CLOSE_CHARS.includes(ch);
   }
-
   function charWidthOf(ctx, font, ch, charCache) {
-    if (!charCache) return Number(ctx.measureText(ch).width) || 0;
-    const key = `${font}\0${ch}`;
+    if (!charCache)
+      return Number(ctx.measureText(ch).width) || 0;
+    const key = `${font}\x00${ch}`;
     let w = charCache.get(key);
     if (w === undefined) {
       w = Number(ctx.measureText(ch).width) || 0;
@@ -6642,10 +1590,10 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     }
     return w;
   }
-
   function measureRunText(ctx, run, text, charCache) {
     const str = String(text || "");
-    if (!str) return 0;
+    if (!str)
+      return 0;
     let w = Number(ctx.measureText(str).width) || 0;
     const chars = Array.from(str);
     const tracking = Number(run?.tracking) || 0;
@@ -6653,11 +1601,11 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       w += tracking * effectiveRunFontSize(run) * chars.length;
     }
     for (const ch of chars) {
-      if (isPaltChar(ch)) w -= 0.5 * charWidthOf(ctx, ctx.font, ch, charCache);
+      if (isPaltChar(ch))
+        w -= 0.5 * charWidthOf(ctx, ctx.font, ch, charCache);
     }
     return w;
   }
-
   function nextTabStopInfo(pos, tabs) {
     if (Array.isArray(tabs)) {
       let best = null;
@@ -6667,7 +1615,7 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
           best = {
             pos: p,
             alignment: Number.isFinite(Number(t?.alignment)) ? Number(t.alignment) : 0,
-            leader: typeof t?.leader === "string" ? t.leader : "",
+            leader: typeof t?.leader === "string" ? t.leader : ""
           };
         }
       }
@@ -6675,99 +1623,60 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     }
     return null;
   }
-
   function nextTabStop(pos, tabs) {
     return nextTabStopInfo(pos, tabs)?.pos ?? null;
   }
-
   function tabAdvanceWidth(pos, tabs, defaultTabStops, fontSize) {
     const stop = nextTabStop(pos, tabs);
-    if (stop !== null) return Math.max(0, stop - pos);
-    const interval = Number.isFinite(defaultTabStops) && defaultTabStops > 0
-      ? defaultTabStops
-      : Math.max(24, (Number(fontSize) || 24) * 3);
+    if (stop !== null)
+      return Math.max(0, stop - pos);
+    const interval = Number.isFinite(defaultTabStops) && defaultTabStops > 0 ? defaultTabStops : Math.max(24, (Number(fontSize) || 24) * 3);
     return (Math.floor(pos / interval) + 1) * interval - pos;
   }
-
   function measureFontMetrics(ctx, font, fontSize, hasCjk = true) {
     const prevBaseline = ctx.textBaseline;
     const sample = hasCjk ? "あMg" : "Mg";
     ctx.font = font;
-
     ctx.textBaseline = "top";
     const mTop = ctx.measureText(sample);
-
     ctx.textBaseline = "alphabetic";
     const mAlpha = ctx.measureText(sample);
     ctx.textBaseline = prevBaseline;
-
-    const topToAlpha = Number.isFinite(mTop?.alphabeticBaseline) && mTop.alphabeticBaseline < 0
-      ? -mTop.alphabeticBaseline
-      : null;
-    const ascent = topToAlpha ?? (
-      Number.isFinite(mAlpha?.fontBoundingBoxAscent) && mAlpha.fontBoundingBoxAscent > 0
-        ? mAlpha.fontBoundingBoxAscent
-        : Number.isFinite(mAlpha?.actualBoundingBoxAscent) && mAlpha.actualBoundingBoxAscent > 0
-        ? mAlpha.actualBoundingBoxAscent
-        : fontSize * 0.85
-    );
-    const descent =
-      Number.isFinite(mAlpha?.fontBoundingBoxDescent) && mAlpha.fontBoundingBoxDescent >= 0
-        ? mAlpha.fontBoundingBoxDescent
-        : Number.isFinite(mAlpha?.actualBoundingBoxDescent) && mAlpha.actualBoundingBoxDescent >= 0
-        ? mAlpha.actualBoundingBoxDescent
-        : fontSize * 0.15;
-
-    const actAsc = Number.isFinite(mAlpha?.actualBoundingBoxAscent) &&
-        mAlpha.actualBoundingBoxAscent > 0
-      ? mAlpha.actualBoundingBoxAscent
-      : ascent;
-    const actDesc = Number.isFinite(mAlpha?.actualBoundingBoxDescent) &&
-        mAlpha.actualBoundingBoxDescent >= 0
-      ? mAlpha.actualBoundingBoxDescent
-      : descent;
+    const topToAlpha = Number.isFinite(mTop?.alphabeticBaseline) && mTop.alphabeticBaseline < 0 ? -mTop.alphabeticBaseline : null;
+    const ascent = topToAlpha ?? (Number.isFinite(mAlpha?.fontBoundingBoxAscent) && mAlpha.fontBoundingBoxAscent > 0 ? mAlpha.fontBoundingBoxAscent : Number.isFinite(mAlpha?.actualBoundingBoxAscent) && mAlpha.actualBoundingBoxAscent > 0 ? mAlpha.actualBoundingBoxAscent : fontSize * 0.85);
+    const descent = Number.isFinite(mAlpha?.fontBoundingBoxDescent) && mAlpha.fontBoundingBoxDescent >= 0 ? mAlpha.fontBoundingBoxDescent : Number.isFinite(mAlpha?.actualBoundingBoxDescent) && mAlpha.actualBoundingBoxDescent >= 0 ? mAlpha.actualBoundingBoxDescent : fontSize * 0.15;
+    const actAsc = Number.isFinite(mAlpha?.actualBoundingBoxAscent) && mAlpha.actualBoundingBoxAscent > 0 ? mAlpha.actualBoundingBoxAscent : ascent;
+    const actDesc = Number.isFinite(mAlpha?.actualBoundingBoxDescent) && mAlpha.actualBoundingBoxDescent >= 0 ? mAlpha.actualBoundingBoxDescent : descent;
     return {
       ascent,
       descent,
-      actualRatio: fontSize > 0 ? (actAsc + actDesc) / fontSize : 1.0,
+      actualRatio: fontSize > 0 ? (actAsc + actDesc) / fontSize : 1
     };
   }
-
-  function collectCharEntries(
-    ctx,
-    font,
-    text,
-    totalWidth,
-    charCache,
-    run,
-    tabs,
-    defaultTabStops,
-    runStartPos = 0,
-  ) {
+  function collectCharEntries(ctx, font, text, totalWidth, charCache, run, tabs, defaultTabStops, runStartPos = 0) {
     const chars = Array.from(String(text || ""));
-    if (chars.length === 0) return [];
+    if (chars.length === 0)
+      return [];
     ctx.font = font;
     const rawWidths = chars.map((ch) => charWidthOf(ctx, font, ch, charCache));
     const tracking = Number(run?.tracking) || 0;
     const trackExtra = tracking !== 0 ? tracking * effectiveRunFontSize(run) : 0;
     const adjWidths = chars.map((ch, i) => {
-      if (ch === "\t") return 0;
+      if (ch === "\t")
+        return 0;
       let w = rawWidths[i];
-      if (run && isPaltChar(ch)) w *= 0.5;
-      if (trackExtra !== 0) w += trackExtra;
+      if (run && isPaltChar(ch))
+        w *= 0.5;
+      if (trackExtra !== 0)
+        w += trackExtra;
       return w;
     });
     if (chars.some((c) => c === "\t")) {
       let pos = Number(runStartPos) || 0;
       const fs = run ? effectiveRunFontSize(run) : 20;
-      for (let i = 0; i < chars.length; i++) {
+      for (let i = 0;i < chars.length; i++) {
         if (chars[i] === "\t") {
-          adjWidths[i] = tabAdvanceWidth(
-            pos,
-            Array.isArray(tabs) ? tabs : null,
-            Number(defaultTabStops) || 0,
-            fs,
-          );
+          adjWidths[i] = tabAdvanceWidth(pos, Array.isArray(tabs) ? tabs : null, Number(defaultTabStops) || 0, fs);
         }
         pos += adjWidths[i];
       }
@@ -6776,11 +1685,8 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     const scale = rawSum > 0 && totalWidth > 0 ? totalWidth / rawSum : 1;
     return chars.map((ch, idx) => ({ ch, width: adjWidths[idx] * scale }));
   }
-
-  const NO_LINE_START_RE =
-    /^[、。，．・：；？！゛゜ゝゞヽヾー’”）〕］｝〉》」』】°′″℃％‰.,!?;:)\]}]/;
-  const NO_LINE_END_RE = /^[（〔［｛〈《「『【‘“(\[{]/;
-
+  var NO_LINE_START_RE = /^[、。，．・：；？！゛゜ゝゞヽヾー’”）〕］｝〉》」』】°′″℃％‰.,!?;:)\]}]/;
+  var NO_LINE_END_RE = /^[（〔［｛〈《「『【‘“([{]/;
   function tokenizeRunText(text) {
     const tokens = [];
     const str = String(text || "");
@@ -6798,7 +1704,7 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         i++;
       } else if (/[A-Za-z0-9_'".,!?;:\-/]/.test(ch)) {
         let j = i + 1;
-        while (j < str.length && /[A-Za-z0-9_'".,!?;:\-]/.test(str[j])) {
+        while (j < str.length && /[A-Za-z0-9_'".,!?;:-]/.test(str[j])) {
           j++;
         }
         tokens.push({ text: str.slice(i, j), isWord: j - i > 1 });
@@ -6810,49 +1716,37 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     }
     return tokens;
   }
-
-  function wrapStyledParagraph(ctx, para, maxWidth, fallbackFontSize = 24, charCache = new Map()) {
+  function wrapStyledParagraph(ctx, para, maxWidth, fallbackFontSize = 24, charCache = new Map) {
     const baseRuns = para.runs || [];
     const defaultFs = Math.max(10, Number(para.fontSize) || Number(fallbackFontSize) || 24);
     if (baseRuns.length === 0) {
       return [{ runs: [], width: 0, maxFontSize: defaultFs, lineIndexInPara: 0 }];
     }
-
     const markerGeom = para.listMarkerGeometry;
-    const runs = para.listMarker
-      ? [
-        (() => {
-          const baseFirst = baseRuns[0];
-          const baseMarkerFs = markerGeom && markerGeom.scaleWithText === false
-            ? 24
-            : Math.max(10, Number(baseFirst.fontSize) || defaultFs);
-          const markerFs = markerGeom && Number.isFinite(markerGeom.scale) && markerGeom.scale > 0
-            ? Math.max(8, Math.round(baseMarkerFs * markerGeom.scale))
-            : baseFirst.fontSize;
-          const markerShift = (Number(baseFirst.baselineShift) || 0) +
-            (markerGeom && Number.isFinite(markerGeom.baselineOffset)
-              ? Number(markerGeom.baselineOffset)
-              : 0);
-          return {
-            ...baseFirst,
-            text: para.listMarker,
-            fontSize: markerFs,
-            baselineShift: markerShift,
-            color: para.listMarkerColor || baseFirst.color,
-            fontName: para.listMarkerFontName || baseFirst.fontName,
-            textShadow: para.listMarkerShadow || baseFirst.textShadow || null,
-            textFillGradient: null,
-            underline: false,
-            strikethru: false,
-            backgroundColor: null,
-            rubyText: null,
-            isListMarker: true,
-          };
-        })(),
-        ...baseRuns,
-      ]
-      : baseRuns;
-
+    const runs = para.listMarker ? [
+      (() => {
+        const baseFirst = baseRuns[0];
+        const baseMarkerFs = markerGeom && markerGeom.scaleWithText === false ? 24 : Math.max(10, Number(baseFirst.fontSize) || defaultFs);
+        const markerFs = markerGeom && Number.isFinite(markerGeom.scale) && markerGeom.scale > 0 ? Math.max(8, Math.round(baseMarkerFs * markerGeom.scale)) : baseFirst.fontSize;
+        const markerShift = (Number(baseFirst.baselineShift) || 0) + (markerGeom && Number.isFinite(markerGeom.baselineOffset) ? Number(markerGeom.baselineOffset) : 0);
+        return {
+          ...baseFirst,
+          text: para.listMarker,
+          fontSize: markerFs,
+          baselineShift: markerShift,
+          color: para.listMarkerColor || baseFirst.color,
+          fontName: para.listMarkerFontName || baseFirst.fontName,
+          textShadow: para.listMarkerShadow || baseFirst.textShadow || null,
+          textFillGradient: null,
+          underline: false,
+          strikethru: false,
+          backgroundColor: null,
+          rubyText: null,
+          isListMarker: true
+        };
+      })(),
+      ...baseRuns
+    ] : baseRuns;
     const firstLineIndent = Math.max(0, Number(para.firstLineIndent) || 0);
     const leftIndent = Math.max(0, Number(para.leftIndent) || 0);
     const rightIndent = Math.max(0, Number(para.rightIndent) || 0);
@@ -6860,15 +1754,12 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       const indent = lineIdx === 0 ? firstLineIndent : leftIndent;
       return Math.max(20, maxWidth - indent - rightIndent);
     };
-
     const lines = [];
     let currentLineRuns = [];
     let currentLineWidth = 0;
     let currentMaxFs = 0;
-
     const paraTabs = Array.isArray(para.tabs) ? para.tabs : null;
     const paraDefaultTab = Number(para.defaultTabStops) || 0;
-
     const pushCurrentLine = () => {
       lines.push({
         runs: currentLineRuns,
@@ -6876,13 +1767,12 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         maxFontSize: currentMaxFs || defaultFs,
         lineIndexInPara: lines.length,
         tabs: paraTabs,
-        defaultTabStops: paraDefaultTab,
+        defaultTabStops: paraDefaultTab
       });
       currentLineRuns = [];
       currentLineWidth = 0;
       currentMaxFs = 0;
     };
-
     const appendPiece = (run, font, runFs, text, width) => {
       const last = currentLineRuns[currentLineRuns.length - 1];
       if (last && last.font === font && last._runRef === run) {
@@ -6894,27 +1784,23 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       currentLineWidth += width;
       currentMaxFs = Math.max(currentMaxFs, runFs);
     };
-
     const runItems = runs.map((run) => ({
       run,
       font: buildFont(run),
       runFs: Math.max(10, Number(run.fontSize) || defaultFs),
-      tokens: tokenizeRunText(run.text),
+      tokens: tokenizeRunText(run.text)
     }));
-    const decChar = typeof para.decimalTab === "string" && para.decimalTab.length > 0
-      ? para.decimalTab
-      : ".";
-
+    const decChar = typeof para.decimalTab === "string" && para.decimalTab.length > 0 ? para.decimalTab : ".";
     const measureTabFieldAhead = (startRunIdx, startTokIdx) => {
       let fullW = 0;
       let beforeDecW = 0;
       let foundDec = false;
-      for (let r = startRunIdx; r < runItems.length; r++) {
+      for (let r = startRunIdx;r < runItems.length; r++) {
         const item = runItems[r];
         ctx.font = item.font;
         const tStart = r === startRunIdx ? startTokIdx + 1 : 0;
         let stop = false;
-        for (let k = tStart; k < item.tokens.length; k++) {
+        for (let k = tStart;k < item.tokens.length; k++) {
           const t = item.tokens[k];
           if (t.isTab || t.isBreak) {
             stop = true;
@@ -6924,9 +1810,7 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
           if (!foundDec) {
             const decIdx = t.text.indexOf(decChar);
             if (decIdx >= 0) {
-              beforeDecW += decIdx > 0
-                ? measureRunText(ctx, item.run, t.text.slice(0, decIdx), charCache)
-                : 0;
+              beforeDecW += decIdx > 0 ? measureRunText(ctx, item.run, t.text.slice(0, decIdx), charCache) : 0;
               foundDec = true;
             } else {
               beforeDecW += tw;
@@ -6934,30 +1818,25 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
           }
           fullW += tw;
         }
-        if (stop) break;
+        if (stop)
+          break;
       }
       return { fullW, beforeDecW: foundDec ? beforeDecW : fullW };
     };
-
-    for (let runIdx = 0; runIdx < runItems.length; runIdx++) {
+    for (let runIdx = 0;runIdx < runItems.length; runIdx++) {
       const { run, font, runFs, tokens } = runItems[runIdx];
       ctx.font = font;
-
-      for (let tIdx = 0; tIdx < tokens.length; tIdx++) {
+      for (let tIdx = 0;tIdx < tokens.length; tIdx++) {
         const tok = tokens[tIdx];
         if (tok.isBreak) {
           pushCurrentLine();
           continue;
         }
-
         if (tok.isTab) {
           let stopInfo = nextTabStopInfo(currentLineWidth, paraTabs);
-          if (!stopInfo || (stopInfo.alignment === 0 && !stopInfo.leader)) {
+          if (!stopInfo || stopInfo.alignment === 0 && !stopInfo.leader) {
             let tabAdv = tabAdvanceWidth(currentLineWidth, paraTabs, paraDefaultTab, runFs);
-            if (
-              currentLineWidth + tabAdv > lineMaxWidth(lines.length) &&
-              currentLineRuns.length > 0
-            ) {
+            if (currentLineWidth + tabAdv > lineMaxWidth(lines.length) && currentLineRuns.length > 0) {
               pushCurrentLine();
               tabAdv = tabAdvanceWidth(0, paraTabs, paraDefaultTab, runFs);
             }
@@ -6966,24 +1845,12 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
           }
           const field = measureTabFieldAhead(runIdx, tIdx);
           ctx.font = font;
-          const anchorFor = (st) =>
-            st.alignment === 1
-              ? field.fullW / 2
-              : st.alignment === 2
-              ? field.fullW
-              : st.alignment === 3
-              ? field.beforeDecW
-              : 0;
+          const anchorFor = (st) => st.alignment === 1 ? field.fullW / 2 : st.alignment === 2 ? field.fullW : st.alignment === 3 ? field.beforeDecW : 0;
           let tabAdv = Math.max(0, stopInfo.pos - currentLineWidth - anchorFor(stopInfo));
-          if (
-            currentLineWidth + tabAdv > lineMaxWidth(lines.length) &&
-            currentLineRuns.length > 0
-          ) {
+          if (currentLineWidth + tabAdv > lineMaxWidth(lines.length) && currentLineRuns.length > 0) {
             pushCurrentLine();
             stopInfo = nextTabStopInfo(0, paraTabs);
-            tabAdv = stopInfo
-              ? Math.max(0, stopInfo.pos - anchorFor(stopInfo))
-              : tabAdvanceWidth(0, paraTabs, paraDefaultTab, runFs);
+            tabAdv = stopInfo ? Math.max(0, stopInfo.pos - anchorFor(stopInfo)) : tabAdvanceWidth(0, paraTabs, paraDefaultTab, runFs);
           }
           currentLineRuns.push({
             ...run,
@@ -6992,22 +1859,19 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
             font,
             width: tabAdv,
             isTabRun: true,
-            tabLeader: stopInfo?.leader || "",
+            tabLeader: stopInfo?.leader || ""
           });
           currentLineWidth += tabAdv;
           currentMaxFs = Math.max(currentMaxFs, runFs);
           continue;
         }
-
         const tokW = measureRunText(ctx, run, tok.text, charCache);
         const maxW = lineMaxWidth(lines.length);
-
-        if ((currentLineWidth + tokW) > maxW && currentLineRuns.length > 0) {
+        if (currentLineWidth + tokW > maxW && currentLineRuns.length > 0) {
           if (tok.isSpace) {
             pushCurrentLine();
             continue;
           }
-
           let carriedText = "";
           let carriedRun = null;
           if (NO_LINE_START_RE.test(tok.text) && currentLineRuns.length > 0) {
@@ -7024,22 +1888,14 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
               ctx.font = font;
             }
           }
-
           pushCurrentLine();
           if (carriedText && carriedRun) {
             ctx.font = carriedRun.font;
             const cw = measureRunText(ctx, carriedRun, carriedText, charCache);
-            appendPiece(
-              carriedRun._runRef || carriedRun,
-              carriedRun.font,
-              carriedRun.fontSize || runFs,
-              carriedText,
-              cw,
-            );
+            appendPiece(carriedRun._runRef || carriedRun, carriedRun.font, carriedRun.fontSize || runFs, carriedText, cw);
             ctx.font = font;
           }
         }
-
         if (tok.isWord && tokW > lineMaxWidth(lines.length) && currentLineRuns.length === 0) {
           let seg = "";
           for (const ch of tok.text) {
@@ -7058,88 +1914,54 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
           }
           continue;
         }
-
-        if (
-          NO_LINE_END_RE.test(tok.text) &&
-          tIdx + 1 < tokens.length &&
-          currentLineRuns.length > 0
-        ) {
+        if (NO_LINE_END_RE.test(tok.text) && tIdx + 1 < tokens.length && currentLineRuns.length > 0) {
           const nextTok = tokens[tIdx + 1];
-          const nextW = nextTok.isBreak
-            ? 0
-            : nextTok.isTab
-            ? tabAdvanceWidth(currentLineWidth + tokW, paraTabs, paraDefaultTab, runFs)
-            : measureRunText(ctx, run, nextTok.text, charCache);
+          const nextW = nextTok.isBreak ? 0 : nextTok.isTab ? tabAdvanceWidth(currentLineWidth + tokW, paraTabs, paraDefaultTab, runFs) : measureRunText(ctx, run, nextTok.text, charCache);
           if (currentLineWidth + tokW + nextW > lineMaxWidth(lines.length)) {
             pushCurrentLine();
           }
         }
-
         appendPiece(run, font, runFs, tok.text, tokW);
       }
     }
-
     if (currentLineRuns.length > 0 || lines.length === 0) {
       pushCurrentLine();
     }
     return lines;
   }
-
   function resolveLineSpacingMetrics(ctx, para, line, fallbackFontSize) {
     const runs = line.runs || [];
     const lineText = runs.map((r) => r.text || "").join("");
     const hasCjk = hasCjkChars(lineText);
-    const hasMono = runs.length > 0
-      ? runs.some((r) => isMonoFont(r?.fontName))
-      : isMonoFont(para.fontName);
-    const hasCjkFont = runs.length > 0
-      ? runs.some((r) => isCjkFont(r?.fontName) && !isMonoFont(r?.fontName))
-      : isCjkFont(para.fontName) && !isMonoFont(para.fontName);
-    const hasCjkMono = runs.length > 0
-      ? runs.some((r) => isCjkFont(r?.fontName) && isMonoFont(r?.fontName))
-      : isCjkFont(para.fontName) && isMonoFont(para.fontName);
-    const maxFs = Math.max(
-      10,
-      Number(line.maxFontSize) || Number(para.fontSize) || fallbackFontSize,
-    );
-
+    const hasMono = runs.length > 0 ? runs.some((r) => isMonoFont(r?.fontName)) : isMonoFont(para.fontName);
+    const hasCjkFont = runs.length > 0 ? runs.some((r) => isCjkFont(r?.fontName) && !isMonoFont(r?.fontName)) : isCjkFont(para.fontName) && !isMonoFont(para.fontName);
+    const hasCjkMono = runs.length > 0 ? runs.some((r) => isCjkFont(r?.fontName) && isMonoFont(r?.fontName)) : isCjkFont(para.fontName) && isMonoFont(para.fontName);
+    const maxFs = Math.max(10, Number(line.maxFontSize) || Number(para.fontSize) || fallbackFontSize);
     let lineAscent = 0;
     let lineDescent = 0;
     for (const run of runs) {
-      if (!run.text) continue;
+      if (!run.text)
+        continue;
       const fs = Math.max(10, Number(run.fontSize) || maxFs);
       const m = measureFontMetrics(ctx, run.font, fs, hasCjk || hasCjkFont);
       lineAscent = Math.max(lineAscent, m.ascent);
       lineDescent = Math.max(lineDescent, m.descent);
     }
     if (lineAscent <= 0) {
-      const fallbackFont = runs[0]?.font ||
-        buildFont({ fontSize: maxFs, fontName: para.fontName });
+      const fallbackFont = runs[0]?.font || buildFont({ fontSize: maxFs, fontName: para.fontName });
       const m = measureFontMetrics(ctx, fallbackFont, maxFs, hasCjk || hasCjkFont);
       lineAscent = m.ascent > 0 ? m.ascent : maxFs * 0.85;
       lineDescent = m.descent >= 0 ? m.descent : maxFs * 0.15;
     }
-
-    const minBaseRatio = hasMono ? 1.19 : hasCjkFont ? 1.0 : 1.18;
+    const minBaseRatio = hasMono ? 1.19 : hasCjkFont ? 1 : 1.18;
     const baseAscDesc = Math.max(lineAscent + lineDescent, maxFs * minBaseRatio);
-    const leadingPx = hasCjkFont
-      ? maxFs * 0.5
-      : hasCjk && !hasCjkMono
-      ? Math.max(0, maxFs * 0.5 - Math.max(0, lineDescent - maxFs * 0.12))
-      : 0;
-
+    const leadingPx = hasCjkFont ? maxFs * 0.5 : hasCjk && !hasCjkMono ? Math.max(0, maxFs * 0.5 - Math.max(0, lineDescent - maxFs * 0.12)) : 0;
     const ls = para.lineSpacing;
     const mode = Number.isFinite(ls?.mode) ? Number(ls.mode) : 0;
-    const rawAmt = Number.isFinite(ls?.amount)
-      ? Number(ls.amount)
-      : Number.isFinite(para.lineHeight) && Number(para.lineHeight) > 0
-      ? Number(para.lineHeight)
-      : 1.2;
-
+    const rawAmt = Number.isFinite(ls?.amount) ? Number(ls.amount) : Number.isFinite(para.lineHeight) && Number(para.lineHeight) > 0 ? Number(para.lineHeight) : 1.2;
     const naturalH = baseAscDesc + leadingPx;
     let lineHeightPx = naturalH;
     let extraAboveBaseline = 0;
-
     if (mode === 1) {
       lineHeightPx = Math.max(naturalH, rawAmt);
       extraAboveBaseline = Math.max(0, lineHeightPx - naturalH);
@@ -7153,54 +1975,56 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       lineHeightPx = naturalH + Math.max(0, rawAmt);
       extraAboveBaseline = 0;
     } else {
-      const mult = rawAmt > 0 ? rawAmt : 1.0;
+      const mult = rawAmt > 0 ? rawAmt : 1;
       const scaledBase = baseAscDesc * mult;
       extraAboveBaseline = Math.max(0, scaledBase - baseAscDesc);
-      // 段落前余白(spaceBefore)と併用される 0.2 等の上限クランプ解除（下限1pxのみ維持）
       lineHeightPx = Math.max(1, scaledBase + leadingPx);
     }
-
     return {
       hasCjk,
       lineAscent,
       lineDescent,
       extraAboveBaseline,
-      lineHeightPx,
+      lineHeightPx
     };
   }
-
   function computeColumnGeometry(columns, contentLeft, contentW) {
-    if (!columns || !Number.isFinite(contentW) || contentW <= 0) return null;
+    if (!columns || !Number.isFinite(contentW) || contentW <= 0)
+      return null;
     let cols = null;
     if (columns.mode === "equal") {
       const count = Math.max(1, Math.round(Number(columns.count) || 1));
-      if (count < 2) return null;
+      if (count < 2)
+        return null;
       const gap = Math.max(0, Number(columns.gap) || 0);
       const colW = (contentW - gap * (count - 1)) / count;
-      if (colW < 20) return null;
+      if (colW < 20)
+        return null;
       cols = Array.from({ length: count }, (_, i) => ({
         x: contentLeft + i * (colW + gap),
-        width: colW,
+        width: colW
       }));
     } else if (columns.mode === "nonEqual") {
       const following = Array.isArray(columns.following) ? columns.following : [];
-      if (following.length === 0) return null;
+      if (following.length === 0)
+        return null;
       const widths = [Number(columns.first) || 0, ...following.map((f) => Number(f?.width) || 0)];
       const gaps = following.map((f) => Math.max(0, Number(f?.gap) || 0));
-      if (widths.some((w) => w < 20)) return null;
+      if (widths.some((w) => w < 20))
+        return null;
       const total = widths.reduce((s, w) => s + w, 0) + gaps.reduce((s, g) => s + g, 0);
       const scale = total > contentW && total > 0 ? contentW / total : 1;
       cols = [];
       let x = contentLeft;
-      for (let i = 0; i < widths.length; i++) {
+      for (let i = 0;i < widths.length; i++) {
         cols.push({ x, width: widths[i] * scale });
         x += widths[i] * scale + (i < gaps.length ? gaps[i] * scale : 0);
       }
     }
-    if (!cols || cols.length < 2) return null;
+    if (!cols || cols.length < 2)
+      return null;
     return { columns: cols };
   }
-
   function assignColumnsToLines(columns, lines, columnHeight) {
     const colCount = columns.length;
     const colOf = new Array(lines.length).fill(0);
@@ -7209,20 +2033,16 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     let prevLh = 0;
     if (columnHeight === null) {
       const per = Math.max(1, Math.ceil(lines.length / colCount));
-      for (let i = 0; i < lines.length; i++) {
+      for (let i = 0;i < lines.length; i++) {
         colOf[i] = Math.min(colCount - 1, Math.floor(i / per));
       }
     } else {
       let colIdx = 0;
       let colUsed = 0;
-      for (let i = 0; i < lines.length; i++) {
+      for (let i = 0;i < lines.length; i++) {
         const line = lines[i];
         const gap = paraGap(line, prevY, prevLh);
-        if (
-          colIdx < colCount - 1 &&
-          colUsed > 0 &&
-          colUsed + gap + line.lineHeightPx > columnHeight
-        ) {
+        if (colIdx < colCount - 1 && colUsed > 0 && colUsed + gap + line.lineHeightPx > columnHeight) {
           colIdx++;
           colUsed = line.lineHeightPx;
         } else {
@@ -7237,7 +2057,7 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     prevY = 0;
     prevLh = 0;
     let lastCol = -1;
-    for (let i = 0; i < lines.length; i++) {
+    for (let i = 0;i < lines.length; i++) {
       const line = lines[i];
       const c = colOf[i];
       const gap = paraGap(line, prevY, prevLh);
@@ -7256,24 +2076,7 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     }
     return colYs;
   }
-
-  /**
-   * 下線・打ち消し線 (run全体 または wordOnly 単語単位) を描画する
-   */
-  function drawTextDecorationLine(
-    ctx,
-    y,
-    color,
-    lineWidth,
-    wordOnly,
-    curX,
-    run,
-    charEntries,
-    lineTabs,
-    lineDefaultTab,
-    runStartPos,
-    charCache,
-  ) {
+  function drawTextDecorationLine(ctx, y, color, lineWidth, wordOnly, curX, run, charEntries, lineTabs, lineDefaultTab, runStartPos, charCache) {
     ctx.strokeStyle = color;
     ctx.lineWidth = lineWidth;
     if (!wordOnly) {
@@ -7283,24 +2086,14 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       ctx.stroke();
       return;
     }
-    const entries = charEntries ||
-      collectCharEntries(
-        ctx,
-        run.font,
-        String(run.text || ""),
-        run.width,
-        charCache,
-        run,
-        lineTabs,
-        lineDefaultTab,
-        runStartPos,
-      );
+    const entries = charEntries || collectCharEntries(ctx, run.font, String(run.text || ""), run.width, charCache, run, lineTabs, lineDefaultTab, runStartPos);
     let segStart = null;
     let segW = 0;
     let penX = curX;
     for (const entry of entries) {
       if (!/\s/.test(entry.ch)) {
-        if (segStart === null) segStart = penX;
+        if (segStart === null)
+          segStart = penX;
         segW += entry.width;
       } else if (segStart !== null && segW > 0) {
         ctx.beginPath();
@@ -7319,39 +2112,24 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       ctx.stroke();
     }
   }
-
-  function drawStyledLineRuns(
-    ctx,
-    line,
-    lineStartX,
-    baselineY,
-    textLines,
-    charCache,
-    lineTransform = null,
-  ) {
+  function drawStyledLineRuns(ctx, line, lineStartX, baselineY, textLines, charCache, lineTransform = null) {
     const pdfRuns = [];
     let curX = lineStartX;
     const { lineAscent, lineDescent } = line;
     for (const run of line.runs || []) {
-      if (!run.text) continue;
+      if (!run.text)
+        continue;
       ctx.font = run.font;
       const fillColor = String(run.color || "#000000");
       const baseFs = Math.max(10, Number(run.fontSize) || 20);
-      const fs = run.superscript === 1 || run.superscript === 2
-        ? Math.max(8, Math.round(baseFs * 0.65))
-        : baseFs;
+      const fs = run.superscript === 1 || run.superscript === 2 ? Math.max(8, Math.round(baseFs * 0.65)) : baseFs;
       const baselineShift = Number(run.baselineShift) || 0;
-      const runBaselineY = (run.superscript === 1
-        ? baselineY - baseFs * 0.35
-        : run.superscript === 2
-        ? baselineY + baseFs * 0.2
-        : baselineY) - baselineShift;
-
+      const runBaselineY = (run.superscript === 1 ? baselineY - baseFs * 0.35 : run.superscript === 2 ? baselineY + baseFs * 0.2 : baselineY) - baselineShift;
       if (run.isTabRun) {
         if (run.tabLeader && run.width > 0) {
           ctx.fillStyle = fillColor;
           const lw = Math.max(2, Number(ctx.measureText(run.tabLeader).width) || fs * 0.4);
-          const maxEndX = curX + Math.min(run.width, 10000) - 1;
+          const maxEndX = curX + Math.min(run.width, 1e4) - 1;
           let lx = curX + 2;
           while (lx + lw <= maxEndX) {
             ctx.fillText(run.tabLeader, lx, runBaselineY);
@@ -7364,33 +2142,19 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
             fontSize: fs,
             isMono: isMonoFont(run.fontName),
             width: run.width,
-            chars: [{ ch: "\t", width: run.width }],
+            chars: [{ ch: "\t", width: run.width }]
           });
         }
         curX += run.width;
         continue;
       }
-
       if (run.backgroundColor) {
         ctx.fillStyle = run.backgroundColor;
-        ctx.fillRect(
-          curX,
-          baselineY - lineAscent,
-          run.width + 1,
-          Math.max((line.maxFontSize || 24) * 1.15, lineAscent + lineDescent),
-        );
+        ctx.fillRect(curX, baselineY - lineAscent, run.width + 1, Math.max((line.maxFontSize || 24) * 1.15, lineAscent + lineDescent));
       }
-
       let runFillStyle = fillColor;
       if (run.textFillGradient) {
-        runFillStyle = buildCanvasFillStyle(
-          ctx,
-          { fillGradient: run.textFillGradient, fillColor },
-          curX,
-          runBaselineY - lineAscent,
-          Math.max(1, run.width),
-          Math.max(1, lineAscent + lineDescent),
-        ) || fillColor;
+        runFillStyle = buildCanvasFillStyle(ctx, { fillGradient: run.textFillGradient, fillColor }, curX, runBaselineY - lineAscent, Math.max(1, run.width), Math.max(1, lineAscent + lineDescent)) || fillColor;
       }
       ctx.fillStyle = runFillStyle;
       if (run.textShadow) {
@@ -7399,37 +2163,20 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       const tracking = Number(run.tracking) || 0;
       const runText = String(run.text);
       const hasTab = runText.indexOf("\t") >= 0;
-      const hasPalt = Array.from(runText).some((ch) =>
-        isPaltChar(ch)
-      );
+      const hasPalt = Array.from(runText).some((ch) => isPaltChar(ch));
       const lineTabs = Array.isArray(line.tabs) ? line.tabs : null;
       const lineDefaultTab = Number(line.defaultTabStops) || 0;
       const runStartPos = curX - lineStartX;
-      const charEntries = (tracking !== 0 || hasTab || hasPalt || textLines)
-        ? collectCharEntries(
-          ctx,
-          run.font,
-          runText,
-          run.width,
-          charCache,
-          run,
-          lineTabs,
-          lineDefaultTab,
-          runStartPos,
-        )
-        : null;
+      const charEntries = tracking !== 0 || hasTab || hasPalt || textLines ? collectCharEntries(ctx, run.font, runText, run.width, charCache, run, lineTabs, lineDefaultTab, runStartPos) : null;
       if (!charEntries) {
         ctx.fillText(runText, curX, runBaselineY);
-        if (
-          run.textStroke?.color && run.textStroke?.width > 0 && typeof ctx.strokeText === "function"
-        ) {
+        if (run.textStroke?.color && run.textStroke?.width > 0 && typeof ctx.strokeText === "function") {
           ctx.strokeStyle = run.textStroke.color;
           ctx.lineWidth = run.textStroke.width;
           ctx.strokeText(runText, curX, runBaselineY);
         }
       } else {
-        const strokeRun = run.textStroke?.color && run.textStroke?.width > 0 &&
-          typeof ctx.strokeText === "function";
+        const strokeRun = run.textStroke?.color && run.textStroke?.width > 0 && typeof ctx.strokeText === "function";
         if (strokeRun) {
           ctx.strokeStyle = run.textStroke.color;
           ctx.lineWidth = run.textStroke.width;
@@ -7437,17 +2184,20 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         let penX = curX;
         let segStart = 0;
         const drawSeg = (from, to) => {
-          if (to <= from) return;
+          if (to <= from)
+            return;
           const segText = charEntries.slice(from, to).map((e) => e.ch).join("");
           ctx.fillText(segText, penX, runBaselineY);
-          if (strokeRun) ctx.strokeText(segText, penX, runBaselineY);
+          if (strokeRun)
+            ctx.strokeText(segText, penX, runBaselineY);
         };
         const flushSeg = (to) => {
           drawSeg(segStart, to);
-          for (let k = segStart; k < to; k++) penX += charEntries[k].width;
+          for (let k = segStart;k < to; k++)
+            penX += charEntries[k].width;
           segStart = to;
         };
-        for (let i = 0; i < charEntries.length; i++) {
+        for (let i = 0;i < charEntries.length; i++) {
           const ch = charEntries[i].ch;
           if (ch === "\t") {
             flushSeg(i);
@@ -7459,7 +2209,8 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
             flushSeg(i);
             const trimmedLeft = charEntries[i].width;
             ctx.fillText(ch, penX - trimmedLeft, runBaselineY);
-            if (strokeRun) ctx.strokeText(ch, penX - trimmedLeft, runBaselineY);
+            if (strokeRun)
+              ctx.strokeText(ch, penX - trimmedLeft, runBaselineY);
             penX += trimmedLeft;
             segStart = i + 1;
             continue;
@@ -7467,65 +2218,28 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
           const mustBreak = tracking !== 0 || isPaltChar(ch);
           if (mustBreak || i === charEntries.length - 1) {
             drawSeg(segStart, i + 1);
-            for (let k = segStart; k <= i; k++) penX += charEntries[k].width;
+            for (let k = segStart;k <= i; k++)
+              penX += charEntries[k].width;
             segStart = i + 1;
           }
         }
       }
-      if (run.textShadow) clearCanvasShadow(ctx);
-
+      if (run.textShadow)
+        clearCanvasShadow(ctx);
       if (textLines && run.text.length > 0) {
         pdfRuns.push({
           text: run.text,
           fontSize: fs,
           isMono: isMonoFont(run.fontName),
           width: run.width,
-          chars: charEntries ||
-            collectCharEntries(
-              ctx,
-              run.font,
-              runText,
-              run.width,
-              charCache,
-              run,
-              lineTabs,
-              lineDefaultTab,
-              runStartPos,
-            ),
+          chars: charEntries || collectCharEntries(ctx, run.font, runText, run.width, charCache, run, lineTabs, lineDefaultTab, runStartPos)
         });
       }
-
       if (run.underline) {
-        drawTextDecorationLine(
-          ctx,
-          runBaselineY + Math.max(2, lineDescent * 0.45),
-          run.underlineColor || fillColor,
-          Number(run.underlineWidth) > 0 ? Number(run.underlineWidth) : Math.max(1, fs * 0.06),
-          Boolean(run.wordUnderline),
-          curX,
-          run,
-          charEntries,
-          lineTabs,
-          lineDefaultTab,
-          runStartPos,
-          charCache,
-        );
+        drawTextDecorationLine(ctx, runBaselineY + Math.max(2, lineDescent * 0.45), run.underlineColor || fillColor, Number(run.underlineWidth) > 0 ? Number(run.underlineWidth) : Math.max(1, fs * 0.06), Boolean(run.wordUnderline), curX, run, charEntries, lineTabs, lineDefaultTab, runStartPos, charCache);
       }
       if (run.strikethru) {
-        drawTextDecorationLine(
-          ctx,
-          runBaselineY - lineAscent * 0.36,
-          run.strikethruColor || fillColor,
-          Number(run.strikethruWidth) > 0 ? Number(run.strikethruWidth) : Math.max(1.5, fs * 0.07),
-          Boolean(run.wordStrikethru),
-          curX,
-          run,
-          charEntries,
-          lineTabs,
-          lineDefaultTab,
-          runStartPos,
-          charCache,
-        );
+        drawTextDecorationLine(ctx, runBaselineY - lineAscent * 0.36, run.strikethruColor || fillColor, Number(run.strikethruWidth) > 0 ? Number(run.strikethruWidth) : Math.max(1.5, fs * 0.07), Boolean(run.wordStrikethru), curX, run, charEntries, lineTabs, lineDefaultTab, runStartPos, charCache);
       }
       if (run.rubyText) {
         const rubyFs = Math.max(6, Math.round(fs * 0.5));
@@ -7540,22 +2254,15 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       }
       curX += run.width;
     }
-
     if (textLines && pdfRuns.some((r) => r.text.trim().length > 0)) {
       const entry = {
         x: lineStartX,
         y: baselineY,
         fontSize: pdfRuns[0].fontSize,
-        runs: pdfRuns,
+        runs: pdfRuns
       };
-      if (lineTransform && lineTransform.angleDeg) {
-        const rotated = rotatePointAround(
-          lineStartX,
-          baselineY,
-          lineTransform.cx,
-          lineTransform.cy,
-          lineTransform.angleDeg,
-        );
+      if (lineTransform?.angleDeg) {
+        const rotated = rotatePointAround(lineStartX, baselineY, lineTransform.cx, lineTransform.cy, lineTransform.angleDeg);
         entry.x = rotated.x;
         entry.y = rotated.y;
         entry.angle = lineTransform.angleDeg;
@@ -7563,94 +2270,68 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       textLines.push(entry);
     }
   }
-
-  function drawRichTextItem(
-    ctx,
-    block,
-    sceneW,
-    _sceneH,
-    textLines = null,
-    charCache = new Map(),
-  ) {
+  function drawRichTextItem(ctx, block, sceneW, _sceneH, textLines = null, charCache = new Map) {
     const pad = block.padding || { top: 4, right: 4, bottom: 4, left: 4 };
     const align = block.align || "left";
     const blockFallbackFs = Math.max(10, Number(block.fontSize) || 24);
-    const paragraphs = block.paragraphs?.length ? block.paragraphs : [{
-      align,
-      lineHeight: block.lineHeight || 1.25,
-      lineSpacing: block.lineSpacing || null,
-      spaceBefore: 0,
-      spaceAfter: 0,
-      fontSize: blockFallbackFs,
-      runs: [{
-        text: String(block.plainText || block.text || ""),
+    const paragraphs = block.paragraphs?.length ? block.paragraphs : [
+      {
+        align,
+        lineHeight: block.lineHeight || 1.25,
+        lineSpacing: block.lineSpacing || null,
+        spaceBefore: 0,
+        spaceAfter: 0,
         fontSize: blockFallbackFs,
-        color: block.color || "#000000",
-        bold: block.bold,
-        italic: block.italic,
-      }],
-    }];
-
+        runs: [
+          {
+            text: String(block.plainText || block.text || ""),
+            fontSize: blockFallbackFs,
+            color: block.color || "#000000",
+            bold: block.bold,
+            italic: block.italic
+          }
+        ]
+      }
+    ];
     const boxLeft = Number(block.resolvedX ?? block.x) || 0;
     const boxTop = Number(block.resolvedY ?? block.y) || 0;
     const rawW = Number(block.width) || 200;
     const rawH = Number(block.height) || 48;
     const isAutoWidthBox = Number(block.geomWidth || 0) === 0;
     const hasExplicitHeight = Number(block.geomHeight || 0) > 0 || Boolean(block.hasExplicitBox);
-
-    let wrapWidth = isAutoWidthBox
-      ? (align === "left" &&
-          Math.abs(Number(block.angle || 0)) < 0.01 &&
-          boxLeft >= 0 &&
-          boxLeft < sceneW - 100
-        ? Math.max(200, Math.max(rawW, sceneW - boxLeft) - pad.left - pad.right)
-        : Number.POSITIVE_INFINITY)
-      : Math.max(20, rawW - pad.left - pad.right);
-
-    const columnGeom = isAutoWidthBox
-      ? null
-      : computeColumnGeometry(block.columns, boxLeft + pad.left, wrapWidth);
+    let wrapWidth = isAutoWidthBox ? align === "left" && Math.abs(Number(block.angle || 0)) < 0.01 && boxLeft >= 0 && boxLeft < sceneW - 100 ? Math.max(200, Math.max(rawW, sceneW - boxLeft) - pad.left - pad.right) : Number.POSITIVE_INFINITY : Math.max(20, rawW - pad.left - pad.right);
+    const columnGeom = isAutoWidthBox ? null : computeColumnGeometry(block.columns, boxLeft + pad.left, wrapWidth);
     if (columnGeom) {
       wrapWidth = Math.min(...columnGeom.columns.map((c) => c.width));
     }
-
     if (!columnGeom) {
-      const isHeaderTitle = !String(block.plainText || "").includes("\n") &&
-        boxTop < 90 &&
-        align === "left" &&
-        wrapWidth > 400;
+      const isHeaderTitle = !String(block.plainText || "").includes(`
+`) && boxTop < 90 && align === "left" && wrapWidth > 400;
       if (isHeaderTitle && paragraphs.length === 1) {
         const headerLimit = Math.max(400, sceneW - block.x - pad.left - 64);
         wrapWidth = Math.min(wrapWidth, headerLimit);
       }
     }
-
     const layoutParagraphs = (scaleFactor) => {
       const out = [];
       let yOff = 0;
       let prevAfter = 0;
       let firstSeen = false;
-      for (let paraIdx = 0; paraIdx < paragraphs.length; paraIdx++) {
+      for (let paraIdx = 0;paraIdx < paragraphs.length; paraIdx++) {
         const para = paragraphs[paraIdx];
-        const scaledPara = scaleFactor < 1
-          ? {
-            ...para,
-            fontSize: Math.max(
-              10,
-              Math.round((Number(para.fontSize) || blockFallbackFs) * scaleFactor),
-            ),
-            runs: (para.runs || []).map((r) => ({
-              ...r,
-              fontSize: Math.max(10, Math.round((Number(r.fontSize) || 24) * scaleFactor)),
-            })),
-          }
-          : para;
+        const scaledPara = scaleFactor < 1 ? {
+          ...para,
+          fontSize: Math.max(10, Math.round((Number(para.fontSize) || blockFallbackFs) * scaleFactor)),
+          runs: (para.runs || []).map((r) => ({
+            ...r,
+            fontSize: Math.max(10, Math.round((Number(r.fontSize) || 24) * scaleFactor))
+          }))
+        } : para;
         if (firstSeen) {
           yOff += Math.max(prevAfter, Math.max(0, Number(para.spaceBefore) || 0));
         }
         firstSeen = true;
         prevAfter = Math.max(0, Number(para.spaceAfter) || 0);
-
         const lines = wrapStyledParagraph(ctx, scaledPara, wrapWidth, blockFallbackFs, charCache);
         const firstIndent = Math.max(0, Number(para.firstLineIndent) || 0);
         const leftIndent = Math.max(0, Number(para.leftIndent) || 0);
@@ -7669,27 +2350,23 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
             ruleOffset: para.ruleOffset || null,
             ruleWidth: para.ruleWidth ?? null,
             indentLeft: line.lineIndexInPara === 0 ? firstIndent : leftIndent,
-            indentRight: rightIndent,
+            indentRight: rightIndent
           });
           yOff += metrics.lineHeightPx;
         }
       }
       return out;
     };
-
     let wrappedLines = layoutParagraphs(1);
-    if (wrappedLines.length === 0) return;
-
+    if (wrappedLines.length === 0)
+      return;
     let columnInkHeights = null;
     if (block.shrinkToFit && hasExplicitHeight) {
       const contentH = Math.max(0, rawH - pad.top - pad.bottom);
       const calcInkH = (ls) => {
         const f = ls[0];
         const l = ls[ls.length - 1];
-        return Math.max(
-          0,
-          l.yOffset + l.extraAboveBaseline + l.lineAscent + l.lineDescent - f.extraAboveBaseline,
-        );
+        return Math.max(0, l.yOffset + l.extraAboveBaseline + l.lineAscent + l.lineDescent - f.extraAboveBaseline);
       };
       const overflows = (ls) => {
         if (columnGeom) {
@@ -7711,23 +2388,14 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       const columnHeight = hasExplicitHeight ? Math.max(0, rawH - pad.top - pad.bottom) : null;
       columnInkHeights = assignColumnsToLines(columnGeom.columns, wrappedLines, columnHeight);
     }
-
     const firstLine = wrappedLines[0];
     const lastLine = wrappedLines[wrappedLines.length - 1];
     const inkTopOffset = firstLine.extraAboveBaseline;
-    const inkBottom = lastLine.yOffset + lastLine.extraAboveBaseline + lastLine.lineAscent +
-      lastLine.lineDescent;
+    const inkBottom = lastLine.yOffset + lastLine.extraAboveBaseline + lastLine.lineAscent + lastLine.lineDescent;
     const inkHeight = Math.max(0, inkBottom - inkTopOffset);
     const maxLineW = Math.max(0, ...wrappedLines.map((l) => l.width));
     const effectiveW = isAutoWidthBox ? maxLineW + pad.left + pad.right : rawW;
-    const effectiveLeft = isAutoWidthBox && align === "center"
-      ? block.x - effectiveW / 2
-      : isAutoWidthBox && align === "right"
-      ? block.x - effectiveW
-      : isAutoWidthBox
-      ? block.x
-      : boxLeft;
-
+    const effectiveLeft = isAutoWidthBox && align === "center" ? block.x - effectiveW / 2 : isAutoWidthBox && align === "right" ? block.x - effectiveW : isAutoWidthBox ? block.x : boxLeft;
     let startY = boxTop + pad.top;
     if (hasExplicitHeight) {
       const contentH = Math.max(0, rawH - pad.top - pad.bottom);
@@ -7737,13 +2405,13 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         startY = boxTop + pad.top + Math.max(0, contentH - inkBottom);
       }
     }
-
     let columnStartYs = null;
     if (columnGeom) {
       const contentH = hasExplicitHeight ? Math.max(0, rawH - pad.top - pad.bottom) : 0;
       columnStartYs = columnGeom.columns.map((_c, c) => {
-        if (!hasExplicitHeight) return boxTop + pad.top;
-        const colInkH = columnInkHeights[c] || 0;
+        if (!hasExplicitHeight)
+          return boxTop + pad.top;
+        const colInkH = columnInkHeights?.[c] || 0;
         if (block.verticalAlign === "middle") {
           return boxTop + pad.top + Math.max(0, (contentH - colInkH) / 2);
         }
@@ -7753,204 +2421,445 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         return boxTop + pad.top;
       });
     }
-
     const frameX = isAutoWidthBox ? effectiveLeft : boxLeft;
     const frameW = isAutoWidthBox ? effectiveW : rawW;
-
-    withBoxFrame(
-      ctx,
-      {
-        x: frameX,
-        y: boxTop,
-        width: frameW,
-        height: rawH,
-        angle: block.angle,
-        ownOpacity: block.opacity,
-        inheritedOpacity: block.inheritedOpacity,
-        clipRect: block.hasExplicitBox
-          ? { x: boxLeft, y: boxTop, width: rawW, height: rawH }
-          : null,
-      },
-      ({ lineTransform }) => {
-        if (block.boxShapeStyle) {
-          const bs = block.boxShapeStyle;
-          const boxW = isAutoWidthBox ? effectiveW : rawW;
-          const boxH = Math.max(
-            Number(block.naturalHeight) || 0,
-            inkHeight + pad.top + pad.bottom,
-          );
-          const shapeTop = startY - pad.top;
-          const boxFill = buildCanvasFillStyle(ctx, bs, effectiveLeft, shapeTop, boxW, boxH);
-          if (boxFill) {
-            ctx.fillStyle = boxFill;
-            ctx.fillRect(effectiveLeft, shapeTop, boxW, boxH);
-          }
-          if (Number(bs.strokeWidth) > 0 && bs.strokeColor) {
-            ctx.strokeStyle = bs.strokeColor;
-            ctx.lineWidth = Number(bs.strokeWidth);
-            ctx.strokeRect(effectiveLeft, shapeTop, boxW, boxH);
+    withBoxFrame(ctx, {
+      x: frameX,
+      y: boxTop,
+      width: frameW,
+      height: rawH,
+      angle: block.angle,
+      ownOpacity: block.opacity,
+      inheritedOpacity: block.inheritedOpacity,
+      clipRect: block.hasExplicitBox ? { x: boxLeft, y: boxTop, width: rawW, height: rawH } : null
+    }, ({ lineTransform }) => {
+      if (block.boxShapeStyle) {
+        const bs = block.boxShapeStyle;
+        const boxW = isAutoWidthBox ? effectiveW : rawW;
+        const boxH = Math.max(Number(block.naturalHeight) || 0, inkHeight + pad.top + pad.bottom);
+        const shapeTop = startY - pad.top;
+        const boxFill = buildCanvasFillStyle(ctx, bs, effectiveLeft, shapeTop, boxW, boxH);
+        if (boxFill) {
+          ctx.fillStyle = boxFill;
+          ctx.fillRect(effectiveLeft, shapeTop, boxW, boxH);
+        }
+        if (Number(bs.strokeWidth) > 0 && bs.strokeColor) {
+          ctx.strokeStyle = bs.strokeColor;
+          ctx.lineWidth = Number(bs.strokeWidth);
+          ctx.strokeRect(effectiveLeft, shapeTop, boxW, boxH);
+        }
+      }
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      const borderGroups = new Map;
+      for (const line of wrappedLines) {
+        const colIdx = columnGeom ? line.column || 0 : -1;
+        const col = colIdx >= 0 && columnGeom ? columnGeom.columns[colIdx] : null;
+        const curY = col && columnStartYs ? columnStartYs[colIdx] + (line.columnYOffset || 0) : startY + line.yOffset;
+        const lineAlign = line.align || align;
+        const baseLeft = col ? col.x : effectiveLeft + pad.left;
+        const baseWidth = col ? col.width : effectiveW - pad.left - pad.right;
+        const contentLeft = baseLeft + (line.indentLeft || 0);
+        const contentW = Math.max(20, baseWidth - (line.indentLeft || 0) - (line.indentRight || 0));
+        let curX = contentLeft;
+        if (lineAlign === "center") {
+          curX = contentLeft + (contentW - line.width) / 2;
+        } else if (lineAlign === "right") {
+          curX = contentLeft + contentW - line.width;
+        }
+        const lineStartX = curX;
+        const { lineAscent, extraAboveBaseline } = line;
+        const baselineY = curY + lineAscent + extraAboveBaseline;
+        if (line.paraFillColor) {
+          ctx.fillStyle = line.paraFillColor;
+          ctx.fillRect(contentLeft, curY, contentW, line.lineHeightPx);
+        }
+        if (line.paraBorders > 0 && line.paraBorderStroke !== null) {
+          const gKey = `${line.paraIndex}:${colIdx}`;
+          const existing = borderGroups.get(gKey);
+          if (!existing) {
+            borderGroups.set(gKey, {
+              minX: contentLeft,
+              maxX: contentLeft + contentW,
+              minY: curY,
+              maxY: curY + line.lineHeightPx,
+              paraBorders: line.paraBorders,
+              paraBorderStroke: line.paraBorderStroke,
+              ruleOffset: line.ruleOffset,
+              ruleWidth: line.ruleWidth
+            });
+          } else {
+            existing.minX = Math.min(existing.minX, contentLeft);
+            existing.maxX = Math.max(existing.maxX, contentLeft + contentW);
+            existing.minY = Math.min(existing.minY, curY);
+            existing.maxY = Math.max(existing.maxY, curY + line.lineHeightPx);
           }
         }
-
-        ctx.textAlign = "left";
-        ctx.textBaseline = "alphabetic";
-
-        const borderGroups = new Map();
-        for (const line of wrappedLines) {
-          const colIdx = columnGeom ? line.column || 0 : -1;
-          const col = colIdx >= 0 ? columnGeom.columns[colIdx] : null;
-          const curY = col
-            ? columnStartYs[colIdx] + (line.columnYOffset || 0)
-            : startY + line.yOffset;
-          const lineAlign = line.align || align;
-          const baseLeft = col ? col.x : effectiveLeft + pad.left;
-          const baseWidth = col ? col.width : effectiveW - pad.left - pad.right;
-          const contentLeft = baseLeft + (line.indentLeft || 0);
-          const contentW = Math.max(
-            20,
-            baseWidth - (line.indentLeft || 0) - (line.indentRight || 0),
-          );
-          let curX = contentLeft;
-          if (lineAlign === "center") {
-            curX = contentLeft + (contentW - line.width) / 2;
-          } else if (lineAlign === "right") {
-            curX = contentLeft + contentW - line.width;
-          }
-
-          const lineStartX = curX;
-          const { lineAscent, extraAboveBaseline } = line;
-          const baselineY = curY + lineAscent + extraAboveBaseline;
-          if (line.paraFillColor) {
-            ctx.fillStyle = line.paraFillColor;
-            ctx.fillRect(contentLeft, curY, contentW, line.lineHeightPx);
-          }
-
-          if (line.paraBorders > 0 && line.paraBorderStroke !== null) {
-            const gKey = `${line.paraIndex}:${colIdx}`;
-            const existing = borderGroups.get(gKey);
-            if (!existing) {
-              borderGroups.set(gKey, {
-                minX: contentLeft,
-                maxX: contentLeft + contentW,
-                minY: curY,
-                maxY: curY + line.lineHeightPx,
-                paraBorders: line.paraBorders,
-                paraBorderStroke: line.paraBorderStroke,
-                ruleOffset: line.ruleOffset,
-                ruleWidth: line.ruleWidth,
-              });
-            } else {
-              existing.minX = Math.min(existing.minX, contentLeft);
-              existing.maxX = Math.max(existing.maxX, contentLeft + contentW);
-              existing.minY = Math.min(existing.minY, curY);
-              existing.maxY = Math.max(existing.maxY, curY + line.lineHeightPx);
-            }
-          }
-
-          drawStyledLineRuns(
-            ctx,
-            line,
-            lineStartX,
-            baselineY,
-            textLines,
-            charCache,
-            lineTransform,
-          );
+        drawStyledLineRuns(ctx, line, lineStartX, baselineY, textLines, charCache, lineTransform);
+      }
+      for (const grp of borderGroups.values()) {
+        const bMode = grp.paraBorders;
+        const st = grp.paraBorderStroke || {};
+        const lw = Number(st.width) > 0 ? Number(st.width) : Number(grp.ruleWidth) > 0 ? Number(grp.ruleWidth) : 1;
+        const ox = Number(grp.ruleOffset?.x || 0);
+        const oy = Number(grp.ruleOffset?.y || 0);
+        const bx1 = grp.minX + ox;
+        const bx2 = Math.max(bx1, grp.maxX - ox);
+        const by1 = grp.minY + oy;
+        const by2 = grp.maxY + oy;
+        const polylines = [];
+        ctx.beginPath();
+        if (bMode === 1 || bMode === 3 || bMode === 4) {
+          ctx.moveTo(bx1, by1);
+          ctx.lineTo(bx2, by1);
+          polylines.push([
+            { x: bx1, y: by1 },
+            { x: bx2, y: by1 }
+          ]);
         }
-
-        for (const grp of borderGroups.values()) {
-          const bMode = grp.paraBorders;
-          const st = grp.paraBorderStroke || {};
-          const lw = Number(st.width) > 0
-            ? Number(st.width)
-            : (Number(grp.ruleWidth) > 0 ? Number(grp.ruleWidth) : 1);
-          const ox = Number(grp.ruleOffset?.x || 0);
-          const oy = Number(grp.ruleOffset?.y || 0);
-          const bx1 = grp.minX + ox;
-          const bx2 = Math.max(bx1, grp.maxX - ox);
-          const by1 = grp.minY + oy;
-          const by2 = grp.maxY + oy;
-          const polylines = [];
-          ctx.beginPath();
-          if (bMode === 1 || bMode === 3 || bMode === 4) {
-            ctx.moveTo(bx1, by1);
-            ctx.lineTo(bx2, by1);
-            polylines.push([{ x: bx1, y: by1 }, { x: bx2, y: by1 }]);
-          }
-          if (bMode === 2 || bMode === 3 || bMode === 4) {
-            ctx.moveTo(bx1, by2);
-            ctx.lineTo(bx2, by2);
-            polylines.push([{ x: bx1, y: by2 }, { x: bx2, y: by2 }]);
-          }
-          if (bMode === 4) {
-            ctx.moveTo(bx1, by1);
-            ctx.lineTo(bx1, by2);
-            ctx.moveTo(bx2, by1);
-            ctx.lineTo(bx2, by2);
-            polylines.push([{ x: bx1, y: by1 }, { x: bx1, y: by2 }]);
-            polylines.push([{ x: bx2, y: by1 }, { x: bx2, y: by2 }]);
-          }
-          strokeCurrentPath(ctx, st, () => polylines, lw, st.color || "#0f172a");
+        if (bMode === 2 || bMode === 3 || bMode === 4) {
+          ctx.moveTo(bx1, by2);
+          ctx.lineTo(bx2, by2);
+          polylines.push([
+            { x: bx1, y: by2 },
+            { x: bx2, y: by2 }
+          ]);
         }
-      },
-    );
+        if (bMode === 4) {
+          ctx.moveTo(bx1, by1);
+          ctx.lineTo(bx1, by2);
+          ctx.moveTo(bx2, by1);
+          ctx.lineTo(bx2, by2);
+          polylines.push([
+            { x: bx1, y: by1 },
+            { x: bx1, y: by2 }
+          ]);
+          polylines.push([
+            { x: bx2, y: by1 },
+            { x: bx2, y: by2 }
+          ]);
+        }
+        strokeCurrentPath(ctx, st, () => polylines, lw, st.color || "#0f172a");
+      }
+    });
   }
 
-  renderer.text = {
-    SANS_FONT_STACK,
-    SERIF_FONT_STACK,
-    ROUNDED_FONT_STACK,
-    MONO_FONT_STACK,
-    isMonoFont,
-    buildFont,
-    wrapStyledParagraph,
-    resolveLineSpacingMetrics,
-    computeColumnGeometry,
-    assignColumnsToLines,
-    drawStyledLineRuns,
-    drawRichTextItem,
-  };
-})();
+  // src/renderer/chart_renderer.ts
+  function drawChartItem(ctx, obj) {
+    const chart = obj.chart;
+    if (!chart?.series?.length || !chart.categories?.length)
+      return;
+    withBoxFrame(ctx, {
+      x: obj.x,
+      y: obj.y,
+      width: obj.width,
+      height: obj.height,
+      angle: obj.angle,
+      ownOpacity: 1,
+      inheritedOpacity: obj.inheritedOpacity
+    }, ({ opacity: chartOpacity }) => {
+      const colors = ["#0b9fe8", "#58d52f", "#f5a623", "#9b59b6", "#ef4444", "#14b8a6"];
+      const seriesColor = (idx) => chart.series[idx]?.color || colors[idx % colors.length];
+      if (chart.backgroundFill) {
+        const bgFill = buildCanvasFillStyle(ctx, chart.backgroundFill, obj.x, obj.y, obj.width, obj.height);
+        if (bgFill) {
+          ctx.fillStyle = bgFill;
+          ctx.fillRect(obj.x, obj.y, obj.width, obj.height);
+        }
+      }
+      if (chart.borderStroke && Number(chart.borderStroke.width) > 0) {
+        strokeRectWithStyle(ctx, obj.x, obj.y, obj.width, obj.height, chart.borderStroke, Number(chart.borderStroke.width), chart.borderStroke.color || "#000000");
+      }
+      const showTitle = typeof chart.title === "string" && chart.title !== "" && chart.showTitle !== false;
+      const legendSeries = chart.showLegend !== false ? chart.series.map((s, i) => ({ name: s?.name || "", color: seriesColor(i) })).filter((s) => Boolean(s.name)) : [];
+      const legendPosition = chart.legendPosition || "right";
+      const showValueLabels = chart.showValueLabels === true;
+      const fmtNum = (v) => String(Math.round(Number(v || 0) * 100) / 100);
+      const drawTitle = () => {
+        if (!showTitle)
+          return;
+        const titleFs = Math.max(10, Math.min(20, Math.round(obj.height * 0.07)));
+        ctx.fillStyle = chart.titleColor || "#0f172a";
+        ctx.font = `600 ${titleFs}px ${SANS_FONT_STACK}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText(chart.title, obj.x + obj.width / 2, obj.y + 4, Math.max(8, obj.width - 8));
+      };
+      const drawLegend = () => {
+        if (legendSeries.length === 0)
+          return;
+        const swatch = 10;
+        const lineH = Math.max(14, Math.min(18, Math.round(obj.height * 0.06)));
+        const totalH = legendSeries.length * lineH;
+        const lf = chart.legendFrame;
+        const hasExplicitFrame = lf && [lf.x, lf.y, lf.width, lf.height].every(Number.isFinite) && lf.width > 0 && lf.height > 0;
+        let legendW = Math.min(120, Math.max(56, Math.round(obj.width * 0.24)));
+        let lx;
+        let ly;
+        let boxH = totalH;
+        if (hasExplicitFrame) {
+          lx = obj.x + lf.x;
+          ly = obj.y + lf.y;
+          legendW = Math.max(40, lf.width);
+          boxH = Math.max(totalH, lf.height);
+        } else if (legendPosition === "bottom") {
+          lx = obj.x + 8;
+          ly = obj.y + obj.height - totalH - 4;
+        } else if (legendPosition === "left") {
+          lx = obj.x + 6;
+          ly = obj.y + (obj.height - totalH) / 2;
+        } else if (legendPosition === "top") {
+          lx = obj.x + 8;
+          ly = obj.y + (showTitle ? 20 : 4);
+        } else {
+          lx = obj.x + obj.width - legendW;
+          ly = obj.y + (obj.height - totalH) / 2;
+        }
+        if (chart.legendFill) {
+          const lfStyle = buildCanvasFillStyle(ctx, chart.legendFill, lx, ly, legendW, boxH);
+          if (lfStyle) {
+            ctx.fillStyle = lfStyle;
+            ctx.fillRect(lx, ly, legendW, boxH);
+          }
+        }
+        if (chart.legendStroke && Number(chart.legendStroke.width) > 0) {
+          strokeRectWithStyle(ctx, lx, ly, legendW, boxH, chart.legendStroke, Number(chart.legendStroke.width), chart.legendStroke.color || "#000000");
+        }
+        ctx.font = `${Math.max(9, lineH - 4)}px ${SANS_FONT_STACK}`;
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "left";
+        legendSeries.forEach((item, i) => {
+          const y = ly + i * lineH;
+          ctx.fillStyle = item.color;
+          ctx.fillRect(lx + 4, y + (lineH - swatch) / 2, swatch, swatch);
+          ctx.fillStyle = "#0f172a";
+          ctx.fillText(String(item.name), lx + 4 + swatch + 4, y + lineH / 2, Math.max(8, legendW - swatch - 12));
+        });
+      };
+      const drawValueLabel = (text, x, y) => {
+        const labelFs = Math.max(8, Math.min(12, Math.round(obj.height * 0.045)));
+        ctx.fillStyle = "#0f172a";
+        ctx.font = `${labelFs}px ${SANS_FONT_STACK}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(text, x, y - 2);
+      };
+      if (chart.type === "pie" || chart.type === "donut") {
+        const vals = (chart.series[0]?.values || []).map((v) => Math.max(0, Number(v) || 0));
+        const total = vals.reduce((s, v) => s + v, 0);
+        if (total > 0) {
+          const cx = obj.x + obj.width / 2;
+          const cy = obj.y + obj.height / 2;
+          const r = Math.max(10, Math.min(obj.width, obj.height) * 0.44);
+          let startAngle = Number.isFinite(chart.pieStartAngle) ? -chart.pieStartAngle * Math.PI / 180 - Math.PI / 2 : -Math.PI / 2;
+          vals.forEach((v, idx) => {
+            const sweep = v / total * Math.PI * 2;
+            const endAngle = startAngle + sweep;
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            if (typeof ctx.arc === "function") {
+              ctx.arc(cx, cy, r, startAngle, endAngle);
+            } else {
+              for (let step = 0;step <= 16; step++) {
+                const a = startAngle + sweep * step / 16;
+                ctx.lineTo(cx + r * Math.cos(a), cy + r * Math.sin(a));
+              }
+            }
+            ctx.closePath();
+            ctx.fillStyle = seriesColor(idx);
+            ctx.fill();
+            if (showValueLabels) {
+              const midAngle = (startAngle + endAngle) / 2;
+              drawValueLabel(fmtNum(v), cx + r * 0.65 * Math.cos(midAngle), cy + r * 0.65 * Math.sin(midAngle));
+            }
+            startAngle = endAngle;
+          });
+          if (chart.type === "donut") {
+            const innerR = r * 0.52;
+            ctx.beginPath();
+            if (typeof ctx.arc === "function") {
+              ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
+            } else {
+              for (let step = 0;step <= 24; step++) {
+                const a = Math.PI * 2 * step / 24;
+                if (step === 0)
+                  ctx.moveTo(cx + innerR, cy);
+                else
+                  ctx.lineTo(cx + innerR * Math.cos(a), cy + innerR * Math.sin(a));
+              }
+            }
+            ctx.closePath();
+            ctx.fillStyle = "#ffffff";
+            ctx.fill();
+          }
+        }
+        drawTitle();
+        drawLegend();
+        return;
+      }
+      const values = chart.series.flatMap((s) => s.values).filter(Number.isFinite);
+      const stackedTotals = chart.type === "stackedBar" ? chart.categories.map((_c, cIdx) => chart.series.reduce((sum, s) => sum + Math.max(0, Number(s.values[cIdx] || 0)), 0)) : [];
+      const rawMax = Math.max(...values, ...stackedTotals, 0);
+      const axisMin = Number.isFinite(chart.valueAxisMin) ? Number(chart.valueAxisMin) : 0;
+      let maxVal = Number.isFinite(chart.valueAxisMax) ? Number(chart.valueAxisMax) : 0;
+      if (!(maxVal > axisMin))
+        maxVal = Math.max(25, Math.ceil(rawMax / 25) * 25);
+      const axisRange = maxVal - axisMin;
+      const yOf = (val) => obj.y + obj.height - Math.max(0, Math.min(obj.height, (Number(val || 0) - axisMin) / axisRange * obj.height));
+      const groupW = obj.width / chart.categories.length;
+      const usableW = groupW * 0.8;
+      const barW = usableW / chart.series.length;
+      if (chart.showCategoryAxis !== false) {
+        ctx.strokeStyle = "#334155";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(obj.x, obj.y + obj.height);
+        ctx.lineTo(obj.x + obj.width, obj.y + obj.height);
+        ctx.stroke();
+        if (chart.showCategoryAxisLabels !== false) {
+          const catFs = Math.max(8, Math.min(12, Math.round(obj.height * 0.045)));
+          ctx.font = `${catFs}px ${SANS_FONT_STACK}`;
+          ctx.fillStyle = "#475569";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          chart.categories.forEach((cat, cIdx) => {
+            if (cat == null || cat === "")
+              return;
+            ctx.fillText(String(cat), obj.x + cIdx * groupW + groupW / 2, obj.y + obj.height + 4, Math.max(8, groupW - 4));
+          });
+        }
+      }
+      if (chart.showValueAxis !== false) {
+        ctx.strokeStyle = "#94a3b8";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(obj.x, obj.y);
+        ctx.lineTo(obj.x, obj.y + obj.height);
+        ctx.stroke();
+        const tickCount = 4;
+        const axisLabelFs = Math.max(8, Math.min(12, Math.round(obj.height * 0.045)));
+        ctx.font = `${axisLabelFs}px ${SANS_FONT_STACK}`;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        for (let i = 0;i <= tickCount; i++) {
+          const tv = axisMin + axisRange * i / tickCount;
+          const ty = yOf(tv);
+          if (chart.showValueMajorGridlines === true && i > 0) {
+            ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+            ctx.beginPath();
+            ctx.moveTo(obj.x, ty);
+            ctx.lineTo(obj.x + obj.width, ty);
+            ctx.stroke();
+          }
+          ctx.strokeStyle = "#94a3b8";
+          ctx.beginPath();
+          ctx.moveTo(obj.x - 4, ty);
+          ctx.lineTo(obj.x, ty);
+          ctx.stroke();
+          if (chart.showValueAxisLabels !== false) {
+            ctx.fillStyle = "#475569";
+            ctx.fillText(fmtNum(tv), obj.x - 6, ty);
+          }
+        }
+      }
+      if (chart.type === "bar") {
+        chart.categories.forEach((_c, cIdx) => {
+          chart.series.forEach((series, sIdx) => {
+            const val = Number(series.values[cIdx] || 0);
+            const bh = Math.max(0, Math.min(obj.height, (val - axisMin) / axisRange * obj.height));
+            const bx = obj.x + cIdx * groupW + (groupW - usableW) / 2 + sIdx * barW;
+            ctx.fillStyle = seriesColor(sIdx);
+            ctx.fillRect(bx, obj.y + obj.height - bh, Math.max(2, barW - 2), bh);
+            if (showValueLabels)
+              drawValueLabel(fmtNum(val), bx + barW / 2, yOf(val));
+          });
+        });
+      } else if (chart.type === "stackedBar") {
+        chart.categories.forEach((_c, cIdx) => {
+          let cum = 0;
+          const bx = obj.x + cIdx * groupW + (groupW - usableW) / 2;
+          chart.series.forEach((series, sIdx) => {
+            const val = Math.max(0, Number(series.values[cIdx] || 0));
+            const nextCum = cum + val;
+            const yBottom = yOf(Math.max(axisMin, cum));
+            const yTop = yOf(Math.max(axisMin, nextCum));
+            const bh = Math.max(0, yBottom - yTop);
+            ctx.fillStyle = seriesColor(sIdx);
+            ctx.fillRect(bx, yTop, Math.max(4, usableW), bh);
+            if (showValueLabels)
+              drawValueLabel(fmtNum(val), bx + usableW / 2, yTop);
+            cum = nextCum;
+          });
+        });
+      } else if (chart.type === "area") {
+        chart.series.forEach((series, sIdx) => {
+          const baseCol = seriesColor(sIdx);
+          ctx.fillStyle = baseCol;
+          ctx.globalAlpha = 0.35 * chartOpacity;
+          ctx.beginPath();
+          const firstX = obj.x + groupW / 2;
+          const lastX = obj.x + (series.values.length - 1) * groupW + groupW / 2;
+          ctx.moveTo(firstX, obj.y + obj.height);
+          series.values.forEach((val, idx) => {
+            const px = obj.x + idx * groupW + groupW / 2;
+            ctx.lineTo(px, yOf(val));
+          });
+          ctx.lineTo(lastX, obj.y + obj.height);
+          ctx.closePath();
+          ctx.fill();
+          ctx.globalAlpha = chartOpacity;
+          ctx.strokeStyle = baseCol;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          series.values.forEach((val, idx) => {
+            const px = obj.x + idx * groupW + groupW / 2;
+            const py = yOf(val);
+            if (idx === 0)
+              ctx.moveTo(px, py);
+            else
+              ctx.lineTo(px, py);
+            if (showValueLabels)
+              drawValueLabel(fmtNum(val), px, py);
+          });
+          ctx.stroke();
+        });
+      } else {
+        chart.series.forEach((series, sIdx) => {
+          ctx.strokeStyle = seriesColor(sIdx);
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          series.values.forEach((val, idx) => {
+            const px = obj.x + idx * groupW + groupW / 2;
+            const py = yOf(val);
+            if (idx === 0)
+              ctx.moveTo(px, py);
+            else
+              ctx.lineTo(px, py);
+            if (showValueLabels)
+              drawValueLabel(fmtNum(val), px, py);
+          });
+          ctx.stroke();
+        });
+      }
+      drawTitle();
+      drawLegend();
+    });
+  }
 
-;
-// src/renderer/shape_renderer.js — 図形・矢尻・マスク・接続線の描画
-
-(() => {
-  const root = globalThis.Key2Pdf ?? (globalThis.Key2Pdf = {});
-  const renderer = root._renderer ?? (root._renderer = {});
-  const { toCanvasRadians, computePathBounds } = root._shared.geometry;
-  const {
-    withBoxFrame,
-    applyCanvasShadow,
-    clearCanvasShadow,
-    drawBoxShadowUnderlay,
-    hasActiveSmartStroke,
-    drawSmartStrokeFilledRegion,
-    drawFrameBorder,
-    strokeCurrentPath,
-    buildCanvasFillStyle,
-    drawBitmapWithTechnique,
-    drawBoxReflection,
-  } = renderer.box;
-
+  // src/renderer/shape_renderer.ts
   function resolveLineEndGeometry(lineEnd, strokeWidth) {
-    if (!lineEnd) return null;
+    if (!lineEnd)
+      return null;
     const rawBounds = computePathBounds(lineEnd.elements, 2);
-    const bounds = rawBounds && (rawBounds.width > 1e-4 || rawBounds.height > 1e-4)
-      ? rawBounds
-      : null;
+    const bounds = rawBounds && (rawBounds.width > 0.0001 || rawBounds.height > 0.0001) ? rawBounds : null;
     if (bounds) {
       const maxDim = Math.max(bounds.width, bounds.height, 1);
       const strokeW = Number(strokeWidth) > 0 ? Number(strokeWidth) : 3;
       const targetSpan = Math.max(11, strokeW * 3.6);
       const scale = targetSpan / maxDim;
-      const anchorX = Number.isFinite(Number(lineEnd.endPoint?.x))
-        ? Number(lineEnd.endPoint.x)
-        : bounds.minX + bounds.width / 2;
+      const anchorX = Number.isFinite(Number(lineEnd.endPoint?.x)) ? Number(lineEnd.endPoint.x) : bounds.minX + bounds.width / 2;
       const tipY = bounds.maxY;
-      const endY = Number.isFinite(Number(lineEnd.endPoint?.y))
-        ? Number(lineEnd.endPoint.y)
-        : bounds.minY;
+      const endY = Number.isFinite(Number(lineEnd.endPoint?.y)) ? Number(lineEnd.endPoint.y) : bounds.minY;
       const isFilled = lineEnd.isFilled !== false;
       const rawSetback = Math.max(0, (tipY - endY) * scale);
       const seamOverlap = isFilled && rawSetback > 1 ? Math.min(0.5, rawSetback * 0.1) : 0;
@@ -7960,44 +2869,43 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         scale,
         anchorX,
         tipY,
-        setback: Math.max(0, rawSetback - seamOverlap),
+        setback: Math.max(0, rawSetback - seamOverlap)
       };
     }
-
     const size = Math.max(13, (Number(strokeWidth) || 3) * 4.2);
     return {
       hasPath: false,
       size,
       halfWidth: size * 0.42,
-      setback: lineEnd.isFilled !== false ? size * 0.75 : 0,
+      setback: lineEnd.isFilled !== false ? size * 0.75 : 0
     };
   }
-
   function getArrowShaftSetback(lineEnd, strokeWidth) {
     return resolveLineEndGeometry(lineEnd, strokeWidth)?.setback || 0;
   }
-
   function trimPolylineEnds(points, tailTrim, headTrim) {
-    if (points.length < 2 || (tailTrim <= 0 && headTrim <= 0)) return points;
+    if (points.length < 2 || tailTrim <= 0 && headTrim <= 0)
+      return points;
     let totalLen = 0;
-    for (let i = 1; i < points.length; i++) {
+    for (let i = 1;i < points.length; i++) {
       totalLen += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
     }
-    if (totalLen <= 1e-6) return points;
+    if (totalLen <= 0.000001)
+      return points;
     const sum = tailTrim + headTrim;
-    const scale = sum >= totalLen ? (totalLen * 0.9) / sum : 1;
+    const scale = sum >= totalLen ? totalLen * 0.9 / sum : 1;
     const startDist = tailTrim * scale;
     const endDist = totalLen - headTrim * scale;
-    if (endDist <= startDist) return [];
-
+    if (endDist <= startDist)
+      return [];
     const out = [];
     let acc = 0;
-    for (let i = 1; i < points.length; i++) {
+    for (let i = 1;i < points.length; i++) {
       const a = points[i - 1];
       const b = points[i];
       const segLen = Math.hypot(b.x - a.x, b.y - a.y);
       const nextAcc = acc + segLen;
-      if (segLen > 1e-6) {
+      if (segLen > 0.000001) {
         if (out.length === 0 && nextAcc >= startDist) {
           const t = Math.max(0, Math.min(1, (startDist - acc) / segLen));
           out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
@@ -8015,14 +2923,15 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     }
     return out;
   }
-
   function samplePathElementsPolylines(elements, mapPoint) {
-    if (!Array.isArray(elements) || elements.length === 0) return [];
+    if (!Array.isArray(elements) || elements.length === 0)
+      return [];
     const polylines = [];
     let current = [];
     let curPt = mapPoint({ x: 0, y: 0 });
     const pushCurrent = () => {
-      if (current.length >= 2) polylines.push(current);
+      if (current.length >= 2)
+        polylines.push(current);
       current = [];
     };
     for (const el of elements) {
@@ -8034,19 +2943,22 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         current = [curPt];
       } else if (t === 2 && pts[0]) {
         curPt = mapPoint(pts[0]);
-        if (current.length === 0) current = [curPt];
-        else current.push(curPt);
+        if (current.length === 0)
+          current = [curPt];
+        else
+          current.push(curPt);
       } else if (t === 3 && pts.length >= 2) {
         const p0 = curPt;
         const c = mapPoint(pts[0]);
         const p1 = mapPoint(pts[1]);
-        if (current.length === 0) current = [p0];
-        for (let i = 1; i <= 12; i++) {
+        if (current.length === 0)
+          current = [p0];
+        for (let i = 1;i <= 12; i++) {
           const u = i / 12;
           const omu = 1 - u;
           current.push({
             x: omu * omu * p0.x + 2 * omu * u * c.x + u * u * p1.x,
-            y: omu * omu * p0.y + 2 * omu * u * c.y + u * u * p1.y,
+            y: omu * omu * p0.y + 2 * omu * u * c.y + u * u * p1.y
           });
         }
         curPt = p1;
@@ -8055,15 +2967,14 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         const p1 = mapPoint(pts[0]);
         const p2 = mapPoint(pts[1]);
         const p3 = mapPoint(pts[2]);
-        if (current.length === 0) current = [p0];
-        for (let i = 1; i <= 16; i++) {
+        if (current.length === 0)
+          current = [p0];
+        for (let i = 1;i <= 16; i++) {
           const u = i / 16;
           const omu = 1 - u;
           current.push({
-            x: omu ** 3 * p0.x + 3 * omu ** 2 * u * p1.x + 3 * omu * u ** 2 * p2.x +
-              u ** 3 * p3.x,
-            y: omu ** 3 * p0.y + 3 * omu ** 2 * u * p1.y + 3 * omu * u ** 2 * p2.y +
-              u ** 3 * p3.y,
+            x: omu ** 3 * p0.x + 3 * omu ** 2 * u * p1.x + 3 * omu * u ** 2 * p2.x + u ** 3 * p3.x,
+            y: omu ** 3 * p0.y + 3 * omu ** 2 * u * p1.y + 3 * omu * u ** 2 * p2.y + u ** 3 * p3.y
           });
         }
         curPt = p3;
@@ -8076,35 +2987,27 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     pushCurrent();
     return polylines;
   }
-
   function sampleArrowHeadPolylines(geom) {
     if (geom.hasPath) {
       const { elements, scale, anchorX, tipY: pathTipY } = geom;
       return samplePathElementsPolylines(elements, (pt) => ({
         x: (Number(pt?.y || 0) - pathTipY) * scale,
-        y: (Number(pt?.x || 0) - anchorX) * scale,
+        y: (Number(pt?.x || 0) - anchorX) * scale
       }));
     }
-    return [[
-      { x: 0, y: 0 },
-      { x: -geom.size, y: -geom.halfWidth },
-      { x: -geom.size, y: geom.halfWidth },
-      { x: 0, y: 0 },
-    ]];
+    return [
+      [
+        { x: 0, y: 0 },
+        { x: -geom.size, y: -geom.halfWidth },
+        { x: -geom.size, y: geom.halfWidth },
+        { x: 0, y: 0 }
+      ]
+    ];
   }
-
-  function drawArrowHead(
-    ctx,
-    tipX,
-    tipY,
-    dirAngleRad,
-    lineEnd,
-    strokeColor,
-    strokeWidth,
-    style = null,
-  ) {
+  function drawArrowHead(ctx, tipX, tipY, dirAngleRad, lineEnd, strokeColor, strokeWidth, style = null) {
     const geom = resolveLineEndGeometry(lineEnd, strokeWidth);
-    if (!geom) return;
+    if (!geom)
+      return;
     ctx.save();
     ctx.translate(tipX, tipY);
     ctx.rotate(dirAngleRad);
@@ -8113,7 +3016,7 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       const { elements, scale, anchorX, tipY: pathTipY } = geom;
       const mapPt = (pt) => ({
         x: (Number(pt?.y || 0) - pathTipY) * scale,
-        y: (Number(pt?.x || 0) - anchorX) * scale,
+        y: (Number(pt?.x || 0) - anchorX) * scale
       });
       let hasStarted = false;
       for (const el of elements) {
@@ -8153,7 +3056,7 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       ctx.closePath();
     }
     const color = strokeColor || "#000000";
-    if (lineEnd.isFilled !== false) {
+    if (lineEnd?.isFilled !== false) {
       if (hasActiveSmartStroke(style)) {
         drawSmartStrokeFilledRegion(ctx, sampleArrowHeadPolylines(geom), style, color);
       } else {
@@ -8163,50 +3066,31 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     } else {
       const effWidth = Math.max(1.5, Number(strokeWidth) || 2);
       const effStyle = {
-        ...(style || {}),
+        ...style || {},
         strokeColor: color,
         strokeWidth: effWidth,
-        strokeJoin: lineEnd.lineJoin === 1
-          ? "round"
-          : lineEnd.lineJoin === 2
-          ? "bevel"
-          : (style?.strokeJoin || "miter"),
-        strokeCap: style?.strokeCap || "round",
+        strokeJoin: lineEnd?.lineJoin === 1 ? "round" : lineEnd?.lineJoin === 2 ? "bevel" : style?.strokeJoin || "miter",
+        strokeCap: style?.strokeCap || "round"
       };
       if (hasActiveSmartStroke(effStyle)) {
         strokeCurrentPath(ctx, effStyle, () => sampleArrowHeadPolylines(geom), effWidth, color);
       } else {
-        strokeCurrentPath(
-          ctx,
-          { ...effStyle, dashPattern: null, dashOffset: null },
-          null,
-          effWidth,
-          color,
-        );
+        strokeCurrentPath(ctx, { ...effStyle, dashPattern: null, dashOffset: null }, undefined, effWidth, color);
       }
     }
     ctx.restore();
   }
-
   function isPointInsideBox(px, py, box, margin = 1.5) {
-    if (!box) return false;
-    return (
-      px >= box.x - margin &&
-      px <= box.x + box.width + margin &&
-      py >= box.y - margin &&
-      py <= box.y + box.height + margin
-    );
+    if (!box)
+      return false;
+    return px >= box.x - margin && px <= box.x + box.width + margin && py >= box.y - margin && py <= box.y + box.height + margin;
   }
-
   function getBoxCenter(box) {
-    return box
-      ? {
-        x: Number(box.x || 0) + Number(box.width || 0) / 2,
-        y: Number(box.y || 0) + Number(box.height || 0) / 2,
-      }
-      : null;
+    return box ? {
+      x: Number(box.x || 0) + Number(box.width || 0) / 2,
+      y: Number(box.y || 0) + Number(box.height || 0) / 2
+    } : null;
   }
-
   function recalibrateMovedHandle(p0Old, p1Old, p2Old, p0New, p2New) {
     const v1x = p2Old.x - p0Old.x;
     const v1y = p2Old.y - p0Old.y;
@@ -8214,8 +3098,8 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     const v2x = p2New.x - p0New.x;
     const v2y = p2New.y - p0New.y;
     const L2 = Math.hypot(v2x, v2y);
-    if (L1 < 1e-3 || L2 < 1e-3) return p1Old;
-
+    if (L1 < 0.001 || L2 < 0.001)
+      return p1Old;
     const u1x = v1x / L1;
     const u1y = v1y / L1;
     const n1x = -u1y;
@@ -8226,78 +3110,68 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     const dy = p1Old.y - m1y;
     const along = dx * u1x + dy * u1y;
     const perp = dx * n1x + dy * n1y;
-
     const u2x = v2x / L2;
     const u2y = v2y / L2;
     const n2x = -u2y;
     const n2y = u2x;
     const m2x = (p0New.x + p2New.x) / 2;
     const m2y = (p0New.y + p2New.y) / 2;
-    const scaledAlong = (along / L1) * L2;
+    const scaledAlong = along / L1 * L2;
     return {
       x: m2x + scaledAlong * u2x + perp * n2x,
-      y: m2y + scaledAlong * u2y + perp * n2y,
+      y: m2y + scaledAlong * u2y + perp * n2y
     };
   }
-
-  function recalibrateConnectionElements(
-    elements,
-    originX,
-    originY,
-    fromBounds,
-    toBounds,
-    anchorMarginFrom = 5,
-    anchorMarginTo = 5,
-  ) {
+  function recalibrateConnectionElements(elements, originX, originY, fromBounds, toBounds, anchorMarginFrom = 5, anchorMarginTo = 5) {
     const list = elements || [];
-    const absOf = (p) => ({ x: originX + Number(p?.x || 0), y: originY + Number(p?.y || 0) });
+    const absOf = (p) => ({
+      x: originX + Number(p?.x || 0),
+      y: originY + Number(p?.y || 0)
+    });
     let total = 0;
-    for (const el of list) total += (el.points || []).length;
-    if (total < 2) return null;
-
+    for (const el of list)
+      total += (el.points || []).length;
+    if (total < 2)
+      return null;
     let p0Old = null;
     let pLastOld = null;
     for (const el of list) {
       for (const p of el.points || []) {
         const a = absOf(p);
-        if (!p0Old) p0Old = a;
+        if (!p0Old)
+          p0Old = a;
         pLastOld = a;
       }
     }
-
+    if (!p0Old || !pLastOld)
+      return null;
     const fromCenter = getBoxCenter(fromBounds);
     const toCenter = getBoxCenter(toBounds);
-    const fromAlreadyAnchored = Boolean(
-      fromBounds && isPointInsideBox(p0Old.x, p0Old.y, fromBounds, anchorMarginFrom),
-    );
-    const toAlreadyAnchored = Boolean(
-      toBounds && isPointInsideBox(pLastOld.x, pLastOld.y, toBounds, anchorMarginTo),
-    );
-    const p0New = fromCenter && !fromAlreadyAnchored &&
-        Math.hypot(fromCenter.x - p0Old.x, fromCenter.y - p0Old.y) > 5
-      ? fromCenter
-      : p0Old;
-    const pLastNew = toCenter && !toAlreadyAnchored &&
-        Math.hypot(toCenter.x - pLastOld.x, toCenter.y - pLastOld.y) > 5
-      ? toCenter
-      : pLastOld;
-    if (p0New === p0Old && pLastNew === pLastOld) return null;
-
+    const fromAlreadyAnchored = Boolean(fromBounds && isPointInsideBox(p0Old.x, p0Old.y, fromBounds, anchorMarginFrom));
+    const toAlreadyAnchored = Boolean(toBounds && isPointInsideBox(pLastOld.x, pLastOld.y, toBounds, anchorMarginTo));
+    const p0New = fromCenter && !fromAlreadyAnchored && Math.hypot(fromCenter.x - p0Old.x, fromCenter.y - p0Old.y) > 5 ? fromCenter : p0Old;
+    const pLastNew = toCenter && !toAlreadyAnchored && Math.hypot(toCenter.x - pLastOld.x, toCenter.y - pLastOld.y) > 5 ? toCenter : pLastOld;
+    if (p0New === p0Old && pLastNew === pLastOld)
+      return null;
+    const startOld = p0Old;
+    const endOld = pLastOld;
     let idx = 0;
     return list.map((el) => ({
       ...el,
       points: (el.points || []).map((p) => {
         const a = absOf(p);
         let mapped;
-        if (idx === 0) mapped = p0New;
-        else if (idx === total - 1) mapped = pLastNew;
-        else mapped = recalibrateMovedHandle(p0Old, a, pLastOld, p0New, pLastNew);
+        if (idx === 0)
+          mapped = p0New;
+        else if (idx === total - 1)
+          mapped = pLastNew;
+        else
+          mapped = recalibrateMovedHandle(startOld, a, endOld, p0New, pLastNew);
         idx++;
         return { x: mapped.x - originX, y: mapped.y - originY };
-      }),
+      })
     }));
   }
-
   function evaluatePolylineOrQuad(points, originX, originY) {
     if (points.length === 3) {
       const p0 = { x: originX + points[0].x, y: originY + points[0].y };
@@ -8305,13 +3179,13 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       const p2 = { x: originX + points[2].x, y: originY + points[2].y };
       const ctrl = {
         x: 2 * p1.x - 0.5 * (p0.x + p2.x),
-        y: 2 * p1.y - 0.5 * (p0.y + p2.y),
+        y: 2 * p1.y - 0.5 * (p0.y + p2.y)
       };
       return (t) => {
         const omt = 1 - t;
         return {
           x: omt * omt * p0.x + 2 * omt * t * ctrl.x + t * t * p2.x,
-          y: omt * omt * p0.y + 2 * omt * t * ctrl.y + t * t * p2.y,
+          y: omt * omt * p0.y + 2 * omt * t * ctrl.y + t * t * p2.y
         };
       };
     }
@@ -8320,12 +3194,10 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     const last = abs[abs.length - 1];
     return (t) => ({
       x: first.x + (last.x - first.x) * t,
-      y: first.y + (last.y - first.y) * t,
+      y: first.y + (last.y - first.y) * t
     });
   }
-
-  const CONNECTION_CURVE_SAMPLES = 40;
-
+  var CONNECTION_CURVE_SAMPLES = 40;
   function sampleConnectionElementPoints(elements, originX, originY) {
     const sampled = [];
     let cur = { x: originX, y: originY };
@@ -8342,12 +3214,12 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         const p0 = cur;
         const c = { x: originX + pts[0].x, y: originY + pts[0].y };
         const p1 = { x: originX + pts[1].x, y: originY + pts[1].y };
-        for (let i = 1; i <= CONNECTION_CURVE_SAMPLES; i++) {
+        for (let i = 1;i <= CONNECTION_CURVE_SAMPLES; i++) {
           const u = i / CONNECTION_CURVE_SAMPLES;
           const omu = 1 - u;
           sampled.push({
             x: omu * omu * p0.x + 2 * omu * u * c.x + u * u * p1.x,
-            y: omu * omu * p0.y + 2 * omu * u * c.y + u * u * p1.y,
+            y: omu * omu * p0.y + 2 * omu * u * c.y + u * u * p1.y
           });
         }
         cur = p1;
@@ -8356,12 +3228,12 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         const p1 = { x: originX + pts[0].x, y: originY + pts[0].y };
         const p2 = { x: originX + pts[1].x, y: originY + pts[1].y };
         const p3 = { x: originX + pts[2].x, y: originY + pts[2].y };
-        for (let i = 1; i <= CONNECTION_CURVE_SAMPLES; i++) {
+        for (let i = 1;i <= CONNECTION_CURVE_SAMPLES; i++) {
           const u = i / CONNECTION_CURVE_SAMPLES;
           const omu = 1 - u;
           sampled.push({
             x: omu ** 3 * p0.x + 3 * omu ** 2 * u * p1.x + 3 * omu * u ** 2 * p2.x + u ** 3 * p3.x,
-            y: omu ** 3 * p0.y + 3 * omu ** 2 * u * p1.y + 3 * omu * u ** 2 * p2.y + u ** 3 * p3.y,
+            y: omu ** 3 * p0.y + 3 * omu ** 2 * u * p1.y + 3 * omu * u ** 2 * p2.y + u ** 3 * p3.y
           });
         }
         cur = p3;
@@ -8369,82 +3241,66 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     }
     return sampled;
   }
-
   function connectionEndTangentAngle(points, atStart) {
-    if (points.length < 2) return 0;
+    if (points.length < 2)
+      return 0;
     const endIdx = atStart ? 0 : points.length - 1;
     const end = points[endIdx];
-    for (let k = 1; k < points.length; k++) {
+    for (let k = 1;k < points.length; k++) {
       const q = points[atStart ? k : endIdx - k];
       const dx = end.x - q.x;
       const dy = end.y - q.y;
-      if (Math.hypot(dx, dy) > 1e-6) {
+      if (Math.hypot(dx, dy) > 0.000001) {
         return Math.atan2(dy, dx);
       }
     }
     return 0;
   }
-
   function drawConnectionItem(ctx, item) {
     let elements = item.pathInfo?.elements || [];
-    if (elements.length === 0) return;
-
+    if (elements.length === 0)
+      return;
     const natW = Number(item.pathInfo?.naturalWidth) || 0;
     const natH = Number(item.pathInfo?.naturalHeight) || 0;
     const frameW = Number(item.width) || 0;
     const frameH = Number(item.height) || 0;
     const sx = natW > 0 && frameW > 0 ? frameW / natW : 1;
     const sy = natH > 0 && frameH > 0 ? frameH / natH : 1;
-    if (Math.abs(sx - 1) > 1e-9 || Math.abs(sy - 1) > 1e-9) {
+    if (Math.abs(sx - 1) > 0.000000001 || Math.abs(sy - 1) > 0.000000001) {
       elements = elements.map((el) => ({
         ...el,
         points: (el.points || []).map((p) => ({
           x: Number(p.x || 0) * sx,
-          y: Number(p.y || 0) * sy,
-        })),
+          y: Number(p.y || 0) * sy
+        }))
       }));
     }
-
     const fromAnchorMargin = Math.max(5, (Number(item.pathInfo?.outsetFrom) || 0) + 2);
     const toAnchorMargin = Math.max(5, (Number(item.pathInfo?.outsetTo) || 0) + 2);
-    const recalibrated = recalibrateConnectionElements(
-      elements,
-      item.x,
-      item.y,
-      item.fromBounds,
-      item.toBounds,
-      fromAnchorMargin,
-      toAnchorMargin,
-    );
-    if (recalibrated) elements = recalibrated;
-
+    const recalibrated = recalibrateConnectionElements(elements, item.x, item.y, item.fromBounds, item.toBounds, fromAnchorMargin, toAnchorMargin);
+    if (recalibrated)
+      elements = recalibrated;
     const pts = elements.flatMap((el) => el.points || []);
-    if (pts.length < 2) return;
-
+    if (pts.length < 2)
+      return;
     const style = item.shapeStyle || {};
     const strokeWidth = Math.max(1.5, Number(style.strokeWidth) || 3);
     const strokeColor = style.strokeColor || "#000000";
     const fromMargin = Math.max(1.5, Number(item.pathInfo?.outsetFrom) || 0);
     const toMargin = Math.max(1.5, Number(item.pathInfo?.outsetTo) || 0);
-    const hasCubicOrMulti = elements.some((el) => Number(el.type) === 4 || Number(el.type) === 3) ||
-      pts.length >= 4;
-
+    const hasCubicOrMulti = elements.some((el) => Number(el.type) === 4 || Number(el.type) === 3) || pts.length >= 4;
     let sampled = [];
     if (hasCubicOrMulti) {
       const raw = sampleConnectionElementPoints(elements, item.x, item.y);
       let s0 = 0;
       if (item.fromBounds) {
-        while (
-          s0 < raw.length - 1 && isPointInsideBox(raw[s0].x, raw[s0].y, item.fromBounds, fromMargin)
-        ) {
+        while (s0 < raw.length - 1 && isPointInsideBox(raw[s0].x, raw[s0].y, item.fromBounds, fromMargin)) {
           s0++;
         }
       }
       let s1 = raw.length - 1;
       if (item.toBounds) {
-        while (
-          s1 > s0 && isPointInsideBox(raw[s1].x, raw[s1].y, item.toBounds, toMargin)
-        ) {
+        while (s1 > s0 && isPointInsideBox(raw[s1].x, raw[s1].y, item.toBounds, toMargin)) {
           s1--;
         }
       }
@@ -8456,7 +3312,8 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       if (item.fromBounds) {
         while (startIdx < steps) {
           const pt = evalPt(startIdx / steps);
-          if (!isPointInsideBox(pt.x, pt.y, item.fromBounds, fromMargin)) break;
+          if (!isPointInsideBox(pt.x, pt.y, item.fromBounds, fromMargin))
+            break;
           startIdx++;
         }
       }
@@ -8464,7 +3321,8 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       if (item.toBounds) {
         while (endIdx > startIdx) {
           const pt = evalPt(endIdx / steps);
-          if (!isPointInsideBox(pt.x, pt.y, item.toBounds, toMargin)) break;
+          if (!isPointInsideBox(pt.x, pt.y, item.toBounds, toMargin))
+            break;
           endIdx--;
         }
       }
@@ -8472,77 +3330,52 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         startIdx = 0;
         endIdx = steps;
       }
-      for (let i = startIdx; i <= endIdx; i++) {
+      for (let i = startIdx;i <= endIdx; i++) {
         sampled.push(evalPt(i / steps));
       }
     }
-    if (sampled.length < 2) return;
-
+    if (sampled.length < 2)
+      return;
     const tailTrim = getArrowShaftSetback(style.tailLineEnd, strokeWidth);
     const headTrim = getArrowShaftSetback(style.headLineEnd, strokeWidth);
     const strokePts = trimPolylineEnds(sampled, tailTrim, headTrim);
-
-    withBoxFrame(
-      ctx,
-      {
-        x: item.x,
-        y: item.y,
-        width: frameW,
-        height: frameH,
-        angle: 0,
-        ownOpacity: style.opacity,
-        inheritedOpacity: item.inheritedOpacity,
-      },
-      () => {
-        applyCanvasShadow(ctx, style.shadow);
-        const connStyle = {
-          ...style,
-          strokeCap: style.strokeCap ||
-            (style.headLineEnd || style.tailLineEnd ? "butt" : "round"),
-          strokeJoin: style.strokeJoin || "round",
-        };
-        if (strokePts.length >= 2) {
-          ctx.beginPath();
-          ctx.moveTo(strokePts[0].x, strokePts[0].y);
-          for (let i = 1; i < strokePts.length; i++) {
-            ctx.lineTo(strokePts[i].x, strokePts[i].y);
-          }
-          strokeCurrentPath(ctx, connStyle, () => [strokePts], strokeWidth, strokeColor);
+    withBoxFrame(ctx, {
+      x: item.x,
+      y: item.y,
+      width: frameW,
+      height: frameH,
+      angle: 0,
+      ownOpacity: style.opacity,
+      inheritedOpacity: item.inheritedOpacity
+    }, () => {
+      applyCanvasShadow(ctx, style.shadow);
+      const connStyle = {
+        ...style,
+        strokeCap: style.strokeCap || (style.headLineEnd || style.tailLineEnd ? "butt" : "round"),
+        strokeJoin: style.strokeJoin || "round"
+      };
+      if (strokePts.length >= 2) {
+        ctx.beginPath();
+        ctx.moveTo(strokePts[0].x, strokePts[0].y);
+        for (let i = 1;i < strokePts.length; i++) {
+          ctx.lineTo(strokePts[i].x, strokePts[i].y);
         }
-        if (style.shadow) clearCanvasShadow(ctx);
-
-        if (style.tailLineEnd) {
-          const p0 = sampled[0];
-          const angle = connectionEndTangentAngle(sampled, true);
-          drawArrowHead(
-            ctx,
-            p0.x,
-            p0.y,
-            angle,
-            style.tailLineEnd,
-            strokeColor,
-            strokeWidth,
-            style,
-          );
-        }
-        if (style.headLineEnd) {
-          const pEnd = sampled[sampled.length - 1];
-          const angle = connectionEndTangentAngle(sampled, false);
-          drawArrowHead(
-            ctx,
-            pEnd.x,
-            pEnd.y,
-            angle,
-            style.headLineEnd,
-            strokeColor,
-            strokeWidth,
-            style,
-          );
-        }
-      },
-    );
+        strokeCurrentPath(ctx, connStyle, () => [strokePts], strokeWidth, strokeColor);
+      }
+      if (style.shadow)
+        clearCanvasShadow(ctx);
+      if (style.tailLineEnd) {
+        const p0 = sampled[0];
+        const angle = connectionEndTangentAngle(sampled, true);
+        drawArrowHead(ctx, p0.x, p0.y, angle, style.tailLineEnd, strokeColor, strokeWidth, style);
+      }
+      if (style.headLineEnd) {
+        const pEnd = sampled[sampled.length - 1];
+        const angle = connectionEndTangentAngle(sampled, false);
+        drawArrowHead(ctx, pEnd.x, pEnd.y, angle, style.headLineEnd, strokeColor, strokeWidth, style);
+      }
+    });
   }
-
   function traceRoundedRectPath(ctx, x, y, w, h, radius) {
     const r = Math.max(0, Math.min(Number(radius) || 0, w / 2, h / 2));
     if (r <= 0) {
@@ -8560,20 +3393,19 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     ctx.quadraticCurveTo(x, y, x + r, y);
     ctx.closePath();
   }
-
   function sampleShapePolylines(pathInfo, rx, ry, absW, absH) {
-    if (pathInfo?.elements?.length > 0) {
+    if (pathInfo && pathInfo.elements?.length > 0) {
       const natW = Number(pathInfo.naturalWidth) || 0;
       const natH = Number(pathInfo.naturalHeight) || 0;
       const sx = natW > 0 ? absW / natW : 1;
       const sy = natH > 0 ? absH / natH : 1;
       const polylines = samplePathElementsPolylines(pathInfo.elements, (pt) => ({
         x: rx + pt.x * sx,
-        y: ry + pt.y * sy,
+        y: ry + pt.y * sy
       }));
-      if (polylines.length > 0) return polylines;
+      if (polylines.length > 0)
+        return polylines;
     }
-
     if (pathInfo?.scalarType === 0) {
       const natW = Number(pathInfo.naturalWidth) || absW;
       const scale = natW > 0 ? absW / natW : 1;
@@ -8584,11 +3416,11 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
           { cx: rx + absW - r, cy: ry + r, a0: -Math.PI / 2 },
           { cx: rx + absW - r, cy: ry + absH - r, a0: 0 },
           { cx: rx + r, cy: ry + absH - r, a0: Math.PI / 2 },
-          { cx: rx + r, cy: ry + r, a0: Math.PI },
+          { cx: rx + r, cy: ry + r, a0: Math.PI }
         ];
         for (const c of corners) {
-          for (let i = 0; i <= 4; i++) {
-            const a = c.a0 + (i * Math.PI) / 8;
+          for (let i = 0;i <= 4; i++) {
+            const a = c.a0 + i * Math.PI / 8;
             pts.push({ x: c.cx + r * Math.cos(a), y: c.cy + r * Math.sin(a) });
           }
         }
@@ -8596,31 +3428,30 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         return [pts];
       }
     }
-
     if (pathInfo?.scalarType === 1) {
       const sides = Math.max(3, Math.round(pathInfo.scalarValue || 5));
       const cx = rx + absW / 2;
       const cy = ry + absH / 2;
       const pts = [];
-      for (let i = 0; i <= sides; i++) {
-        const a = -Math.PI / 2 + ((i % sides) * 2 * Math.PI) / sides;
-        pts.push({ x: cx + (absW / 2) * Math.cos(a), y: cy + (absH / 2) * Math.sin(a) });
+      for (let i = 0;i <= sides; i++) {
+        const a = -Math.PI / 2 + i % sides * 2 * Math.PI / sides;
+        pts.push({ x: cx + absW / 2 * Math.cos(a), y: cy + absH / 2 * Math.sin(a) });
       }
       return [pts];
     }
-
-    return [[
-      { x: rx, y: ry },
-      { x: rx + absW, y: ry },
-      { x: rx + absW, y: ry + absH },
-      { x: rx, y: ry + absH },
-      { x: rx, y: ry },
-    ]];
+    return [
+      [
+        { x: rx, y: ry },
+        { x: rx + absW, y: ry },
+        { x: rx + absW, y: ry + absH },
+        { x: rx, y: ry + absH },
+        { x: rx, y: ry }
+      ]
+    ];
   }
-
   function traceShapePath(ctx, pathInfo, rx, ry, absW, absH) {
     ctx.beginPath();
-    if (pathInfo?.elements?.length > 0) {
+    if (pathInfo && pathInfo.elements?.length > 0) {
       const natW = Number(pathInfo.naturalWidth) || 0;
       const natH = Number(pathInfo.naturalHeight) || 0;
       const sx = natW > 0 ? absW / natW : 1;
@@ -8640,30 +3471,18 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
             ctx.lineTo(rx + pts[0].x * sx, ry + pts[0].y * sy);
           }
         } else if (t === 3 && pts.length >= 2 && typeof ctx.quadraticCurveTo === "function") {
-          ctx.quadraticCurveTo(
-            rx + pts[0].x * sx,
-            ry + pts[0].y * sy,
-            rx + pts[1].x * sx,
-            ry + pts[1].y * sy,
-          );
+          ctx.quadraticCurveTo(rx + pts[0].x * sx, ry + pts[0].y * sy, rx + pts[1].x * sx, ry + pts[1].y * sy);
           hasStarted = true;
         } else if (t === 4 && pts.length >= 3 && typeof ctx.bezierCurveTo === "function") {
-          ctx.bezierCurveTo(
-            rx + pts[0].x * sx,
-            ry + pts[0].y * sy,
-            rx + pts[1].x * sx,
-            ry + pts[1].y * sy,
-            rx + pts[2].x * sx,
-            ry + pts[2].y * sy,
-          );
+          ctx.bezierCurveTo(rx + pts[0].x * sx, ry + pts[0].y * sy, rx + pts[1].x * sx, ry + pts[1].y * sy, rx + pts[2].x * sx, ry + pts[2].y * sy);
           hasStarted = true;
         } else if (t === 5) {
           ctx.closePath();
         }
       }
-      if (hasStarted) return;
+      if (hasStarted)
+        return;
     }
-
     if (pathInfo?.scalarType !== undefined) {
       if (pathInfo.scalarType === 0) {
         const natW = Number(pathInfo.naturalWidth) || absW;
@@ -8675,21 +3494,20 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         const sides = Math.max(3, Math.round(pathInfo.scalarValue || 5));
         const cx = rx + absW / 2;
         const cy = ry + absH / 2;
-        for (let i = 0; i < sides; i++) {
-          const a = -Math.PI / 2 + (i * 2 * Math.PI) / sides;
-          const px = cx + (absW / 2) * Math.cos(a);
-          const py = cy + (absH / 2) * Math.sin(a);
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
+        for (let i = 0;i < sides; i++) {
+          const a = -Math.PI / 2 + i * 2 * Math.PI / sides;
+          const px = cx + absW / 2 * Math.cos(a);
+          const py = cy + absH / 2 * Math.sin(a);
+          if (i === 0)
+            ctx.moveTo(px, py);
+          else
+            ctx.lineTo(px, py);
         }
         ctx.closePath();
         return;
       }
       if (pathInfo.scalarType === 2) {
-        const tip = Math.min(
-          absW * 0.45,
-          Math.max(absW * 0.15, Number(pathInfo.scalarValue) || absW * 0.25),
-        );
+        const tip = Math.min(absW * 0.45, Math.max(absW * 0.15, Number(pathInfo.scalarValue) || absW * 0.25));
         ctx.moveTo(rx, ry);
         ctx.lineTo(rx + absW - tip, ry);
         ctx.lineTo(rx + absW, ry + absH / 2);
@@ -8700,20 +3518,16 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         return;
       }
     }
-
     if (pathInfo?.callout) {
       const natW = Number(pathInfo.naturalWidth) || absW;
       const natH = Number(pathInfo.naturalHeight) || absH;
       const sx = natW > 0 ? absW / natW : 1;
       const sy = natH > 0 ? absH / natH : 1;
       const c = pathInfo.callout;
-      const r = Math.max(
-        0,
-        Math.min((c.cornerRadius || 12) * Math.min(sx, sy), absW / 3, absH / 3),
-      );
+      const r = Math.max(0, Math.min((c.cornerRadius || 12) * Math.min(sx, sy), absW / 3, absH / 3));
       const tailTipX = rx + (c.tailPosition?.x ?? natW * 0.3) * sx;
       const tailTipY = ry + (c.tailPosition?.y ?? natH + 20) * sy;
-      const halfBase = Math.max(6, Math.min(absW * 0.2, ((c.tailSize || 24) * sx) / 2));
+      const halfBase = Math.max(6, Math.min(absW * 0.2, (c.tailSize || 24) * sx / 2));
       const baseCenterX = Math.max(rx + r + halfBase, Math.min(rx + absW - r - halfBase, tailTipX));
       ctx.moveTo(rx + r, ry);
       ctx.lineTo(rx + absW - r, ry);
@@ -8730,7 +3544,6 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       ctx.closePath();
       return;
     }
-
     if (pathInfo?.pointType !== undefined) {
       if (pathInfo.pointType === 0 || pathInfo.pointType === 1 || pathInfo.pointType === 10) {
         const natW = Number(pathInfo.naturalWidth) || 0;
@@ -8738,10 +3551,7 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         const cp = pathInfo.controlPoint;
         let headW = Math.min(absW * 0.45, Math.max(absW * 0.25, absH * 0.55));
         let shaftInset = absH * 0.25;
-        if (
-          cp && Number.isFinite(Number(cp.x)) && Number.isFinite(Number(cp.y)) && natW > 0 &&
-          natH > 0
-        ) {
+        if (cp && Number.isFinite(Number(cp.x)) && Number.isFinite(Number(cp.y)) && natW > 0 && natH > 0) {
           headW = Math.min(absW, Math.max(0, Number(cp.x) * (absW / natW)));
           shaftInset = Math.min(absH / 2, Math.max(0, Number(cp.y) * (absH / natH)));
         }
@@ -8783,21 +3593,20 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         const natH = Number(pathInfo.naturalHeight) || 0;
         const cp = pathInfo.controlPoint;
         let innerRatio = 0.4;
-        if (
-          cp && Number.isFinite(Number(cp.x)) && Number.isFinite(Number(cp.y)) && natW > 0 &&
-          natH > 0
-        ) {
+        if (cp && Number.isFinite(Number(cp.x)) && Number.isFinite(Number(cp.y)) && natW > 0 && natH > 0) {
           const nx = (Number(cp.x) - natW / 2) / (natW / 2);
           const ny = (Number(cp.y) - natH / 2) / (natH / 2);
           innerRatio = Math.min(1, Math.max(0, Math.hypot(nx, ny)));
         }
-        for (let i = 0; i < 10; i++) {
+        for (let i = 0;i < 10; i++) {
           const rRatio = i % 2 === 0 ? 1 : innerRatio;
-          const a = -Math.PI / 2 + (i * Math.PI) / 5;
-          const px = cx + (absW / 2) * rRatio * Math.cos(a);
-          const py = cy + (absH / 2) * rRatio * Math.sin(a);
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
+          const a = -Math.PI / 2 + i * Math.PI / 5;
+          const px = cx + absW / 2 * rRatio * Math.cos(a);
+          const py = cy + absH / 2 * rRatio * Math.sin(a);
+          if (i === 0)
+            ctx.moveTo(px, py);
+          else
+            ctx.lineTo(px, py);
         }
         ctx.closePath();
         return;
@@ -8824,10 +3633,8 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         return;
       }
     }
-
     ctx.rect(rx, ry, absW, absH);
   }
-
   function applyMaskClip(ctx, obj, x, y, w, h) {
     const mx = x + (obj.maskRect?.x || 0);
     const my = y + (obj.maskRect?.y || 0);
@@ -8854,243 +3661,146 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       ctx.translate(-mcx, -mcy);
     }
   }
-
   function drawShapeItem(ctx, item) {
     const x = Number(item.x) || 0;
     const y = Number(item.y) || 0;
     const w = Number(item.width) || 0;
     const h = Number(item.height) || 0;
-    if (Math.abs(w) <= 0 && Math.abs(h) <= 0) return;
-
+    if (Math.abs(w) <= 0 && Math.abs(h) <= 0)
+      return;
     const style = item.shapeStyle || {};
     const strokeWidth = Number(style.strokeWidth) || 0;
     const strokeColor = style.strokeColor;
-    const isLine = item.isLine || Math.abs(w) <= 1e-4 || Math.abs(h) <= 1e-4;
-
-    withBoxFrame(
-      ctx,
-      {
-        x,
-        y,
-        width: w,
-        height: h,
-        angle: item.angle,
-        ownOpacity: style.opacity,
-        inheritedOpacity: item.inheritedOpacity,
-        flipX: !isLine && Boolean(item.pathInfo?.horizontalFlip),
-        flipY: !isLine && Boolean(item.pathInfo?.verticalFlip),
-      },
-      () => {
-        if (isLine) {
-          const lineW = Math.abs(w) <= 1e-4 ? 0 : w;
-          const lineH = Math.abs(h) <= 1e-4 ? 0 : h;
-          if (strokeWidth > 0 && strokeColor) {
-            const lineLen = Math.hypot(lineW, lineH);
-            const ux = lineLen > 1e-6 ? lineW / lineLen : 1;
-            const uy = lineLen > 1e-6 ? lineH / lineLen : 0;
-            const rawTailTrim = getArrowShaftSetback(style.tailLineEnd, strokeWidth);
-            const rawHeadTrim = getArrowShaftSetback(style.headLineEnd, strokeWidth);
-            const sumTrim = rawTailTrim + rawHeadTrim;
-            const trimScale = lineLen > 1e-6 && sumTrim >= lineLen ? (lineLen * 0.9) / sumTrim : 1;
-            const tailTrim = rawTailTrim * trimScale;
-            const headTrim = rawHeadTrim * trimScale;
-
-            if (lineLen > tailTrim + headTrim) {
-              const pStart = { x: x + ux * tailTrim, y: y + uy * tailTrim };
-              const pEnd = { x: x + lineW - ux * headTrim, y: y + lineH - uy * headTrim };
-              ctx.beginPath();
-              ctx.moveTo(pStart.x, pStart.y);
-              ctx.lineTo(pEnd.x, pEnd.y);
-              strokeCurrentPath(
-                ctx,
-                { ...style, strokeCap: style.strokeCap || "butt" },
-                () => [[pStart, pEnd]],
-                strokeWidth,
-                strokeColor,
-              );
-            }
-
-            const forwardAngle = Math.atan2(lineH, lineW);
-            if (style.tailLineEnd) {
-              drawArrowHead(
-                ctx,
-                x,
-                y,
-                forwardAngle + Math.PI,
-                style.tailLineEnd,
-                strokeColor,
-                strokeWidth,
-                style,
-              );
-            }
-            if (style.headLineEnd) {
-              drawArrowHead(
-                ctx,
-                x + lineW,
-                y + lineH,
-                forwardAngle,
-                style.headLineEnd,
-                strokeColor,
-                strokeWidth,
-                style,
-              );
-            }
+    const isLine = item.isLine || Math.abs(w) <= 0.0001 || Math.abs(h) <= 0.0001;
+    withBoxFrame(ctx, {
+      x,
+      y,
+      width: w,
+      height: h,
+      angle: item.angle,
+      ownOpacity: style.opacity,
+      inheritedOpacity: item.inheritedOpacity,
+      flipX: !isLine && Boolean(item.pathInfo?.horizontalFlip),
+      flipY: !isLine && Boolean(item.pathInfo?.verticalFlip)
+    }, () => {
+      if (isLine) {
+        const lineW = Math.abs(w) <= 0.0001 ? 0 : w;
+        const lineH = Math.abs(h) <= 0.0001 ? 0 : h;
+        if (strokeWidth > 0 && strokeColor) {
+          const lineLen = Math.hypot(lineW, lineH);
+          const ux = lineLen > 0.000001 ? lineW / lineLen : 1;
+          const uy = lineLen > 0.000001 ? lineH / lineLen : 0;
+          const rawTailTrim = getArrowShaftSetback(style.tailLineEnd, strokeWidth);
+          const rawHeadTrim = getArrowShaftSetback(style.headLineEnd, strokeWidth);
+          const sumTrim = rawTailTrim + rawHeadTrim;
+          const trimScale = lineLen > 0.000001 && sumTrim >= lineLen ? lineLen * 0.9 / sumTrim : 1;
+          const tailTrim = rawTailTrim * trimScale;
+          const headTrim = rawHeadTrim * trimScale;
+          if (lineLen > tailTrim + headTrim) {
+            const pStart = { x: x + ux * tailTrim, y: y + uy * tailTrim };
+            const pEnd = { x: x + lineW - ux * headTrim, y: y + lineH - uy * headTrim };
+            ctx.beginPath();
+            ctx.moveTo(pStart.x, pStart.y);
+            ctx.lineTo(pEnd.x, pEnd.y);
+            strokeCurrentPath(ctx, { ...style, strokeCap: style.strokeCap || "butt" }, () => [[pStart, pEnd]], strokeWidth, strokeColor);
           }
-          return;
+          const forwardAngle = Math.atan2(lineH, lineW);
+          if (style.tailLineEnd) {
+            drawArrowHead(ctx, x, y, forwardAngle + Math.PI, style.tailLineEnd, strokeColor, strokeWidth, style);
+          }
+          if (style.headLineEnd) {
+            drawArrowHead(ctx, x + lineW, y + lineH, forwardAngle, style.headLineEnd, strokeColor, strokeWidth, style);
+          }
         }
-
-        const absW = Math.abs(w);
-        const absH = Math.abs(h);
-        const rx = w >= 0 ? x : x + w;
-        const ry = h >= 0 ? y : y + h;
-
-        drawBoxShadowUnderlay(ctx, style.shadow, rx, ry, absW, absH);
-        traceShapePath(ctx, item.pathInfo, rx, ry, absW, absH);
-        const fillStyle = buildCanvasFillStyle(ctx, style, rx, ry, absW, absH);
-        const fillBitmap = style.fillImage?._bitmap || null;
-        applyCanvasShadow(ctx, style.shadow);
-        if (fillStyle) {
-          ctx.fillStyle = fillStyle;
-          ctx.fill();
-          clearCanvasShadow(ctx);
-        }
-        if (fillBitmap) {
-          ctx.save();
-          ctx.clip();
-          clearCanvasShadow(ctx);
-          drawBitmapWithTechnique(ctx, fillBitmap, style.fillImage, rx, ry, absW, absH);
-          ctx.restore();
-        }
-        if (style.frame?.frameName) {
-          drawFrameBorder(
-            ctx,
-            rx,
-            ry,
-            absW,
-            absH,
-            style.frame,
-            strokeColor,
-            strokeWidth,
-            item.pathInfo ? () => traceShapePath(ctx, item.pathInfo, rx, ry, absW, absH) : null,
-          );
-        } else if (strokeWidth > 0 && strokeColor) {
-          strokeCurrentPath(
-            ctx,
-            style,
-            () => sampleShapePolylines(item.pathInfo, rx, ry, absW, absH),
-            strokeWidth,
-            strokeColor,
-          );
-        }
-        if (style.reflection && Number(style.reflection.opacity) > 0) {
-          drawBoxReflection(ctx, style.reflection, rx, ry, absW, absH, () => {
-            traceShapePath(ctx, item.pathInfo, rx, ry, absW, absH);
-            const rFill = buildCanvasFillStyle(ctx, style, rx, ry, absW, absH);
-            if (rFill) {
-              ctx.fillStyle = rFill;
-              ctx.fill();
-            }
-            if (strokeWidth > 0 && strokeColor) {
-              strokeCurrentPath(
-                ctx,
-                style,
-                () => sampleShapePolylines(item.pathInfo, rx, ry, absW, absH),
-                strokeWidth,
-                strokeColor,
-              );
-            }
-          });
-        }
-      },
-    );
+        return;
+      }
+      const absW = Math.abs(w);
+      const absH = Math.abs(h);
+      const rx = w >= 0 ? x : x + w;
+      const ry = h >= 0 ? y : y + h;
+      drawBoxShadowUnderlay(ctx, style.shadow, rx, ry, absW, absH);
+      traceShapePath(ctx, item.pathInfo, rx, ry, absW, absH);
+      const fillStyle = buildCanvasFillStyle(ctx, style, rx, ry, absW, absH);
+      const fillBitmap = style.fillImage?._bitmap || null;
+      applyCanvasShadow(ctx, style.shadow);
+      if (fillStyle) {
+        ctx.fillStyle = fillStyle;
+        ctx.fill();
+        clearCanvasShadow(ctx);
+      }
+      if (fillBitmap) {
+        ctx.save();
+        ctx.clip();
+        clearCanvasShadow(ctx);
+        drawBitmapWithTechnique(ctx, fillBitmap, style.fillImage, rx, ry, absW, absH);
+        ctx.restore();
+      }
+      if (style.frame?.frameName) {
+        drawFrameBorder(ctx, rx, ry, absW, absH, style.frame, strokeColor, strokeWidth, item.pathInfo ? () => traceShapePath(ctx, item.pathInfo, rx, ry, absW, absH) : null);
+      } else if (strokeWidth > 0 && strokeColor) {
+        strokeCurrentPath(ctx, style, () => sampleShapePolylines(item.pathInfo, rx, ry, absW, absH), strokeWidth, strokeColor);
+      }
+      if (style.reflection && Number(style.reflection.opacity) > 0) {
+        drawBoxReflection(ctx, style.reflection, rx, ry, absW, absH, () => {
+          traceShapePath(ctx, item.pathInfo, rx, ry, absW, absH);
+          const rFill = buildCanvasFillStyle(ctx, style, rx, ry, absW, absH);
+          if (rFill) {
+            ctx.fillStyle = rFill;
+            ctx.fill();
+          }
+          if (strokeWidth > 0 && strokeColor) {
+            strokeCurrentPath(ctx, style, () => sampleShapePolylines(item.pathInfo, rx, ry, absW, absH), strokeWidth, strokeColor);
+          }
+        });
+      }
+    });
   }
 
-  renderer.shape = {
-    resolveLineEndGeometry,
-    getArrowShaftSetback,
-    trimPolylineEnds,
-    drawArrowHead,
-    drawConnectionItem,
-    traceRoundedRectPath,
-    traceShapePath,
-    sampleShapePolylines,
-    applyMaskClip,
-    drawShapeItem,
-  };
-})();
-
-;
-// src/renderer/table_renderer.js — TST テーブル (背景・グラデーション・3値4辺枠線・回転・セルクリップ・リッチセル) の描画
-
-(() => {
-  const root = globalThis.Key2Pdf ?? (globalThis.Key2Pdf = {});
-  const renderer = root._renderer ?? (root._renderer = {});
-  const { withBoxFrame, buildCanvasFillStyle, strokeCurrentPath } = renderer.box;
-  const {
-    wrapStyledParagraph,
-    resolveLineSpacingMetrics,
-    drawStyledLineRuns,
-  } = renderer.text;
-
-  function drawTableItem(ctx, table, textLines = null, charCache = new Map()) {
+  // src/renderer/table_renderer.ts
+  function drawTableItem(ctx, table, textLines = null, charCache = new Map) {
     const rows = table.rows || [];
-    if (rows.length === 0) return;
-
-    const titleH = table.tableNameEnabled && table.tableName
-      ? Math.max(0, Number(table.tableNameHeight || 28))
-      : 0;
+    if (rows.length === 0)
+      return;
+    const titleH = table.tableNameEnabled && table.tableName ? Math.max(0, Number(table.tableNameHeight || 28)) : 0;
     const colCount = Math.max(...rows.map((r) => r.length), 1);
     const totalW = table.width || 640;
-    const colWidths = table.columnWidths?.length === colCount
-      ? table.columnWidths
-      : Array(colCount).fill(totalW / colCount);
+    const colWidths = table.columnWidths?.length === colCount ? table.columnWidths : Array(colCount).fill(totalW / colCount);
     const bodyHeight = table.height ? Math.max(0, table.height - titleH) : 0;
     const defaultRowH = bodyHeight ? bodyHeight / rows.length : 36;
-    const rowHeights = table.rowHeights?.length === rows.length
-      ? table.rowHeights
-      : Array(rows.length).fill(defaultRowH);
-    const totalH = table.height ||
-      (titleH + rowHeights.reduce((s, h) => s + (Number(h) || defaultRowH), 0));
-
-    withBoxFrame(
-      ctx,
-      {
-        x: table.x,
-        y: table.y,
-        width: totalW,
-        height: totalH,
-        angle: table.angle,
-        ownOpacity: 1,
-        inheritedOpacity: table.inheritedOpacity,
-      },
-      ({ lineTransform }) => {
-        const fontSize = table.fontSize || 24;
-
-        if (titleH > 0) {
-          const titleStyle = table.tableNameShapeStyle || {};
-          if (titleStyle.fillGradient || titleStyle.fillColor) {
-            ctx.fillStyle = buildCanvasFillStyle(ctx, titleStyle, table.x, table.y, totalW, titleH);
-            ctx.fillRect(table.x, table.y, totalW, titleH);
-          }
-          if (
-            table.tableNameBorderEnabled === true ||
-            (table.tableNameBorderEnabled !== false && Number(titleStyle.strokeWidth) > 0 &&
-              Boolean(titleStyle.strokeColor))
-          ) {
-            ctx.strokeStyle = titleStyle.strokeColor || table.borderColor || "#334155";
-            ctx.lineWidth = Number(titleStyle.strokeWidth || 1.5);
-            ctx.strokeRect(table.x, table.y, totalW, titleH);
-          }
-          const tStyle = table.tableNameTextStyle || {};
-          const tFs = Number(tStyle.fontSize || 18);
-          const tAlign = tStyle.align || "center";
-          const tPadX = 8;
-          const tContentW = Math.max(20, totalW - tPadX * 2);
-          const titlePara = {
-            align: tAlign,
-            lineHeight: 1.2,
-            fontSize: tFs,
-            runs: [{
+    const rowHeights = table.rowHeights?.length === rows.length ? table.rowHeights : Array(rows.length).fill(defaultRowH);
+    const totalH = table.height || titleH + rowHeights.reduce((s, h) => s + (Number(h) || defaultRowH), 0);
+    withBoxFrame(ctx, {
+      x: table.x,
+      y: table.y,
+      width: totalW,
+      height: totalH,
+      angle: table.angle,
+      ownOpacity: 1,
+      inheritedOpacity: table.inheritedOpacity
+    }, ({ lineTransform }) => {
+      const fontSize = table.fontSize || 24;
+      if (titleH > 0) {
+        const titleStyle = table.tableNameShapeStyle || {};
+        if (titleStyle.fillGradient || titleStyle.fillColor) {
+          ctx.fillStyle = buildCanvasFillStyle(ctx, titleStyle, table.x, table.y, totalW, titleH);
+          ctx.fillRect(table.x, table.y, totalW, titleH);
+        }
+        if (table.tableNameBorderEnabled === true || table.tableNameBorderEnabled !== false && Number(titleStyle.strokeWidth) > 0 && Boolean(titleStyle.strokeColor)) {
+          ctx.strokeStyle = titleStyle.strokeColor || table.borderColor || "#334155";
+          ctx.lineWidth = Number(titleStyle.strokeWidth || 1.5);
+          ctx.strokeRect(table.x, table.y, totalW, titleH);
+        }
+        const tStyle = table.tableNameTextStyle || {};
+        const tFs = Number(tStyle.fontSize || 18);
+        const tAlign = tStyle.align || "center";
+        const tPadX = 8;
+        const tContentW = Math.max(20, totalW - tPadX * 2);
+        const titlePara = {
+          align: tAlign,
+          lineHeight: 1.2,
+          fontSize: tFs,
+          runs: [
+            {
               text: String(table.tableName),
               fontSize: tFs,
               fontName: tStyle.fontName || null,
@@ -9098,159 +3808,149 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
               bold: typeof tStyle.bold === "boolean" ? tStyle.bold : true,
               italic: Boolean(tStyle.italic),
               underline: Boolean(tStyle.underline),
-              strikethru: Boolean(tStyle.strikethru || tStyle.strikethrough),
-            }],
-          };
-          const titleLines = wrapStyledParagraph(ctx, titlePara, tContentW, tFs, charCache);
-          if (titleLines.length > 0) {
-            const laidOutTitle = [];
-            let ty = 0;
-            for (const line of titleLines) {
-              const metrics = resolveLineSpacingMetrics(ctx, titlePara, line, tFs);
-              laidOutTitle.push({ ...line, ...metrics, yOffset: ty });
-              ty += metrics.lineHeightPx;
+              strikethru: Boolean(tStyle.strikethru || tStyle.strikethrough)
             }
-            const firstT = laidOutTitle[0];
-            const lastT = laidOutTitle[laidOutTitle.length - 1];
-            const inkTop = firstT.extraAboveBaseline;
-            const inkBot = lastT.yOffset + lastT.extraAboveBaseline + lastT.lineAscent +
-              lastT.lineDescent;
-            const titleStartY = table.y + Math.max(0, (titleH - (inkBot - inkTop)) / 2) - inkTop;
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(table.x, table.y, totalW, titleH);
-            ctx.clip();
-            ctx.textAlign = "left";
-            ctx.textBaseline = "alphabetic";
-            for (const line of laidOutTitle) {
-              let lineX = table.x + tPadX;
-              if (tAlign === "center") lineX = table.x + tPadX + (tContentW - line.width) / 2;
-              else if (tAlign === "right") lineX = table.x + tPadX + tContentW - line.width;
-              const baselineY = titleStartY + line.yOffset + line.lineAscent +
-                line.extraAboveBaseline;
-              drawStyledLineRuns(ctx, line, lineX, baselineY, textLines, charCache, lineTransform);
+          ]
+        };
+        const titleLines = wrapStyledParagraph(ctx, titlePara, tContentW, tFs, charCache);
+        if (titleLines.length > 0) {
+          const laidOutTitle = [];
+          let ty = 0;
+          for (const line of titleLines) {
+            const metrics = resolveLineSpacingMetrics(ctx, titlePara, line, tFs);
+            laidOutTitle.push({ ...line, ...metrics, yOffset: ty });
+            ty += metrics.lineHeightPx;
+          }
+          const firstT = laidOutTitle[0];
+          const lastT = laidOutTitle[laidOutTitle.length - 1];
+          const inkTop = firstT.extraAboveBaseline;
+          const inkBot = lastT.yOffset + lastT.extraAboveBaseline + lastT.lineAscent + lastT.lineDescent;
+          const titleStartY = table.y + Math.max(0, (titleH - (inkBot - inkTop)) / 2) - inkTop;
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(table.x, table.y, totalW, titleH);
+          ctx.clip();
+          ctx.textAlign = "left";
+          ctx.textBaseline = "alphabetic";
+          for (const line of laidOutTitle) {
+            let lineX = table.x + tPadX;
+            if (tAlign === "center")
+              lineX = table.x + tPadX + (tContentW - line.width) / 2;
+            else if (tAlign === "right")
+              lineX = table.x + tPadX + tContentW - line.width;
+            const baselineY = titleStartY + line.yOffset + line.lineAscent + line.extraAboveBaseline;
+            drawStyledLineRuns(ctx, line, lineX, baselineY, textLines, charCache, lineTransform);
+          }
+          ctx.restore();
+        }
+      }
+      const mergeHeadMap = new Map;
+      const coveredCells = new Set;
+      for (const m of table.merges || []) {
+        const r0 = Number(m?.row);
+        const c0 = Number(m?.col);
+        const rSpan = Math.max(1, Number(m?.rowSpan) || 1);
+        const cSpan = Math.max(1, Number(m?.colSpan) || 1);
+        if (r0 >= 0 && c0 >= 0 && r0 < rows.length && c0 < colCount) {
+          mergeHeadMap.set(`${r0},${c0}`, { rowSpan: rSpan, colSpan: cSpan });
+          for (let rr = r0;rr < Math.min(rows.length, r0 + rSpan); rr++) {
+            for (let cc = c0;cc < Math.min(colCount, c0 + cSpan); cc++) {
+              if (rr !== r0 || cc !== c0)
+                coveredCells.add(`${rr},${cc}`);
             }
-            ctx.restore();
           }
         }
-
-        const mergeHeadMap = new Map();
-        const coveredCells = new Set();
-        for (const m of table.merges || []) {
-          const r0 = Number(m?.row);
-          const c0 = Number(m?.col);
-          const rSpan = Math.max(1, Number(m?.rowSpan) || 1);
-          const cSpan = Math.max(1, Number(m?.colSpan) || 1);
-          if (r0 >= 0 && c0 >= 0 && r0 < rows.length && c0 < colCount) {
-            mergeHeadMap.set(`${r0},${c0}`, { rowSpan: rSpan, colSpan: cSpan });
-            for (let rr = r0; rr < Math.min(rows.length, r0 + rSpan); rr++) {
-              for (let cc = c0; cc < Math.min(colCount, c0 + cSpan); cc++) {
-                if (rr !== r0 || cc !== c0) coveredCells.add(`${rr},${cc}`);
-              }
+      }
+      let curY = table.y + titleH;
+      for (let r = 0;r < rows.length; r++) {
+        const rh = rowHeights[r] || defaultRowH;
+        let curX = table.x;
+        for (let c = 0;c < colCount; c++) {
+          const cw = colWidths[c] || totalW / colCount;
+          const cellKey = `${r},${c}`;
+          if (coveredCells.has(cellKey)) {
+            curX += cw;
+            continue;
+          }
+          const merge = mergeHeadMap.get(cellKey);
+          let drawW = cw;
+          let drawH = rh;
+          if (merge) {
+            drawW = 0;
+            for (let cc = c;cc < Math.min(colCount, c + merge.colSpan); cc++) {
+              drawW += colWidths[cc] || totalW / colCount;
+            }
+            drawH = 0;
+            for (let rr = r;rr < Math.min(rows.length, r + merge.rowSpan); rr++) {
+              drawH += rowHeights[rr] || defaultRowH;
             }
           }
-        }
-
-        let curY = table.y + titleH;
-        for (let r = 0; r < rows.length; r++) {
-          const rh = rowHeights[r] || defaultRowH;
-          let curX = table.x;
-          for (let c = 0; c < colCount; c++) {
-            const cw = colWidths[c] || totalW / colCount;
-            const cellKey = `${r},${c}`;
-            if (coveredCells.has(cellKey)) {
-              curX += cw;
-              continue;
+          const rawCell = rows[r]?.[c];
+          const cellObj = typeof rawCell === "object" && rawCell !== null ? rawCell : null;
+          const customSt = table.cellStyles?.[r]?.[c] || null;
+          const isHeader = r < (table.headerRows || 0) || c < (table.headerColumns || 0);
+          const alternating = table.alternatingRows !== false;
+          const bodyRowIndex = r - (table.headerRows || 0);
+          const isZebra = alternating && !isHeader && bodyRowIndex >= 0 && bodyRowIndex % 2 === 1;
+          const hasExplicitFill = Boolean(customSt?.fillGradient || cellObj?.fillColor || customSt?.fillColor);
+          const skipZebraFallback = customSt?.cellTransparentFill === true || customSt?.transparentFill === true && !isZebra;
+          if (hasExplicitFill || !skipZebraFallback) {
+            const gradFill = customSt?.fillGradient ? buildCanvasFillStyle(ctx, customSt, curX, curY, drawW, drawH) : null;
+            const cellFill = gradFill || cellObj?.fillColor || customSt?.fillColor || (isHeader ? "#e2e8f0" : isZebra ? table.bandedFillColor || "#e5e7eb" : "#ffffff");
+            ctx.fillStyle = cellFill;
+            ctx.fillRect(curX, curY, drawW, drawH);
+          }
+          const cellBorders = cellObj?.borders ?? customSt?.borders ?? null;
+          if (cellBorders && typeof cellBorders === "object") {
+            const edges = [
+              ["top", curX, curY, curX + drawW, curY],
+              ["right", curX + drawW, curY, curX + drawW, curY + drawH],
+              ["bottom", curX, curY + drawH, curX + drawW, curY + drawH],
+              ["left", curX, curY, curX, curY + drawH]
+            ];
+            for (const [side, x1, y1, x2, y2] of edges) {
+              const b = cellBorders[side];
+              if (!b || !(Number(b.width) > 0))
+                continue;
+              ctx.beginPath();
+              ctx.moveTo(x1, y1);
+              ctx.lineTo(x2, y2);
+              strokeCurrentPath(ctx, b, () => [
+                [
+                  { x: x1, y: y1 },
+                  { x: x2, y: y2 }
+                ]
+              ], Number(b.width), b.color || "#334155");
             }
-            const merge = mergeHeadMap.get(cellKey);
-            let drawW = cw;
-            let drawH = rh;
-            if (merge) {
-              drawW = 0;
-              for (let cc = c; cc < Math.min(colCount, c + merge.colSpan); cc++) {
-                drawW += colWidths[cc] || totalW / colCount;
-              }
-              drawH = 0;
-              for (let rr = r; rr < Math.min(rows.length, r + merge.rowSpan); rr++) {
-                drawH += rowHeights[rr] || defaultRowH;
-              }
-            }
-
-            const rawCell = rows[r]?.[c];
-            const cellObj = typeof rawCell === "object" && rawCell !== null ? rawCell : null;
-            const customSt = table.cellStyles?.[r]?.[c] || null;
-            const isHeader = r < (table.headerRows || 0) || c < (table.headerColumns || 0);
-            const alternating = table.alternatingRows !== false;
-            const bodyRowIndex = r - (table.headerRows || 0);
-            const isZebra = alternating && !isHeader && bodyRowIndex >= 0 && bodyRowIndex % 2 === 1;
-
-            const hasExplicitFill = Boolean(
-              customSt?.fillGradient || cellObj?.fillColor || customSt?.fillColor,
-            );
-            // bodyCellStyle が空 cellFill ({}) を持つ場合でも、交互行有効時は奇数本文行に bandedFillColor を適用する
-            const skipZebraFallback = customSt?.cellTransparentFill === true ||
-              (customSt?.transparentFill === true && !isZebra);
-            if (hasExplicitFill || !skipZebraFallback) {
-              const gradFill = customSt?.fillGradient
-                ? buildCanvasFillStyle(ctx, customSt, curX, curY, drawW, drawH)
-                : null;
-              const cellFill = gradFill || cellObj?.fillColor || customSt?.fillColor ||
-                (isHeader ? "#e2e8f0" : isZebra ? table.bandedFillColor || "#e5e7eb" : "#ffffff");
-              ctx.fillStyle = cellFill;
-              ctx.fillRect(curX, curY, drawW, drawH);
-            }
-
-            // 4辺別枠線: borders がオブジェクト (空オブジェクト {} を含む) の場合は辺ごとの設定のみを描き、
-            // null/undefined (罫線スタイル未設定) のときのみ既定の strokeRect へフォールバックする
-            const cellBorders = cellObj?.borders ?? customSt?.borders ?? null;
-            if (cellBorders && typeof cellBorders === "object") {
-              const edges = [
-                ["top", curX, curY, curX + drawW, curY],
-                ["right", curX + drawW, curY, curX + drawW, curY + drawH],
-                ["bottom", curX, curY + drawH, curX + drawW, curY + drawH],
-                ["left", curX, curY, curX, curY + drawH],
-              ];
-              for (const [side, x1, y1, x2, y2] of edges) {
-                const b = cellBorders[side];
-                if (!b || !(Number(b.width) > 0)) continue;
-                ctx.beginPath();
-                ctx.moveTo(x1, y1);
-                ctx.lineTo(x2, y2);
-                strokeCurrentPath(
-                  ctx,
-                  b,
-                  () => [[{ x: x1, y: y1 }, { x: x2, y: y2 }]],
-                  Number(b.width),
-                  b.color || "#334155",
-                );
-              }
+          } else {
+            ctx.strokeStyle = customSt?.borderColor || table.borderColor || "#334155";
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(curX, curY, drawW, drawH);
+          }
+          const rich = table.richCells?.[r]?.[c] || null;
+          const cellFs = Number(cellObj?.fontSize || customSt?.fontSize) || fontSize;
+          const cellAlign = cellObj?.align || customSt?.align || "center";
+          const vAlign = cellObj?.verticalAlign || customSt?.verticalAlign || "middle";
+          let paragraphs;
+          if (rich?.paragraphs?.length) {
+            paragraphs = rich.paragraphs.map((p) => ({
+              ...p,
+              align: p.align || cellAlign
+            }));
+          } else {
+            const cellText = String(cellObj ? cellObj.text || "" : rawCell || "").replace(/\uFFFC/g, "");
+            if (!cellText.trim()) {
+              paragraphs = [];
             } else {
-              ctx.strokeStyle = customSt?.borderColor || table.borderColor || "#334155";
-              ctx.lineWidth = 1.5;
-              ctx.strokeRect(curX, curY, drawW, drawH);
-            }
-
-            const rich = table.richCells?.[r]?.[c] || null;
-            const cellFs = Number(cellObj?.fontSize || customSt?.fontSize) || fontSize;
-            const cellAlign = cellObj?.align || customSt?.align || "center";
-            const vAlign = cellObj?.verticalAlign || customSt?.verticalAlign || "middle";
-            let paragraphs;
-            if (rich?.paragraphs?.length) {
-              paragraphs = rich.paragraphs.map((p) => ({ ...p, align: p.align || cellAlign }));
-            } else {
-              const cellText = String(cellObj ? cellObj.text || "" : rawCell || "")
-                .replace(/\uFFFC/g, "");
-              if (!cellText.trim()) {
-                paragraphs = [];
-              } else {
-                paragraphs = cellText.split(/\r\n|\r|\n/).map((lineText) => ({
-                  align: cellAlign,
-                  lineHeight: 1.2,
-                  fontSize: cellFs,
-                  tabs: customSt?.tabs || null,
-                  defaultTabStops: Number(customSt?.defaultTabStops || 0),
-                  decimalTab: customSt?.decimalTab || null,
-                  runs: [{
+              paragraphs = cellText.split(/\r\n|\r|\n/).map((lineText) => ({
+                align: cellAlign,
+                lineHeight: 1.2,
+                fontSize: cellFs,
+                tabs: customSt?.tabs || null,
+                defaultTabStops: Number(customSt?.defaultTabStops || 0),
+                decimalTab: customSt?.decimalTab || null,
+                runs: [
+                  {
                     text: lineText,
                     fontSize: cellFs,
                     fontName: cellObj?.fontName || customSt?.fontName || null,
@@ -9258,586 +3958,237 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
                     bold: cellObj?.bold ?? customSt?.bold ?? isHeader,
                     italic: cellObj?.italic ?? customSt?.italic,
                     underline: Boolean(cellObj?.underline ?? customSt?.underline),
-                    strikethru: Boolean(
-                      cellObj?.strikethrough ?? cellObj?.strikethru ?? customSt?.strikethrough,
-                    ),
-                    backgroundColor: cellObj?.highlightColor || cellObj?.backgroundColor || null,
-                  }],
-                }));
-              }
+                    strikethru: Boolean(cellObj?.strikethrough ?? cellObj?.strikethru ?? customSt?.strikethrough),
+                    backgroundColor: cellObj?.highlightColor || cellObj?.backgroundColor || null
+                  }
+                ]
+              }));
             }
-
-            if (paragraphs.length > 0) {
-              const padLeft = Number.isFinite(customSt?.padding?.left)
-                ? Number(customSt.padding.left)
-                : 8;
-              const padRight = Number.isFinite(customSt?.padding?.right)
-                ? Number(customSt.padding.right)
-                : 8;
-              const padTop = Number.isFinite(customSt?.padding?.top)
-                ? Number(customSt.padding.top)
-                : 6;
-              const padBottom = Number.isFinite(customSt?.padding?.bottom)
-                ? Number(customSt.padding.bottom)
-                : 6;
-              const contentW = Math.max(20, drawW - padLeft - padRight);
-              const contentH = Math.max(0, drawH - padTop - padBottom);
-              const noWrap = customSt?.textWrap === false || cellObj?.textWrap === false;
-              const wrapW = noWrap ? Number.POSITIVE_INFINITY : contentW;
-
-              const laidOut = [];
-              let yOff = 0;
-              for (const para of paragraphs) {
-                const lines = wrapStyledParagraph(ctx, para, wrapW, cellFs, charCache);
-                for (const line of lines) {
-                  const metrics = resolveLineSpacingMetrics(ctx, para, line, cellFs);
-                  laidOut.push({
-                    ...line,
-                    ...metrics,
-                    yOffset: yOff,
-                    align: para.align || cellAlign,
-                  });
-                  yOff += metrics.lineHeightPx;
-                }
-              }
-              const firstLine = laidOut[0];
-              const lastLine = laidOut[laidOut.length - 1];
-              const inkTopOffset = firstLine.extraAboveBaseline;
-              const inkBottom = lastLine.yOffset + lastLine.extraAboveBaseline +
-                lastLine.lineAscent + lastLine.lineDescent;
-              const inkHeight = Math.max(0, inkBottom - inkTopOffset);
-              let startY = curY + padTop;
-              if (vAlign === "middle") {
-                startY = curY + padTop + Math.max(0, (contentH - inkHeight) / 2) - inkTopOffset;
-              } else if (vAlign === "bottom") {
-                startY = curY + padTop + Math.max(0, contentH - inkBottom);
-              }
-              const contentLeft = curX + padLeft;
-
-              ctx.save();
-              ctx.beginPath();
-              ctx.rect(curX, curY, drawW, drawH);
-              ctx.clip();
-              ctx.textAlign = "left";
-              ctx.textBaseline = "alphabetic";
-              for (const line of laidOut) {
-                const lineAlign = line.align || cellAlign;
-                let lineX = contentLeft;
-                if (lineAlign === "center") {
-                  lineX = contentLeft + (contentW - line.width) / 2;
-                } else if (lineAlign === "right") {
-                  lineX = contentLeft + contentW - line.width;
-                }
-                const baselineY = startY + line.yOffset + line.lineAscent + line.extraAboveBaseline;
-                drawStyledLineRuns(
-                  ctx,
-                  line,
-                  lineX,
-                  baselineY,
-                  textLines,
-                  charCache,
-                  lineTransform,
-                );
-              }
-              ctx.restore();
-            }
-            curX += cw;
           }
-          curY += rh;
+          if (paragraphs.length > 0) {
+            const padLeft = Number.isFinite(customSt?.padding?.left) ? Number(customSt.padding.left) : 8;
+            const padRight = Number.isFinite(customSt?.padding?.right) ? Number(customSt.padding.right) : 8;
+            const padTop = Number.isFinite(customSt?.padding?.top) ? Number(customSt.padding.top) : 6;
+            const padBottom = Number.isFinite(customSt?.padding?.bottom) ? Number(customSt.padding.bottom) : 6;
+            const contentW = Math.max(20, drawW - padLeft - padRight);
+            const contentH = Math.max(0, drawH - padTop - padBottom);
+            const noWrap = customSt?.textWrap === false || cellObj?.textWrap === false;
+            const wrapW = noWrap ? Number.POSITIVE_INFINITY : contentW;
+            const laidOut = [];
+            let yOff = 0;
+            for (const para of paragraphs) {
+              const lines = wrapStyledParagraph(ctx, para, wrapW, cellFs, charCache);
+              for (const line of lines) {
+                const metrics = resolveLineSpacingMetrics(ctx, para, line, cellFs);
+                laidOut.push({
+                  ...line,
+                  ...metrics,
+                  yOffset: yOff,
+                  align: para.align || cellAlign
+                });
+                yOff += metrics.lineHeightPx;
+              }
+            }
+            const firstLine = laidOut[0];
+            const lastLine = laidOut[laidOut.length - 1];
+            const inkTopOffset = firstLine.extraAboveBaseline;
+            const inkBottom = lastLine.yOffset + lastLine.extraAboveBaseline + lastLine.lineAscent + lastLine.lineDescent;
+            const inkHeight = Math.max(0, inkBottom - inkTopOffset);
+            let startY = curY + padTop;
+            if (vAlign === "middle") {
+              startY = curY + padTop + Math.max(0, (contentH - inkHeight) / 2) - inkTopOffset;
+            } else if (vAlign === "bottom") {
+              startY = curY + padTop + Math.max(0, contentH - inkBottom);
+            }
+            const contentLeft = curX + padLeft;
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(curX, curY, drawW, drawH);
+            ctx.clip();
+            ctx.textAlign = "left";
+            ctx.textBaseline = "alphabetic";
+            for (const line of laidOut) {
+              const lineAlign = line.align || cellAlign;
+              let lineX = contentLeft;
+              if (lineAlign === "center") {
+                lineX = contentLeft + (contentW - line.width) / 2;
+              } else if (lineAlign === "right") {
+                lineX = contentLeft + contentW - line.width;
+              }
+              const baselineY = startY + line.yOffset + line.lineAscent + line.extraAboveBaseline;
+              drawStyledLineRuns(ctx, line, lineX, baselineY, textLines, charCache, lineTransform);
+            }
+            ctx.restore();
+          }
+          curX += cw;
         }
-      },
-    );
+        curY += rh;
+      }
+    });
   }
 
-  renderer.table = {
-    drawTableItem,
-  };
-})();
+  // src/zip_reader.ts
+  var EOCD_SIGNATURE = 101010256;
+  var CENTRAL_DIR_SIGNATURE = 33639248;
+  var LOCAL_HEADER_SIGNATURE = 67324752;
+  var COMPRESSION_STORE = 0;
+  var COMPRESSION_DEFLATE = 8;
+  var MAX_EOCD_SEARCH = 65535 + 22;
 
-;
-// src/renderer/chart_renderer.js — TSCH グラフ (棒/積上棒/折れ線/面/円/ドーナツ・背景・凡例・軸) 描画
-
-(() => {
-  const root = globalThis.Key2Pdf ?? (globalThis.Key2Pdf = {});
-  const renderer = root._renderer ?? (root._renderer = {});
-  const { withBoxFrame, buildCanvasFillStyle, strokeRectWithStyle } = renderer.box;
-  const { SANS_FONT_STACK } = renderer.text;
-
-  function drawChartItem(ctx, obj) {
-    const chart = obj.chart;
-    if (!chart?.series?.length || !chart.categories?.length) return;
-
-    withBoxFrame(
-      ctx,
-      {
-        x: obj.x,
-        y: obj.y,
-        width: obj.width,
-        height: obj.height,
-        angle: obj.angle,
-        ownOpacity: 1,
-        inheritedOpacity: obj.inheritedOpacity,
-      },
-      ({ opacity: chartOpacity }) => {
-        const colors = ["#0b9fe8", "#58d52f", "#f5a623", "#9b59b6", "#ef4444", "#14b8a6"];
-        const seriesColor = (idx) => chart.series[idx]?.color || colors[idx % colors.length];
-
-        // チャート背景・枠線 (5010 ChartStyleArchive由来)
-        if (chart.backgroundFill) {
-          const bgFill = buildCanvasFillStyle(
-            ctx,
-            chart.backgroundFill,
-            obj.x,
-            obj.y,
-            obj.width,
-            obj.height,
-          );
-          if (bgFill) {
-            ctx.fillStyle = bgFill;
-            ctx.fillRect(obj.x, obj.y, obj.width, obj.height);
-          }
+  class ZipReader {
+    bytes;
+    view;
+    decoder;
+    entries;
+    constructor(bytes) {
+      if (!(bytes instanceof Uint8Array)) {
+        throw new TypeError("ZipReader requires a Uint8Array");
+      }
+      this.bytes = bytes;
+      this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      this.decoder = new TextDecoder("utf-8", { fatal: false });
+      this.entries = this.#parseCentralDirectory();
+    }
+    listEntries() {
+      return this.entries.map((entry) => ({ ...entry }));
+    }
+    findEntry(targetPath) {
+      const normalizedTarget = String(targetPath || "").replace(/^\/+/, "").toLowerCase();
+      return this.entries.find((e) => e.name.replace(/^\/+/, "").toLowerCase() === normalizedTarget) || null;
+    }
+    async readEntry(targetPath) {
+      const entry = this.findEntry(targetPath);
+      if (!entry)
+        return null;
+      return await this.extractEntry(entry);
+    }
+    async extractEntry(entry) {
+      const offset = entry.localHeaderOffset;
+      if (offset + 30 > this.bytes.length) {
+        throw new Error(`Invalid local header offset for ${entry.name}`);
+      }
+      const sig = this.view.getUint32(offset, true);
+      if (sig !== LOCAL_HEADER_SIGNATURE) {
+        throw new Error(`Invalid local file header signature for ${entry.name}`);
+      }
+      const nameLen = this.view.getUint16(offset + 26, true);
+      const extraLen = this.view.getUint16(offset + 28, true);
+      const dataStart = offset + 30 + nameLen + extraLen;
+      const dataEnd = dataStart + entry.compressedSize;
+      if (dataEnd > this.bytes.length) {
+        throw new Error(`Truncated zip entry payload for ${entry.name}`);
+      }
+      const payload = this.bytes.subarray(dataStart, dataEnd);
+      if (entry.compressionMethod === COMPRESSION_STORE) {
+        return new Uint8Array(payload);
+      }
+      if (entry.compressionMethod === COMPRESSION_DEFLATE) {
+        return await ZipReader.inflateRaw(payload);
+      }
+      throw new Error(`Unsupported ZIP compression method (${entry.compressionMethod}) for ${entry.name}`);
+    }
+    static async inflateRaw(compressed) {
+      if (typeof DecompressionStream !== "function") {
+        throw new Error("DecompressionStream is not supported in this environment");
+      }
+      const stream = new Blob([toArrayBufferBytes(compressed)]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+      const buffer = await new Response(stream).arrayBuffer();
+      return new Uint8Array(buffer);
+    }
+    #findEocdOffset() {
+      const len = this.bytes.length;
+      if (len < 22) {
+        throw new Error("Input is too small to be a valid ZIP archive");
+      }
+      const minOffset = Math.max(0, len - MAX_EOCD_SEARCH);
+      for (let i = len - 22;i >= minOffset; i--) {
+        if (this.view.getUint32(i, true) === EOCD_SIGNATURE) {
+          return i;
         }
-        if (chart.borderStroke && Number(chart.borderStroke.width) > 0) {
-          strokeRectWithStyle(
-            ctx,
-            obj.x,
-            obj.y,
-            obj.width,
-            obj.height,
-            chart.borderStroke,
-            Number(chart.borderStroke.width),
-            chart.borderStroke.color || "#000000",
-          );
+      }
+      throw new Error("ZIP End of Central Directory not found");
+    }
+    #parseCentralDirectory() {
+      const eocdOffset = this.#findEocdOffset();
+      const totalEntries = this.view.getUint16(eocdOffset + 10, true);
+      const cdSize = this.view.getUint32(eocdOffset + 12, true);
+      const cdOffset = this.view.getUint32(eocdOffset + 16, true);
+      if (cdOffset + cdSize > this.bytes.length) {
+        throw new Error("ZIP Central Directory exceeds archive bounds");
+      }
+      const entries = [];
+      let cursor = cdOffset;
+      for (let i = 0;i < totalEntries && cursor + 46 <= cdOffset + cdSize; i++) {
+        const sig = this.view.getUint32(cursor, true);
+        if (sig !== CENTRAL_DIR_SIGNATURE) {
+          throw new Error(`Invalid Central Directory header at offset ${cursor}`);
         }
-
-        const showTitle = typeof chart.title === "string" && chart.title !== "" &&
-          chart.showTitle !== false;
-        const legendSeries = chart.showLegend !== false
-          ? chart.series
-            .map((s, i) => ({ name: s?.name, color: seriesColor(i) }))
-            .filter((s) => s.name)
-          : [];
-        const legendPosition = chart.legendPosition || "right";
-        const showValueLabels = chart.showValueLabels === true;
-        const fmtNum = (v) => String(Math.round(Number(v || 0) * 100) / 100);
-
-        const drawTitle = () => {
-          if (!showTitle) return;
-          const titleFs = Math.max(10, Math.min(20, Math.round(obj.height * 0.07)));
-          ctx.fillStyle = chart.titleColor || "#0f172a";
-          ctx.font = `600 ${titleFs}px ${SANS_FONT_STACK}`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "top";
-          ctx.fillText(chart.title, obj.x + obj.width / 2, obj.y + 4, Math.max(8, obj.width - 8));
-        };
-
-        const drawLegend = () => {
-          if (legendSeries.length === 0) return;
-          const swatch = 10;
-          const lineH = Math.max(14, Math.min(18, Math.round(obj.height * 0.06)));
-          const totalH = legendSeries.length * lineH;
-          const lf = chart.legendFrame;
-          const hasExplicitFrame = lf &&
-            [lf.x, lf.y, lf.width, lf.height].every(Number.isFinite) &&
-            lf.width > 0 && lf.height > 0;
-          let legendW = Math.min(120, Math.max(56, Math.round(obj.width * 0.24)));
-          let lx;
-          let ly;
-          let boxH = totalH;
-          if (hasExplicitFrame) {
-            lx = obj.x + lf.x;
-            ly = obj.y + lf.y;
-            legendW = Math.max(40, lf.width);
-            boxH = Math.max(totalH, lf.height);
-          } else if (legendPosition === "bottom") {
-            lx = obj.x + 8;
-            ly = obj.y + obj.height - totalH - 4;
-          } else if (legendPosition === "left") {
-            lx = obj.x + 6;
-            ly = obj.y + (obj.height - totalH) / 2;
-          } else if (legendPosition === "top") {
-            lx = obj.x + 8;
-            ly = obj.y + (showTitle ? 20 : 4);
-          } else {
-            lx = obj.x + obj.width - legendW;
-            ly = obj.y + (obj.height - totalH) / 2;
-          }
-
-          if (chart.legendFill) {
-            const lfStyle = buildCanvasFillStyle(ctx, chart.legendFill, lx, ly, legendW, boxH);
-            if (lfStyle) {
-              ctx.fillStyle = lfStyle;
-              ctx.fillRect(lx, ly, legendW, boxH);
-            }
-          }
-          if (chart.legendStroke && Number(chart.legendStroke.width) > 0) {
-            strokeRectWithStyle(
-              ctx,
-              lx,
-              ly,
-              legendW,
-              boxH,
-              chart.legendStroke,
-              Number(chart.legendStroke.width),
-              chart.legendStroke.color || "#000000",
-            );
-          }
-
-          ctx.font = `${Math.max(9, lineH - 4)}px ${SANS_FONT_STACK}`;
-          ctx.textBaseline = "middle";
-          ctx.textAlign = "left";
-          legendSeries.forEach((item, i) => {
-            const y = ly + i * lineH;
-            ctx.fillStyle = item.color;
-            ctx.fillRect(lx + 4, y + (lineH - swatch) / 2, swatch, swatch);
-            ctx.fillStyle = "#0f172a";
-            ctx.fillText(
-              String(item.name),
-              lx + 4 + swatch + 4,
-              y + lineH / 2,
-              Math.max(8, legendW - swatch - 12),
-            );
-          });
-        };
-
-        const drawValueLabel = (text, x, y) => {
-          const labelFs = Math.max(8, Math.min(12, Math.round(obj.height * 0.045)));
-          ctx.fillStyle = "#0f172a";
-          ctx.font = `${labelFs}px ${SANS_FONT_STACK}`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "bottom";
-          ctx.fillText(text, x, y - 2);
-        };
-
-        if (chart.type === "pie" || chart.type === "donut") {
-          const vals = (chart.series[0]?.values || []).map((v) => Math.max(0, Number(v) || 0));
-          const total = vals.reduce((s, v) => s + v, 0);
-          if (total > 0) {
-            const cx = obj.x + obj.width / 2;
-            const cy = obj.y + obj.height / 2;
-            const r = Math.max(10, Math.min(obj.width, obj.height) * 0.44);
-            let startAngle = Number.isFinite(chart.pieStartAngle)
-              ? (-chart.pieStartAngle * Math.PI) / 180 - Math.PI / 2
-              : -Math.PI / 2;
-            vals.forEach((v, idx) => {
-              const sweep = (v / total) * Math.PI * 2;
-              const endAngle = startAngle + sweep;
-              ctx.beginPath();
-              ctx.moveTo(cx, cy);
-              if (typeof ctx.arc === "function") {
-                ctx.arc(cx, cy, r, startAngle, endAngle);
-              } else {
-                for (let step = 0; step <= 16; step++) {
-                  const a = startAngle + (sweep * step) / 16;
-                  ctx.lineTo(cx + r * Math.cos(a), cy + r * Math.sin(a));
-                }
-              }
-              ctx.closePath();
-              ctx.fillStyle = seriesColor(idx);
-              ctx.fill();
-              if (showValueLabels) {
-                const midAngle = (startAngle + endAngle) / 2;
-                drawValueLabel(
-                  fmtNum(v),
-                  cx + r * 0.65 * Math.cos(midAngle),
-                  cy + r * 0.65 * Math.sin(midAngle),
-                );
-              }
-              startAngle = endAngle;
-            });
-            if (chart.type === "donut") {
-              const innerR = r * 0.52;
-              ctx.beginPath();
-              if (typeof ctx.arc === "function") {
-                ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
-              } else {
-                for (let step = 0; step <= 24; step++) {
-                  const a = (Math.PI * 2 * step) / 24;
-                  if (step === 0) ctx.moveTo(cx + innerR, cy);
-                  else ctx.lineTo(cx + innerR * Math.cos(a), cy + innerR * Math.sin(a));
-                }
-              }
-              ctx.closePath();
-              ctx.fillStyle = "#ffffff";
-              ctx.fill();
-            }
-          }
-          drawTitle();
-          drawLegend();
-          return;
+        const compressionMethod = this.view.getUint16(cursor + 10, true);
+        const compressedSize = this.view.getUint32(cursor + 20, true);
+        const uncompressedSize = this.view.getUint32(cursor + 24, true);
+        const nameLen = this.view.getUint16(cursor + 28, true);
+        const extraLen = this.view.getUint16(cursor + 30, true);
+        const commentLen = this.view.getUint16(cursor + 32, true);
+        const localHeaderOffset = this.view.getUint32(cursor + 42, true);
+        const nameStart = cursor + 46;
+        const nameEnd = nameStart + nameLen;
+        if (nameEnd > this.bytes.length) {
+          throw new Error("ZIP Central Directory entry filename out of bounds");
         }
-
-        const values = chart.series.flatMap((s) => s.values).filter(Number.isFinite);
-        const stackedTotals = chart.type === "stackedBar"
-          ? chart.categories.map((_c, cIdx) =>
-            chart.series.reduce((sum, s) => sum + Math.max(0, Number(s.values[cIdx] || 0)), 0)
-          )
-          : [];
-        const rawMax = Math.max(...values, ...stackedTotals, 0);
-        const axisMin = Number.isFinite(chart.valueAxisMin) ? Number(chart.valueAxisMin) : 0;
-        let maxVal = Number.isFinite(chart.valueAxisMax) ? Number(chart.valueAxisMax) : 0;
-        if (!(maxVal > axisMin)) maxVal = Math.max(25, Math.ceil(rawMax / 25) * 25);
-        const axisRange = maxVal - axisMin;
-        const yOf = (val) =>
-          obj.y + obj.height -
-          Math.max(
-            0,
-            Math.min(obj.height, ((Number(val || 0) - axisMin) / axisRange) * obj.height),
-          );
-
-        const groupW = obj.width / chart.categories.length;
-        const usableW = groupW * 0.8;
-        const barW = usableW / chart.series.length;
-
-        if (chart.showCategoryAxis !== false) {
-          ctx.strokeStyle = "#334155";
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.moveTo(obj.x, obj.y + obj.height);
-          ctx.lineTo(obj.x + obj.width, obj.y + obj.height);
-          ctx.stroke();
-
-          if (chart.showCategoryAxisLabels !== false) {
-            const catFs = Math.max(8, Math.min(12, Math.round(obj.height * 0.045)));
-            ctx.font = `${catFs}px ${SANS_FONT_STACK}`;
-            ctx.fillStyle = "#475569";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "top";
-            chart.categories.forEach((cat, cIdx) => {
-              if (cat == null || cat === "") return;
-              ctx.fillText(
-                String(cat),
-                obj.x + cIdx * groupW + groupW / 2,
-                obj.y + obj.height + 4,
-                Math.max(8, groupW - 4),
-              );
-            });
-          }
-        }
-
-        if (chart.showValueAxis !== false) {
-          ctx.strokeStyle = "#94a3b8";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(obj.x, obj.y);
-          ctx.lineTo(obj.x, obj.y + obj.height);
-          ctx.stroke();
-          const tickCount = 4;
-          const axisLabelFs = Math.max(8, Math.min(12, Math.round(obj.height * 0.045)));
-          ctx.font = `${axisLabelFs}px ${SANS_FONT_STACK}`;
-          ctx.textAlign = "right";
-          ctx.textBaseline = "middle";
-          for (let i = 0; i <= tickCount; i++) {
-            const tv = axisMin + (axisRange * i) / tickCount;
-            const ty = yOf(tv);
-            if (chart.showValueMajorGridlines === true && i > 0) {
-              ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
-              ctx.beginPath();
-              ctx.moveTo(obj.x, ty);
-              ctx.lineTo(obj.x + obj.width, ty);
-              ctx.stroke();
-            }
-            ctx.strokeStyle = "#94a3b8";
-            ctx.beginPath();
-            ctx.moveTo(obj.x - 4, ty);
-            ctx.lineTo(obj.x, ty);
-            ctx.stroke();
-            if (chart.showValueAxisLabels !== false) {
-              ctx.fillStyle = "#475569";
-              ctx.fillText(fmtNum(tv), obj.x - 6, ty);
-            }
-          }
-        }
-
-        if (chart.type === "bar") {
-          chart.categories.forEach((_c, cIdx) => {
-            chart.series.forEach((series, sIdx) => {
-              const val = Number(series.values[cIdx] || 0);
-              const bh = Math.max(
-                0,
-                Math.min(obj.height, ((val - axisMin) / axisRange) * obj.height),
-              );
-              const bx = obj.x + cIdx * groupW + (groupW - usableW) / 2 + sIdx * barW;
-              ctx.fillStyle = seriesColor(sIdx);
-              ctx.fillRect(bx, obj.y + obj.height - bh, Math.max(2, barW - 2), bh);
-              if (showValueLabels) drawValueLabel(fmtNum(val), bx + barW / 2, yOf(val));
-            });
-          });
-        } else if (chart.type === "stackedBar") {
-          chart.categories.forEach((_c, cIdx) => {
-            let cum = 0;
-            const bx = obj.x + cIdx * groupW + (groupW - usableW) / 2;
-            chart.series.forEach((series, sIdx) => {
-              const val = Math.max(0, Number(series.values[cIdx] || 0));
-              const nextCum = cum + val;
-              const yBottom = yOf(Math.max(axisMin, cum));
-              const yTop = yOf(Math.max(axisMin, nextCum));
-              const bh = Math.max(0, yBottom - yTop);
-              ctx.fillStyle = seriesColor(sIdx);
-              ctx.fillRect(bx, yTop, Math.max(4, usableW), bh);
-              if (showValueLabels) drawValueLabel(fmtNum(val), bx + usableW / 2, yTop);
-              cum = nextCum;
-            });
-          });
-        } else if (chart.type === "area") {
-          chart.series.forEach((series, sIdx) => {
-            const baseCol = seriesColor(sIdx);
-            ctx.fillStyle = baseCol;
-            ctx.globalAlpha = 0.35 * chartOpacity;
-            ctx.beginPath();
-            const firstX = obj.x + groupW / 2;
-            const lastX = obj.x + (series.values.length - 1) * groupW + groupW / 2;
-            ctx.moveTo(firstX, obj.y + obj.height);
-            series.values.forEach((val, idx) => {
-              const px = obj.x + idx * groupW + groupW / 2;
-              ctx.lineTo(px, yOf(val));
-            });
-            ctx.lineTo(lastX, obj.y + obj.height);
-            ctx.closePath();
-            ctx.fill();
-            ctx.globalAlpha = chartOpacity;
-            ctx.strokeStyle = baseCol;
-            ctx.lineWidth = 3;
-            ctx.beginPath();
-            series.values.forEach((val, idx) => {
-              const px = obj.x + idx * groupW + groupW / 2;
-              const py = yOf(val);
-              if (idx === 0) ctx.moveTo(px, py);
-              else ctx.lineTo(px, py);
-              if (showValueLabels) drawValueLabel(fmtNum(val), px, py);
-            });
-            ctx.stroke();
-          });
-        } else {
-          chart.series.forEach((series, sIdx) => {
-            ctx.strokeStyle = seriesColor(sIdx);
-            ctx.lineWidth = 3;
-            ctx.beginPath();
-            series.values.forEach((val, idx) => {
-              const px = obj.x + idx * groupW + groupW / 2;
-              const py = yOf(val);
-              if (idx === 0) ctx.moveTo(px, py);
-              else ctx.lineTo(px, py);
-              if (showValueLabels) drawValueLabel(fmtNum(val), px, py);
-            });
-            ctx.stroke();
-          });
-        }
-        drawTitle();
-        drawLegend();
-      },
-    );
+        const name = this.decoder.decode(this.bytes.subarray(nameStart, nameEnd));
+        entries.push({
+          name,
+          compressionMethod,
+          compressedSize,
+          uncompressedSize,
+          localHeaderOffset
+        });
+        cursor = nameEnd + extraLen + commentLen;
+      }
+      return entries;
+    }
   }
 
-  renderer.chart = {
-    drawChartItem,
-  };
-})();
-
-;
-// src/canvas_renderer.js — リッチ Keynote シーンの統合 2D Canvas レンダリングと JPEG→PDF 出力
-
-(() => {
-  const root = globalThis.Key2Pdf ?? (globalThis.Key2Pdf = {});
-
-  const DEFAULT_MAX_RENDER_WIDTH = 1920;
-  const DEFAULT_JPEG_QUALITY = 0.92;
-
-  const { toCanvasRadians } = root._shared.geometry;
-  const {
-    withBoxFrame,
-    applyCanvasShadow,
-    clearCanvasShadow,
-    drawBoxShadowUnderlay,
-    drawFrameBorder,
-    strokeCurrentPath,
-    strokeRectWithStyle,
-    buildCanvasFillStyle,
-    drawBitmapWithTechnique,
-    drawBoxReflection,
-  } = root._renderer.box;
-  const { drawRichTextItem } = root._renderer.text;
-  const {
-    drawConnectionItem,
-    traceShapePath,
-    sampleShapePolylines,
-    applyMaskClip,
-    drawShapeItem,
-  } = root._renderer.shape;
-  const { drawTableItem } = root._renderer.table;
-  const { drawChartItem } = root._renderer.chart;
+  // src/canvas_renderer.ts
+  var DEFAULT_MAX_RENDER_WIDTH = 1920;
+  var DEFAULT_JPEG_QUALITY = 0.92;
 
   class CanvasRenderer {
-    /**
-     * 抽出済みシーン群をマルチページ PDF バイト列へ描画する
-     * @param {{ scenes: Array<object> }} doc
-     * @param {{ keyBytes?: Uint8Array, maxRenderWidth?: number, jpegQuality?: number }} [options]
-     * @returns {Promise<{ ok: boolean, pdfBytes?: Uint8Array, pageCount?: number, reason?: string }>}
-     */
     static async renderDocumentToPdf(doc, options = {}) {
-      const PdfBuilder = root.PdfBuilder || globalThis.ManabaExt?.PdfBuilder;
-      if (!PdfBuilder) {
-        return { ok: false, reason: "pdf_builder_unavailable" };
-      }
-
       const scenes = doc?.scenes || [];
       if (scenes.length === 0) {
         return { ok: false, reason: "no_slides_decoded" };
       }
-
-      const ZipReaderClass = root.ZipReader || globalThis.ManabaExt?.ZipReader;
       let zipReader = null;
-      if (options.keyBytes && ZipReaderClass) {
+      if (options.keyBytes) {
         try {
-          zipReader = new ZipReaderClass(options.keyBytes);
+          zipReader = new ZipReader(options.keyBytes);
         } catch {
           zipReader = null;
         }
       }
-
       const maxRenderWidth = options.maxRenderWidth || DEFAULT_MAX_RENDER_WIDTH;
       const jpegQuality = options.jpegQuality || DEFAULT_JPEG_QUALITY;
       const pages = [];
-
       for (const scene of scenes) {
         const sceneW = Math.max(320, Number(scene.width) || 1920);
         const sceneH = Math.max(240, Number(scene.height) || 1080);
         const scale = Math.min(1, maxRenderWidth / sceneW);
         const pixelWidth = Math.max(1, Math.round(sceneW * scale));
         const pixelHeight = Math.max(1, Math.round(sceneH * scale));
-
-        const rendered = await CanvasRenderer.#renderScene(
-          scene,
-          sceneW,
-          sceneH,
-          scale,
-          pixelWidth,
-          pixelHeight,
-          zipReader,
-          jpegQuality,
-        );
-        if (!rendered.ok) return rendered;
+        const rendered = await CanvasRenderer.#renderScene(scene, sceneW, sceneH, scale, pixelWidth, pixelHeight, zipReader, jpegQuality);
+        if (!rendered.ok)
+          return rendered;
         pages.push(rendered.page);
       }
-
       const pdfBytes = PdfBuilder.buildFromJpegPages(pages);
       return {
         ok: true,
         pdfBytes,
-        pageCount: pages.length,
+        pageCount: pages.length
       };
     }
-
-    static async #renderScene(
-      scene,
-      sceneW,
-      sceneH,
-      scale,
-      pixelWidth,
-      pixelHeight,
-      zipReader,
-      jpegQuality,
-    ) {
+    static async#renderScene(scene, sceneW, sceneH, scale, pixelWidth, pixelHeight, zipReader, jpegQuality) {
       const candidates = [];
       if (typeof OffscreenCanvas === "function") {
         candidates.push(() => {
@@ -9856,24 +4207,16 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       if (candidates.length === 0) {
         return { ok: false, reason: "canvas_unavailable" };
       }
-
       let lastErr = null;
       for (const makeCanvas of candidates) {
         try {
           const { canvas, ctx } = makeCanvas();
-          if (!canvas || !ctx) continue;
-
+          if (!canvas || !ctx)
+            continue;
           ctx.save();
           ctx.scale(scale, scale);
-          const { textLines, boxLinks } = await CanvasRenderer.#drawScene(
-            ctx,
-            scene,
-            sceneW,
-            sceneH,
-            zipReader,
-          );
+          const { textLines, boxLinks } = await CanvasRenderer.#drawScene(ctx, scene, sceneW, sceneH, zipReader);
           ctx.restore();
-
           const jpegBytes = await CanvasRenderer.#encodeJpeg(canvas, jpegQuality);
           return {
             ok: true,
@@ -9886,55 +4229,39 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
               sceneWidth: sceneW,
               sceneHeight: sceneH,
               textLines,
-              boxLinks,
-            },
+              boxLinks
+            }
           };
         } catch (err) {
           lastErr = err;
         }
       }
-
       return {
         ok: false,
-        reason: lastErr
-          ? `canvas_render_failed:${lastErr instanceof Error ? lastErr.message : String(lastErr)}`
-          : "canvas_unavailable",
+        reason: lastErr ? `canvas_render_failed:${lastErr instanceof Error ? lastErr.message : String(lastErr)}` : "canvas_unavailable"
       };
     }
-
-    static async #drawScene(ctx, scene, sceneW, sceneH, zipReader) {
+    static async#drawScene(ctx, scene, sceneW, sceneH, zipReader) {
       const bgStyle = buildCanvasFillStyle(ctx, scene.background, 0, 0, sceneW, sceneH);
       ctx.fillStyle = bgStyle || "#ffffff";
       ctx.fillRect(0, 0, sceneW, sceneH);
-
       if (scene.background?.fillImage?.bytes?.length) {
         try {
-          const bgBlob = new Blob([scene.background.fillImage.bytes], {
-            type: scene.background.fillImage.mimeType || "image/png",
+          const bgBlob = new Blob([toArrayBufferBytes(scene.background.fillImage.bytes)], {
+            type: scene.background.fillImage.mimeType || "image/png"
           });
           const bgBitmap = await CanvasRenderer.#decodeImageBitmap(bgBlob);
           try {
-            drawBitmapWithTechnique(
-              ctx,
-              bgBitmap,
-              scene.background.fillImage,
-              0,
-              0,
-              sceneW,
-              sceneH,
-            );
+            drawBitmapWithTechnique(ctx, bgBitmap, scene.background.fillImage, 0, 0, sceneW, sceneH);
           } finally {
             bgBitmap.close?.();
           }
-        } catch {
-          // 背景画像デコード失敗時も単色背景を維持して継続
-        }
+        } catch {}
       }
-
       const textLines = [];
       const boxLinks = [];
-      const charCache = new Map();
-      const items = [...(scene.items || [])].sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
+      const charCache = new Map;
+      const items = [...scene.items || []].sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
       for (const item of items) {
         try {
           if (item.kind === "image") {
@@ -9948,7 +4275,9 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
           } else if (item.kind === "shape") {
             const fillImg = item.shapeStyle?.fillImage;
             if (fillImg?.bytes?.length) {
-              const blob = new Blob([fillImg.bytes], { type: fillImg.mimeType || "image/png" });
+              const blob = new Blob([toArrayBufferBytes(fillImg.bytes)], {
+                type: fillImg.mimeType || "image/png"
+              });
               const bmp = await CanvasRenderer.#decodeImageBitmap(blob);
               fillImg._bitmap = bmp;
               try {
@@ -9964,12 +4293,8 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
             drawRichTextItem(ctx, item, sceneW, sceneH, textLines, charCache);
           }
           if (typeof item.hyperlinkUrl === "string" && item.hyperlinkUrl.trim()) {
-            const lx = item.kind === "text" && Number.isFinite(item.resolvedX)
-              ? Number(item.resolvedX)
-              : Number(item.x) || 0;
-            const ly = item.kind === "text" && Number.isFinite(item.resolvedY)
-              ? Number(item.resolvedY)
-              : Number(item.y) || 0;
+            const lx = item.kind === "text" && Number.isFinite(item.resolvedX) ? Number(item.resolvedX) : Number(item.x) || 0;
+            const ly = item.kind === "text" && Number.isFinite(item.resolvedY) ? Number(item.resolvedY) : Number(item.y) || 0;
             const lw = Math.abs(Number(item.width) || 0);
             const lh = Math.abs(Number(item.height) || 0);
             if (lw > 0 && lh > 0) {
@@ -9979,231 +4304,200 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
                 width: lw,
                 height: lh,
                 angle: Number(item.angle) || 0,
-                url: item.hyperlinkUrl.trim(),
+                url: item.hyperlinkUrl.trim()
               });
             }
           }
-        } catch {
-          // 個別要素のエラーでページ全体の描画を中断しない
-        }
+        } catch {}
       }
       return { textLines, boxLinks };
     }
-
-    static async #drawImage(ctx, obj, zipReader) {
+    static async#drawImage(ctx, obj, zipReader) {
       const resolved = await CanvasRenderer.#resolveImageBytes(obj, zipReader);
       const x = Number(obj.x) || 0;
       const y = Number(obj.y) || 0;
       const w = Math.abs(Number(obj.width) || 0);
       const h = Math.abs(Number(obj.height) || 0);
-      if (w <= 0 || h <= 0 || !resolved) return;
-
-      const blob = new Blob([resolved.bytes], { type: resolved.mimeType });
+      if (w <= 0 || h <= 0 || !resolved)
+        return;
+      const blob = new Blob([toArrayBufferBytes(resolved.bytes)], { type: resolved.mimeType });
       const bitmap = await CanvasRenderer.#decodeImageBitmap(blob);
       try {
         const ms = obj.mediaStyle || null;
-        withBoxFrame(
-          ctx,
-          {
-            x,
-            y,
-            width: w,
-            height: h,
-            angle: obj.angle,
-            ownOpacity: obj.opacity,
-            inheritedOpacity: obj.inheritedOpacity,
-          },
-          () => {
-            drawBoxShadowUnderlay(ctx, ms?.shadow, x, y, w, h);
-            if (ms?.shadow) applyCanvasShadow(ctx, ms.shadow);
-            if (obj.maskPath || obj.maskRect || obj.instantAlphaPath) {
+        withBoxFrame(ctx, {
+          x,
+          y,
+          width: w,
+          height: h,
+          angle: obj.angle,
+          ownOpacity: obj.opacity,
+          inheritedOpacity: obj.inheritedOpacity
+        }, () => {
+          drawBoxShadowUnderlay(ctx, ms?.shadow, x, y, w, h);
+          if (ms?.shadow)
+            applyCanvasShadow(ctx, ms.shadow);
+          if (obj.maskPath || obj.maskRect || obj.instantAlphaPath) {
+            ctx.save();
+            if (obj.maskPath || obj.maskRect) {
+              applyMaskClip(ctx, obj, x, y, w, h);
+            }
+            if (obj.instantAlphaPath) {
+              traceShapePath(ctx, obj.instantAlphaPath, x, y, w, h);
+              ctx.clip();
+            }
+            ctx.drawImage(bitmap, x, y, w, h);
+            if (ms?.shadow)
+              clearCanvasShadow(ctx);
+            ctx.restore();
+          } else {
+            ctx.drawImage(bitmap, x, y, w, h);
+            if (ms?.shadow)
+              clearCanvasShadow(ctx);
+          }
+          if (ms && (Number(ms.strokeWidth) > 0 && ms.strokeColor || ms.frame?.frameName)) {
+            if (obj.maskPath || obj.maskRect) {
+              const mx = x + (obj.maskRect?.x || 0);
+              const my = y + (obj.maskRect?.y || 0);
+              const mw = obj.maskRect?.width || w;
+              const mh = obj.maskRect?.height || h;
+              const maskAngle = Number(obj.maskAngle) || 0;
+              const mcx = mx + mw / 2;
+              const mcy = my + mh / 2;
               ctx.save();
-              if (obj.maskPath || obj.maskRect) {
-                applyMaskClip(ctx, obj, x, y, w, h);
+              if (maskAngle) {
+                ctx.translate(mcx, mcy);
+                ctx.rotate(toCanvasRadians(maskAngle));
+                ctx.translate(-mcx, -mcy);
               }
-              if (obj.instantAlphaPath) {
-                traceShapePath(ctx, obj.instantAlphaPath, x, y, w, h);
-                ctx.clip();
+              const traceMaskPath = obj.maskPath ? () => traceShapePath(ctx, obj.maskPath, mx, my, mw, mh) : null;
+              if (ms.frame?.frameName) {
+                drawFrameBorder(ctx, mx, my, mw, mh, ms.frame, ms.strokeColor, ms.strokeWidth, traceMaskPath);
+              } else {
+                if (traceMaskPath) {
+                  traceMaskPath();
+                } else {
+                  ctx.beginPath();
+                  ctx.rect(mx, my, mw, mh);
+                }
+                strokeCurrentPath(ctx, ms, () => obj.maskPath ? sampleShapePolylines(obj.maskPath, mx, my, mw, mh) : [
+                  [
+                    { x: mx, y: my },
+                    { x: mx + mw, y: my },
+                    { x: mx + mw, y: my + mh },
+                    { x: mx, y: my + mh },
+                    { x: mx, y: my }
+                  ]
+                ]);
               }
-              ctx.drawImage(bitmap, x, y, w, h);
-              if (ms?.shadow) clearCanvasShadow(ctx);
               ctx.restore();
             } else {
+              strokeRectWithStyle(ctx, x, y, w, h, ms);
+            }
+          }
+          if (ms?.reflection && Number(ms.reflection.opacity) > 0) {
+            drawBoxReflection(ctx, ms.reflection, x, y, w, h, () => {
               ctx.drawImage(bitmap, x, y, w, h);
-              if (ms?.shadow) clearCanvasShadow(ctx);
-            }
-
-            if (ms && ((Number(ms.strokeWidth) > 0 && ms.strokeColor) || ms.frame?.frameName)) {
-              if (obj.maskPath || obj.maskRect) {
-                const mx = x + (obj.maskRect?.x || 0);
-                const my = y + (obj.maskRect?.y || 0);
-                const mw = obj.maskRect?.width || w;
-                const mh = obj.maskRect?.height || h;
-                const maskAngle = Number(obj.maskAngle) || 0;
-                const mcx = mx + mw / 2;
-                const mcy = my + mh / 2;
-                ctx.save();
-                if (maskAngle) {
-                  ctx.translate(mcx, mcy);
-                  ctx.rotate(toCanvasRadians(maskAngle));
-                  ctx.translate(-mcx, -mcy);
-                }
-                const traceMaskPath = obj.maskPath
-                  ? () => traceShapePath(ctx, obj.maskPath, mx, my, mw, mh)
-                  : null;
-                if (ms.frame?.frameName) {
-                  drawFrameBorder(
-                    ctx,
-                    mx,
-                    my,
-                    mw,
-                    mh,
-                    ms.frame,
-                    ms.strokeColor,
-                    ms.strokeWidth,
-                    traceMaskPath,
-                  );
-                } else {
-                  if (traceMaskPath) {
-                    traceMaskPath();
-                  } else {
-                    ctx.beginPath();
-                    ctx.rect(mx, my, mw, mh);
-                  }
-                  strokeCurrentPath(
-                    ctx,
-                    ms,
-                    () =>
-                      obj.maskPath ? sampleShapePolylines(obj.maskPath, mx, my, mw, mh) : [[
-                        { x: mx, y: my },
-                        { x: mx + mw, y: my },
-                        { x: mx + mw, y: my + mh },
-                        { x: mx, y: my + mh },
-                        { x: mx, y: my },
-                      ]],
-                  );
-                }
-                ctx.restore();
-              } else {
-                strokeRectWithStyle(ctx, x, y, w, h, ms);
-              }
-            }
-
-            if (ms?.reflection && Number(ms.reflection.opacity) > 0) {
-              drawBoxReflection(ctx, ms.reflection, x, y, w, h, () => {
-                ctx.drawImage(bitmap, x, y, w, h);
-              });
-            }
-          },
-        );
+            });
+          }
+        });
       } finally {
         bitmap.close?.();
       }
     }
-
-    static async #resolveImageBytes(obj, zipReader) {
+    static async#resolveImageBytes(obj, zipReader) {
       const bytes = obj?.bytes;
-      const isPdfBytes = bytes instanceof Uint8Array && bytes.length >= 5 &&
-        bytes[0] === 0x25 &&
-        bytes[1] === 0x50 &&
-        bytes[2] === 0x44 &&
-        bytes[3] === 0x46;
+      const isPdfBytes = bytes instanceof Uint8Array && bytes.length >= 5 && bytes[0] === 37 && bytes[1] === 80 && bytes[2] === 68 && bytes[3] === 70;
       if (bytes instanceof Uint8Array && bytes.length > 0 && !isPdfBytes) {
-        return { bytes, mimeType: obj.mimeType || "image/png" };
+        return { bytes, mimeType: obj?.mimeType || "image/png" };
       }
       const thumbBytes = obj?.thumbnailBytes || obj?.fallbackBytes;
-      const thumbIsPdf = thumbBytes instanceof Uint8Array && thumbBytes.length >= 5 &&
-        thumbBytes[0] === 0x25 &&
-        thumbBytes[1] === 0x50 &&
-        thumbBytes[2] === 0x44 &&
-        thumbBytes[3] === 0x46;
+      const thumbIsPdf = thumbBytes instanceof Uint8Array && thumbBytes.length >= 5 && thumbBytes[0] === 37 && thumbBytes[1] === 80 && thumbBytes[2] === 68 && thumbBytes[3] === 70;
       if (thumbBytes instanceof Uint8Array && thumbBytes.length > 0 && !thumbIsPdf) {
         return {
           bytes: thumbBytes,
-          mimeType: obj?.thumbnailMimeType || obj?.fallbackMimeType || "image/png",
+          mimeType: obj?.thumbnailMimeType || obj?.fallbackMimeType || "image/png"
         };
       }
-      if (!isPdfBytes) return null;
+      if (!isPdfBytes)
+        return null;
       if (zipReader) {
         const entries = zipReader.listEntries();
-        const pdfEntry = entries.find((e) =>
-          /\.pdf$/i.test(e.name) && e.uncompressedSize === bytes.length
-        );
+        const pdfEntry = entries.find((e) => /\.pdf$/i.test(e.name) && e.uncompressedSize === bytes.length);
         const match = pdfEntry?.name?.match(/pasted-image-(\d+)\.pdf$/i);
         if (match?.[1]) {
           const idNum = Number(match[1]);
-          for (
-            const cand of [
-              `Data/pasted-image-small-${idNum + 1}.png`,
-              `Data/pasted-image-small-${idNum}.png`,
-            ]
-          ) {
+          for (const cand of [
+            `Data/pasted-image-small-${idNum + 1}.png`,
+            `Data/pasted-image-small-${idNum}.png`
+          ]) {
             const pngBytes = await zipReader.readEntry(cand);
-            if (pngBytes?.length) return { bytes: pngBytes, mimeType: "image/png" };
+            if (pngBytes?.length)
+              return { bytes: pngBytes, mimeType: "image/png" };
           }
         }
       }
       const jpeg = await CanvasRenderer.#extractDctJpegFromPdf(bytes);
-      if (jpeg) return { bytes: jpeg, mimeType: "image/jpeg" };
+      if (jpeg)
+        return { bytes: jpeg, mimeType: "image/jpeg" };
       return null;
     }
-
-    static async #extractDctJpegFromPdf(pdfBytes) {
-      if (!(pdfBytes instanceof Uint8Array) || pdfBytes.length < 16) return null;
+    static async#extractDctJpegFromPdf(pdfBytes) {
+      if (!(pdfBytes instanceof Uint8Array) || pdfBytes.length < 16)
+        return null;
       const text = new TextDecoder("latin1").decode(pdfBytes);
-      const isJpeg = (b) =>
-        b instanceof Uint8Array && b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+      const isJpeg = (b) => b instanceof Uint8Array && b.length >= 3 && b[0] === 255 && b[1] === 216 && b[2] === 255;
       let idx = 0;
-      while ((idx = text.indexOf("/DCTDecode", idx)) !== -1) {
+      while (true) {
+        idx = text.indexOf("/DCTDecode", idx);
+        if (idx === -1)
+          break;
         const streamIdx = text.indexOf("stream", idx + 10);
-        if (
-          streamIdx === -1 || streamIdx - idx > 4096 ||
-          text.slice(streamIdx - 3, streamIdx) === "end"
-        ) {
+        if (streamIdx === -1 || streamIdx - idx > 4096 || text.slice(streamIdx - 3, streamIdx) === "end") {
           idx += 10;
           continue;
         }
         let dataStart = streamIdx + 6;
-        if (pdfBytes[dataStart] === 0x0d && pdfBytes[dataStart + 1] === 0x0a) dataStart += 2;
-        else if (pdfBytes[dataStart] === 0x0a || pdfBytes[dataStart] === 0x0d) dataStart += 1;
+        if (pdfBytes[dataStart] === 13 && pdfBytes[dataStart + 1] === 10)
+          dataStart += 2;
+        else if (pdfBytes[dataStart] === 10 || pdfBytes[dataStart] === 13)
+          dataStart += 1;
         const endIdx = text.indexOf("endstream", dataStart);
         if (endIdx === -1) {
           idx += 10;
           continue;
         }
         let raw = pdfBytes.subarray(dataStart, endIdx);
-        while (raw.length > 0 && (raw[raw.length - 1] === 0x0a || raw[raw.length - 1] === 0x0d)) {
+        while (raw.length > 0 && (raw[raw.length - 1] === 10 || raw[raw.length - 1] === 13)) {
           raw = raw.subarray(0, raw.length - 1);
         }
-        if (isJpeg(raw)) return new Uint8Array(raw);
+        if (isJpeg(raw))
+          return new Uint8Array(raw);
         const dictWindow = text.slice(Math.max(0, idx - 2048), streamIdx);
         if (/FlateDecode/.test(dictWindow) && typeof DecompressionStream === "function") {
           for (const mode of ["deflate", "deflate-raw"]) {
             try {
-              const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream(mode));
+              const stream = new Blob([toArrayBufferBytes(raw)]).stream().pipeThrough(new DecompressionStream(mode));
               const out = new Uint8Array(await new Response(stream).arrayBuffer());
-              if (isJpeg(out)) return out;
-            } catch {
-              // 次のモードを試す
-            }
+              if (isJpeg(out))
+                return out;
+            } catch {}
           }
         }
         idx = endIdx + 9;
       }
       return null;
     }
-
-    static async #decodeImageBitmap(blob) {
+    static async#decodeImageBitmap(blob) {
       if (typeof createImageBitmap === "function") {
         return await createImageBitmap(blob);
       }
       if (typeof document !== "undefined") {
         const url = URL.createObjectURL(blob);
         try {
-          const img = new Image();
+          const img = new Image;
           await new Promise((resolve, reject) => {
-            img.onload = resolve;
-            img.onerror = reject;
+            img.onload = () => resolve();
+            img.onerror = (ev) => reject(ev);
             img.src = url;
           });
           return img;
@@ -10213,19 +4507,14 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       }
       throw new Error("Image decoding unavailable");
     }
-
-    static async #encodeJpeg(canvas, quality) {
+    static async#encodeJpeg(canvas, quality) {
       if (typeof canvas.convertToBlob === "function") {
         const blob = await canvas.convertToBlob({ type: "image/jpeg", quality });
         return new Uint8Array(await blob.arrayBuffer());
       }
       if (typeof canvas.toBlob === "function") {
         const blob = await new Promise((resolve, reject) => {
-          canvas.toBlob(
-            (b) => (b ? resolve(b) : reject(new Error("canvas.toBlob returned null"))),
-            "image/jpeg",
-            quality,
-          );
+          canvas.toBlob?.((b) => b ? resolve(b) : reject(new Error("canvas.toBlob returned null")), "image/jpeg", quality);
         });
         return new Uint8Array(await blob.arrayBuffer());
       }
@@ -10235,7 +4524,8 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
         if (comma >= 0) {
           const bin = atob(dataUrl.slice(comma + 1));
           const bytes = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          for (let i = 0;i < bin.length; i++)
+            bytes[i] = bin.charCodeAt(i);
           return bytes;
         }
       }
@@ -10243,17 +4533,3391 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
     }
   }
 
-  root.CanvasRenderer = CanvasRenderer;
-})();
+  // src/shared/style_tri_state.ts
+  function refId(ref) {
+    return ref?.identifier == null ? undefined : String(ref.identifier);
+  }
+  function toRgba(color) {
+    if (!color || ![color.r, color.g, color.b].every(Number.isFinite)) {
+      return;
+    }
+    const ch = (v) => Math.round(Math.min(1, Math.max(0, Number(v))) * 255);
+    const alpha = Number.isFinite(color.a) ? Math.min(1, Math.max(0, Number(color.a))) : 1;
+    return `rgba(${ch(color.r)}, ${ch(color.g)}, ${ch(color.b)}, ${alpha})`;
+  }
+  function getGeometry(data) {
+    return data?.super?.geometry || data?.super?.super?.geometry || data?.super?.super?.super?.geometry;
+  }
+  function getPathSource(data) {
+    return data?.pathsource || data?.super?.pathsource || data?.super?.super?.pathsource;
+  }
+  function getStorageId(data) {
+    return refId(data?.ownedStorage) || refId(data?.deprecatedStorage) || refId(data?.super?.ownedStorage) || refId(data?.super?.deprecatedStorage);
+  }
+  function getStyleId(data) {
+    return refId(data?.style) || refId(data?.super?.style) || refId(data?.super?.super?.style) || refId(data?.super?.super?.super?.style);
+  }
+  function getObjectStyleId(objEntry, primaryData) {
+    const direct = getStyleId(primaryData);
+    if (direct)
+      return direct;
+    for (const m of objEntry?.messages || []) {
+      const id = getStyleId(m?.data);
+      if (id)
+        return id;
+    }
+    return;
+  }
+  function getParentStyleId(data) {
+    return refId(data?.super?.parent) || refId(data?.super?.super?.parent) || refId(data?.super?.super?.super?.parent);
+  }
+  function walkStyleChain(un, styleId, predicate, onNode, initialState, visited = new Set) {
+    const makeInitial = () => typeof initialState === "function" ? initialState() : { ...initialState };
+    if (!styleId || visited.has(styleId)) {
+      return makeInitial();
+    }
+    visited.add(styleId);
+    const entry = un.get(styleId);
+    const msgs = (entry?.messages || []).filter((m) => predicate(m));
+    if (msgs.length === 0) {
+      return makeInitial();
+    }
+    const parentId = msgs.map((m) => getParentStyleId(m.data)).find(Boolean);
+    const state = walkStyleChain(un, parentId, predicate, onNode, initialState, visited);
+    onNode(state, msgs);
+    return state;
+  }
+  function applyNullableProp(target, key, nullFlag, rawValue, transform) {
+    if (nullFlag === true) {
+      target[key] = null;
+      return;
+    }
+    if (rawValue !== undefined && rawValue !== null) {
+      const val = transform ? transform(rawValue) : rawValue;
+      if (val !== undefined)
+        target[key] = val;
+    }
+  }
+  function mergeTriStateObject(...sources) {
+    const out = {};
+    for (const src of sources) {
+      if (!src || typeof src !== "object")
+        continue;
+      for (const [key, val] of Object.entries(src)) {
+        if (val !== undefined)
+          out[key] = val;
+      }
+    }
+    return out;
+  }
+  function materializeBorders(borderMap, hasExplicitBorders) {
+    if (!hasExplicitBorders || !borderMap || typeof borderMap !== "object")
+      return null;
+    const out = {};
+    for (const side of ["top", "right", "bottom", "left"]) {
+      const b = borderMap[side];
+      if (b && typeof b === "object") {
+        out[side] = b;
+      }
+    }
+    return out;
+  }
 
-;
-// src/index.js — Key2Pdf 公開エントリポイント（ブラウザ・拡張機能・Deno 共通）
+  // src/extractor/style_resolver.ts
+  function normalizeAlignment(val) {
+    if (val === 2)
+      return "center";
+    if (val === 1)
+      return "right";
+    return "left";
+  }
+  function parsePoint(pt) {
+    if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y))
+      return null;
+    return { x: Number(pt.x), y: Number(pt.y) };
+  }
+  function parseTransformGradient(tg) {
+    if (!tg || typeof tg !== "object")
+      return null;
+    const start = parsePoint(tg.start);
+    const end = parsePoint(tg.end);
+    let baseNaturalSize = null;
+    const bns = tg.baseNaturalSize;
+    if (bns && Number.isFinite(bns.width) && Number.isFinite(bns.height) && Number(bns.width) > 0 && Number(bns.height) > 0) {
+      baseNaturalSize = { width: Number(bns.width), height: Number(bns.height) };
+    }
+    if (!start && !end && !baseNaturalSize)
+      return null;
+    return { start, end, baseNaturalSize };
+  }
+  function parseGradient(grad) {
+    if (!grad || !Array.isArray(grad.stops) || grad.stops.length === 0)
+      return null;
+    const stops = grad.stops.map((st) => ({
+      fraction: Number.isFinite(st?.fraction) ? Math.min(1, Math.max(0, Number(st.fraction))) : 0,
+      color: toRgba(st?.color) || "rgba(0, 0, 0, 1)"
+    })).sort((a, b) => a.fraction - b.fraction);
+    if (stops.length === 0)
+      return null;
+    const out = {
+      type: Number(grad.type || 0) === 1 ? "radial" : "linear",
+      angle: Number(grad.anglegradient?.gradientangle || 0),
+      opacity: Number.isFinite(grad.opacity) ? Number(grad.opacity) : 1,
+      stops
+    };
+    const tg = parseTransformGradient(grad.transformgradient);
+    if (tg) {
+      if (tg.start)
+        out.start = tg.start;
+      if (tg.end)
+        out.end = tg.end;
+      if (tg.baseNaturalSize)
+        out.baseNaturalSize = tg.baseNaturalSize;
+    }
+    return out;
+  }
+  function parseFillArchive(fillObj) {
+    if (!fillObj || typeof fillObj !== "object") {
+      return { fillColor: null, fillGradient: null, fillImage: null };
+    }
+    if (fillObj.gradient) {
+      return {
+        fillColor: null,
+        fillGradient: parseGradient(fillObj.gradient),
+        fillImage: null
+      };
+    }
+    if (fillObj.image) {
+      const mediaId = refId(fillObj.image.imagedata) || refId(fillObj.image.databaseImagedata);
+      const tint = fillObj.image.tint ? toRgba(fillObj.image.tint) || null : null;
+      return {
+        fillColor: null,
+        fillGradient: null,
+        fillImage: mediaId ? {
+          mediaId,
+          technique: Number(fillObj.image.technique ?? 3),
+          fillWidth: Number(fillObj.image.fillsize?.width || 0),
+          fillHeight: Number(fillObj.image.fillsize?.height || 0),
+          ...tint ? { tint } : {}
+        } : null
+      };
+    }
+    if (fillObj.color) {
+      return {
+        fillColor: toRgba(fillObj.color) || null,
+        fillGradient: null,
+        fillImage: null
+      };
+    }
+    return { fillColor: null, fillGradient: null, fillImage: null };
+  }
+  function parseShadowArchive(shadowObj) {
+    if (!shadowObj || shadowObj.isEnabled === false)
+      return null;
+    if (shadowObj.isEnabled !== true && !shadowObj.color && !Number.isFinite(shadowObj.offset) && !Number.isFinite(shadowObj.radius) && !shadowObj.contactShadow && !shadowObj.curvedShadow && !shadowObj.dropShadow) {
+      return null;
+    }
+    const baseColor = toRgba(shadowObj.color) || "rgba(0, 0, 0, 0.35)";
+    const opacity = Number.isFinite(shadowObj.opacity) ? Math.min(1, Math.max(0, Number(shadowObj.opacity))) : null;
+    let color = baseColor;
+    if (opacity !== null) {
+      const m = baseColor.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+      if (m) {
+        const baseA = m[4] !== undefined ? Number(m[4]) : 1;
+        color = `rgba(${m[1]}, ${m[2]}, ${m[3]}, ${Number((baseA * opacity).toFixed(3))})`;
+      }
+    }
+    const rawType = Number(shadowObj.type);
+    const type = rawType === 1 || shadowObj.contactShadow && rawType !== 0 && rawType !== 2 ? "contact" : rawType === 2 || shadowObj.curvedShadow && rawType !== 0 && rawType !== 1 ? "curved" : "drop";
+    const out = {
+      type,
+      color,
+      angle: Number(shadowObj.angle || 315),
+      offset: Number.isFinite(shadowObj.offset) ? Number(shadowObj.offset) : 4,
+      radius: Number.isFinite(shadowObj.radius) ? Math.max(0, Number(shadowObj.radius)) : 4
+    };
+    if (type === "contact" && shadowObj.contactShadow) {
+      if (Number.isFinite(shadowObj.contactShadow.height)) {
+        out.contactHeight = Number(shadowObj.contactShadow.height);
+      }
+      if (Number.isFinite(shadowObj.contactShadow.offset)) {
+        out.contactOffset = Number(shadowObj.contactShadow.offset);
+      }
+    } else if (type === "curved" && shadowObj.curvedShadow) {
+      if (Number.isFinite(shadowObj.curvedShadow.curve)) {
+        out.curve = Number(shadowObj.curvedShadow.curve);
+      }
+    }
+    return out;
+  }
+  function parseLineEnd(endObj) {
+    if (!endObj || endObj.identifier === "none")
+      return null;
+    const rawElements = endObj.path?.elements || [];
+    if (rawElements.length === 0 && !endObj.identifier)
+      return null;
+    const elements = rawElements.map((el) => ({
+      type: Number(el.type),
+      points: (el.points || []).map((pt) => ({
+        x: Number(pt.x || 0),
+        y: Number(pt.y || 0)
+      }))
+    }));
+    const endPoint = endObj.endPoint && Number.isFinite(Number(endObj.endPoint.x)) && Number.isFinite(Number(endObj.endPoint.y)) ? { x: Number(endObj.endPoint.x), y: Number(endObj.endPoint.y) } : null;
+    return {
+      identifier: endObj.identifier || "arrow",
+      isFilled: endObj.isFilled !== false,
+      lineJoin: Number.isFinite(Number(endObj.lineJoin)) ? Number(endObj.lineJoin) : 0,
+      endPoint,
+      elements
+    };
+  }
+  function normalizeColumnsArchive(columnsArchive) {
+    const ec = columnsArchive?.equalColumns;
+    if (ec) {
+      return {
+        mode: "equal",
+        count: Math.max(1, Math.round(Number(ec.count) || 1)),
+        gap: Math.max(0, Number(ec.gap) || 0)
+      };
+    }
+    const nec = columnsArchive?.nonEqualColumns;
+    if (nec) {
+      return {
+        mode: "nonEqual",
+        first: Math.max(0, Number(nec.first) || 0),
+        following: (Array.isArray(nec.following) ? nec.following : []).map((f) => ({
+          gap: Math.max(0, Number(f?.gap) || 0),
+          width: Math.max(0, Number(f?.width) || 0)
+        }))
+      };
+    }
+    return null;
+  }
+  function resolveArchiveScalarValue(nodeOrVal, un) {
+    if (nodeOrVal === null || nodeOrVal === undefined)
+      return;
+    if (typeof nodeOrVal === "number" || typeof nodeOrVal === "string" || typeof nodeOrVal === "boolean") {
+      return nodeOrVal;
+    }
+    const id = refId(nodeOrVal);
+    const target = id && un?.get ? un.get(id)?.messages?.[0]?.data : nodeOrVal;
+    if (!target || typeof target !== "object")
+      return;
+    for (const k of [
+      "string",
+      "text",
+      "name",
+      "key",
+      "doubleValue",
+      "floatValue",
+      "intValue",
+      "boolValue",
+      "value"
+    ]) {
+      const v = target[k];
+      if (typeof v === "number" || typeof v === "string" || typeof v === "boolean") {
+        return v;
+      }
+    }
+    return;
+  }
+  function resolveSmartStrokeParameters(pv, un) {
+    if (!pv || typeof pv !== "object")
+      return null;
+    const out = {};
+    if (Array.isArray(pv.entries)) {
+      for (const entry of pv.entries) {
+        const k = resolveArchiveScalarValue(entry?.key, un);
+        const v = resolveArchiveScalarValue(entry?.value, un);
+        if (typeof k === "string" && k && v !== undefined) {
+          out[k] = v;
+        }
+      }
+    } else {
+      for (const [k, rawV] of Object.entries(pv)) {
+        const v = resolveArchiveScalarValue(rawV, un);
+        if (k && v !== undefined)
+          out[k] = v;
+      }
+    }
+    return Object.keys(out).length > 0 ? out : null;
+  }
+  function parseStrokeArchive(stroke, un = null) {
+    if (!stroke || typeof stroke !== "object")
+      return;
+    const patternType = stroke.pattern?.type;
+    if (patternType === 2)
+      return null;
+    const caps = ["butt", "round", "square"];
+    const joins = ["miter", "round", "bevel"];
+    const rawDash = stroke.pattern?.pattern;
+    const rawCount = stroke.pattern?.count;
+    const patternCount = Number.isFinite(rawCount) ? Math.max(0, Math.round(Number(rawCount))) : null;
+    const effectiveDashSource = Array.isArray(rawDash) ? patternCount !== null && patternCount > 0 ? rawDash.slice(0, patternCount) : patternCount === 0 ? [] : rawDash : null;
+    let dashPattern;
+    if (patternType !== 1 && Array.isArray(effectiveDashSource) && effectiveDashSource.some((n) => Number(n) > 0)) {
+      dashPattern = effectiveDashSource.filter((n) => Number(n) > 0).map(Number);
+    } else if (patternType === 1 || patternCount === 0) {
+      dashPattern = null;
+    }
+    let smartStroke;
+    if (stroke.smartStroke && typeof stroke.smartStroke === "object") {
+      const ss = stroke.smartStroke;
+      const paramValues = resolveSmartStrokeParameters(ss.parameterValues, un);
+      smartStroke = {
+        strokeName: typeof ss.strokeName === "string" && ss.strokeName ? ss.strokeName : null,
+        randomSeed: Number.isFinite(ss.randomSeed) ? Number(ss.randomSeed) : null,
+        patternOffsetDistance: Number.isFinite(ss.patternOffsetDistance) ? Number(ss.patternOffsetDistance) : null
+      };
+      if (paramValues) {
+        smartStroke.parameterValues = paramValues;
+      }
+    }
+    let frame;
+    if (stroke.frame && typeof stroke.frame === "object") {
+      const fr = stroke.frame;
+      const frameName = typeof fr.frameName === "string" && fr.frameName ? fr.frameName : null;
+      if (frameName) {
+        frame = {
+          frameName,
+          assetScale: Number.isFinite(fr.assetScale) && Number(fr.assetScale) > 0 ? Number(fr.assetScale) : 1
+        };
+      } else {
+        frame = null;
+      }
+    }
+    let patternedStroke;
+    if (stroke.patternedStroke && typeof stroke.patternedStroke === "object") {
+      const ps = stroke.patternedStroke;
+      const patternName = typeof ps.patternName === "string" && ps.patternName ? ps.patternName : null;
+      patternedStroke = patternName ? { patternName } : null;
+    }
+    return {
+      color: stroke.color ? toRgba(stroke.color) || "#000000" : undefined,
+      width: Number.isFinite(stroke.width) ? Number(stroke.width) : undefined,
+      cap: Number.isFinite(stroke.cap) ? caps[Number(stroke.cap)] || null : undefined,
+      join: Number.isFinite(stroke.join) ? joins[Number(stroke.join)] || null : undefined,
+      miterLimit: Number.isFinite(stroke.miterLimit) && Number(stroke.miterLimit) > 0 ? Number(stroke.miterLimit) : undefined,
+      dashPattern,
+      dashOffset: Number.isFinite(stroke.pattern?.phase) ? Number(stroke.pattern.phase) : undefined,
+      smartStroke,
+      frame,
+      patternedStroke
+    };
+  }
+  function buildCompactStrokeStyle(parsed, fallbackColor = "#000000", fallbackWidth = undefined) {
+    if (!parsed || typeof parsed !== "object")
+      return;
+    const out = {
+      color: parsed.color || fallbackColor,
+      width: Number.isFinite(parsed.width) ? parsed.width : fallbackWidth,
+      dashPattern: parsed.dashPattern ?? null
+    };
+    if (Number.isFinite(parsed.dashOffset) && parsed.dashOffset !== 0) {
+      out.dashOffset = parsed.dashOffset;
+    }
+    if (parsed.cap)
+      out.strokeCap = parsed.cap;
+    if (parsed.join)
+      out.strokeJoin = parsed.join;
+    if (Number.isFinite(parsed.miterLimit) && parsed.miterLimit > 0) {
+      out.miterLimit = parsed.miterLimit;
+    }
+    if (parsed.smartStroke?.strokeName)
+      out.smartStroke = parsed.smartStroke;
+    if (parsed.frame?.frameName)
+      out.frame = parsed.frame;
+    if (parsed.patternedStroke?.patternName)
+      out.patternedStroke = parsed.patternedStroke;
+    return out;
+  }
+  function parseCellStroke(stroke) {
+    if (!stroke || typeof stroke !== "object")
+      return;
+    const parsed = parseStrokeArchive(stroke);
+    if (parsed === null)
+      return null;
+    const width = Number(stroke.width || 0);
+    if (!(width > 0))
+      return null;
+    return buildCompactStrokeStyle({ ...parsed, width }, "#000000", width);
+  }
+  function resolveShapeStyle(un, styleId, visited = new Set) {
+    const createDefault = () => ({
+      fillColor: null,
+      fillGradient: null,
+      fillImage: null,
+      strokeColor: null,
+      strokeWidth: 0,
+      strokeCap: null,
+      strokeJoin: null,
+      miterLimit: null,
+      dashPattern: null,
+      dashOffset: null,
+      smartStroke: null,
+      frame: null,
+      patternedStroke: null,
+      shadow: null,
+      reflection: null,
+      headLineEnd: null,
+      tailLineEnd: null,
+      verticalAlign: "top",
+      padding: { top: 4, right: 4, bottom: 4, left: 4 },
+      opacity: 1
+    });
+    return walkStyleChain(un, styleId, (m) => m?.info?.type === 2025 || m?.info?.type === 3015 || m?.info?.type === 3016, (resolved, msgs) => {
+      for (const msg of msgs) {
+        const propsList = [
+          msg.data?.super?.shapeProperties,
+          msg.data?.shapeProperties,
+          msg.data?.mediaProperties
+        ].filter(Boolean);
+        for (const sp of propsList) {
+          if (sp.fill && typeof sp.fill === "object") {
+            const parsedFill = parseFillArchive(sp.fill);
+            resolved.fillColor = parsedFill.fillColor;
+            resolved.fillGradient = parsedFill.fillGradient;
+            resolved.fillImage = parsedFill.fillImage;
+          }
+          if (sp.stroke && typeof sp.stroke === "object") {
+            const parsedStroke = parseStrokeArchive(sp.stroke, un);
+            if (parsedStroke === null) {
+              resolved.strokeWidth = 0;
+              resolved.strokeColor = null;
+              resolved.strokeCap = null;
+              resolved.strokeJoin = null;
+              resolved.miterLimit = null;
+              resolved.dashPattern = null;
+              resolved.dashOffset = null;
+              resolved.smartStroke = null;
+              resolved.frame = null;
+              resolved.patternedStroke = null;
+            } else if (parsedStroke) {
+              if (parsedStroke.color !== undefined)
+                resolved.strokeColor = parsedStroke.color;
+              if (parsedStroke.width !== undefined)
+                resolved.strokeWidth = parsedStroke.width;
+              if (parsedStroke.cap !== undefined)
+                resolved.strokeCap = parsedStroke.cap;
+              if (parsedStroke.join !== undefined)
+                resolved.strokeJoin = parsedStroke.join;
+              if (parsedStroke.miterLimit !== undefined) {
+                resolved.miterLimit = parsedStroke.miterLimit;
+              }
+              if (parsedStroke.dashPattern !== undefined) {
+                resolved.dashPattern = parsedStroke.dashPattern;
+              }
+              if (parsedStroke.dashOffset !== undefined) {
+                resolved.dashOffset = parsedStroke.dashOffset;
+              }
+              if (parsedStroke.smartStroke !== undefined) {
+                resolved.smartStroke = parsedStroke.smartStroke;
+              }
+              if (parsedStroke.frame !== undefined) {
+                resolved.frame = parsedStroke.frame;
+              }
+              if (parsedStroke.patternedStroke !== undefined) {
+                resolved.patternedStroke = parsedStroke.patternedStroke;
+              }
+            }
+          }
+          if (sp.reflection && typeof sp.reflection === "object") {
+            const ro = sp.reflection;
+            if (Number.isFinite(ro.opacity) && Number(ro.opacity) > 0) {
+              const opacity = Math.min(1, Number(ro.opacity));
+              resolved.reflection = {
+                opacity,
+                transparency: Number((1 - opacity).toFixed(3))
+              };
+            } else {
+              resolved.reflection = null;
+            }
+          }
+          if (sp.shadow && typeof sp.shadow === "object") {
+            resolved.shadow = parseShadowArchive(sp.shadow);
+          }
+          if (sp.headLineEnd && typeof sp.headLineEnd === "object") {
+            resolved.headLineEnd = parseLineEnd(sp.headLineEnd);
+          }
+          if (sp.tailLineEnd && typeof sp.tailLineEnd === "object") {
+            resolved.tailLineEnd = parseLineEnd(sp.tailLineEnd);
+          }
+          if (Number.isFinite(sp.verticalAlignment)) {
+            resolved.verticalAlign = sp.verticalAlignment === 1 ? "middle" : sp.verticalAlignment === 2 ? "bottom" : "top";
+          }
+          if (sp.paddingNull === true) {
+            resolved.padding = { top: 0, right: 0, bottom: 0, left: 0 };
+          } else if (sp.padding) {
+            resolved.padding = {
+              top: Number(sp.padding.top || 0),
+              right: Number(sp.padding.right || 0),
+              bottom: Number(sp.padding.bottom || 0),
+              left: Number(sp.padding.left || 0)
+            };
+          }
+          if (Number.isFinite(sp.opacity)) {
+            resolved.opacity = Number(sp.opacity);
+          }
+          if (sp.paragraphStyleNull === true) {
+            resolved.paragraphStyle = null;
+          } else if (sp.paragraphStyle) {
+            resolved.paragraphStyle = refId(sp.paragraphStyle);
+          }
+          if (typeof sp.shrinkToFit === "boolean") {
+            resolved.shrinkToFit = sp.shrinkToFit;
+          }
+          applyNullableProp(resolved, "columns", sp.columnsNull, sp.columns, normalizeColumnsArchive);
+          if (typeof sp.verticalText === "boolean") {
+            resolved.verticalText = sp.verticalText;
+          } else if (typeof sp.verticalText40 === "boolean") {
+            resolved.verticalText = sp.verticalText40;
+          }
+        }
+      }
+    }, createDefault, visited);
+  }
+  function resolveColumnStyle(un, styleId, visited = new Set) {
+    return walkStyleChain(un, styleId, (m) => m?.info?.type === 2024, (next, msgs) => {
+      const cp = msgs[0]?.data?.columnProperties;
+      if (!cp)
+        return;
+      if (Number.isFinite(cp.verticalAlignment)) {
+        next.verticalAlign = cp.verticalAlignment === 1 ? "middle" : cp.verticalAlignment === 2 ? "bottom" : "top";
+      }
+      if (cp.paddingNull === true) {
+        next.padding = { top: 0, right: 0, bottom: 0, left: 0 };
+      } else if (cp.padding) {
+        next.padding = {
+          top: Number(cp.padding.top || 0),
+          right: Number(cp.padding.right || 0),
+          bottom: Number(cp.padding.bottom || 0),
+          left: Number(cp.padding.left || 0)
+        };
+      } else if (cp.marginsNull === true) {
+        next.padding = { top: 0, right: 0, bottom: 0, left: 0 };
+      } else if (cp.margins && !next.padding) {
+        next.padding = {
+          top: Number(cp.margins.top || 0),
+          right: Number(cp.margins.right || 0),
+          bottom: Number(cp.margins.bottom || 0),
+          left: Number(cp.margins.left || 0)
+        };
+      }
+      if (typeof cp.shrinkToFit === "boolean") {
+        next.shrinkToFit = cp.shrinkToFit;
+      }
+      applyNullableProp(next, "columns", cp.columnsNull, cp.columns, normalizeColumnsArchive);
+      if (typeof cp.continuous === "boolean") {
+        next.continuous = cp.continuous;
+      }
+      if (Number.isFinite(cp.minHorizontalInset)) {
+        next.minHorizontalInset = Number(cp.minHorizontalInset);
+      }
+      if (typeof cp.verticalText === "boolean") {
+        next.verticalText = cp.verticalText;
+      }
+      if (Number.isFinite(cp.writingDirection)) {
+        next.writingDirection = Number(cp.writingDirection);
+      }
+    }, () => ({}), visited);
+  }
+  function resolveSlideStyle(un, styleId, visited = new Set) {
+    return walkStyleChain(un, styleId, (m) => m?.info?.type === 9, (resolved, msgs) => {
+      const sp = msgs[0]?.data?.slideProperties || msgs[0]?.data?.super?.slideProperties;
+      if (sp?.fill && typeof sp.fill === "object") {
+        const parsedFill = parseFillArchive(sp.fill);
+        resolved.fillColor = parsedFill.fillColor;
+        resolved.fillGradient = parsedFill.fillGradient;
+        resolved.fillImage = parsedFill.fillImage;
+      }
+      if (typeof sp?.titlePlaceholderVisibility === "boolean") {
+        resolved.titlePlaceholderVisibility = sp.titlePlaceholderVisibility;
+      }
+      if (typeof sp?.bodyPlaceholderVisibility === "boolean") {
+        resolved.bodyPlaceholderVisibility = sp.bodyPlaceholderVisibility;
+      }
+      if (typeof sp?.objectPlaceholderVisibility === "boolean") {
+        resolved.objectPlaceholderVisibility = sp.objectPlaceholderVisibility;
+      }
+      if (typeof sp?.slideNumberPlaceholderVisibility === "boolean") {
+        resolved.slideNumberPlaceholderVisibility = sp.slideNumberPlaceholderVisibility;
+      }
+    }, () => ({
+      fillColor: null,
+      fillGradient: null,
+      fillImage: null,
+      titlePlaceholderVisibility: true,
+      bodyPlaceholderVisibility: true,
+      objectPlaceholderVisibility: true,
+      slideNumberPlaceholderVisibility: true
+    }), visited);
+  }
+  function resolveCharParaStyle(un, styleId, visited = new Set) {
+    return walkStyleChain(un, styleId, (m) => m?.info?.type === 2021 || m?.info?.type === 2022, (next, msgs) => {
+      const msg = msgs[0];
+      const cp = msg?.data?.charProperties || {};
+      const pp = msg?.data?.paraProperties || {};
+      if (Number.isFinite(cp.fontSize) && Number(cp.fontSize) > 0) {
+        next.fontSize = Number(cp.fontSize);
+      }
+      applyNullableProp(next, "fontName", cp.fontNameNull, cp.fontName, String);
+      if (cp.fontColorNull === true) {
+        next.color = null;
+      } else if (cp.fontColor) {
+        const fg = toRgba(cp.fontColor);
+        if (fg)
+          next.color = fg;
+      }
+      if (cp.tsdFillNull === true) {
+        next.textFillGradient = null;
+        next.tsdFillColor = null;
+      } else if (cp.tsdFill && typeof cp.tsdFill === "object") {
+        const pf = parseFillArchive(cp.tsdFill);
+        next.textFillGradient = pf.fillGradient || null;
+        next.tsdFillColor = pf.fillColor || null;
+      }
+      applyNullableProp(next, "backgroundColor", cp.backgroundColorNull, cp.backgroundColor, toRgba);
+      if (typeof cp.bold === "boolean")
+        next.bold = cp.bold;
+      if (typeof cp.italic === "boolean")
+        next.italic = cp.italic;
+      if (Number.isFinite(cp.underline))
+        next.underline = Number(cp.underline) > 0;
+      if (Number.isFinite(cp.strikethru))
+        next.strikethru = Number(cp.strikethru) > 0;
+      if (typeof cp.wordUnderline === "boolean")
+        next.wordUnderline = cp.wordUnderline;
+      if (typeof cp.wordStrikethru === "boolean")
+        next.wordStrikethru = cp.wordStrikethru;
+      if (Number.isFinite(cp.underlineWidth) && Number(cp.underlineWidth) > 0) {
+        next.underlineWidth = Number(cp.underlineWidth);
+      }
+      if (Number.isFinite(cp.strikethruWidth) && Number(cp.strikethruWidth) > 0) {
+        next.strikethruWidth = Number(cp.strikethruWidth);
+      }
+      applyNullableProp(next, "underlineColor", cp.underlineColorNull, cp.underlineColor, toRgba);
+      applyNullableProp(next, "strikethruColor", cp.strikethruColorNull, cp.strikethruColor, toRgba);
+      if (Number.isFinite(cp.superscript))
+        next.superscript = Number(cp.superscript);
+      if (Number.isFinite(cp.capitalization))
+        next.capitalization = Number(cp.capitalization);
+      if (Number.isFinite(cp.tracking))
+        next.tracking = Number(cp.tracking);
+      if (Number.isFinite(cp.baselineShift))
+        next.baselineShift = Number(cp.baselineShift);
+      applyNullableProp(next, "outlineColor", cp.outlineColorNull, cp.outlineColor, toRgba);
+      if (cp.tsdStrokeNull === true || cp.tsdStroke?.pattern?.type === 2) {
+        next.textStroke = null;
+      } else if (cp.tsdStroke) {
+        const sc = toRgba(cp.tsdStroke.color);
+        const sw = Number(cp.tsdStroke.width || 0);
+        if (sc && sw > 0)
+          next.textStroke = { color: sc, width: sw };
+      } else if (Number.isFinite(cp.outline)) {
+        if (Number(cp.outline) > 0) {
+          const oc = (cp.outlineColorNull === true ? null : toRgba(cp.outlineColor)) || next.outlineColor || next.color || "#000000";
+          next.textStroke = { color: oc, width: Number(cp.outline) };
+        } else if (Number(cp.outline) === 0) {
+          next.textStroke = null;
+        }
+      }
+      if (cp.shadowNull === true) {
+        next.textShadow = null;
+      } else if (cp.shadow && typeof cp.shadow === "object") {
+        const sh = parseShadowArchive(cp.shadow);
+        next.textShadow = sh;
+      }
+      if (pp.fillNull === true) {
+        next.paraFillColor = null;
+      } else if (pp.fill) {
+        const direct = toRgba(pp.fill);
+        const pf = direct ? { fillColor: direct } : parseFillArchive(pp.fill);
+        if (pf.fillColor)
+          next.paraFillColor = pf.fillColor;
+      }
+      applyNullableProp(next, "listStyleId", pp.listStyleNull, pp.listStyle, refId);
+      if (Number.isFinite(pp.alignment)) {
+        next.align = normalizeAlignment(Number(pp.alignment));
+      }
+      if (pp.lineSpacingNull === true) {
+        next.lineHeight = null;
+        next.lineSpacing = null;
+      } else if (pp.lineSpacing && typeof pp.lineSpacing === "object") {
+        if (Number.isFinite(pp.lineSpacing.amount)) {
+          const mode = Number.isFinite(pp.lineSpacing.mode) ? Number(pp.lineSpacing.mode) : 0;
+          const amount = Number(pp.lineSpacing.amount);
+          if (mode === 0) {
+            if (amount > 0) {
+              next.lineHeight = amount;
+              next.lineSpacing = { mode: 0, amount };
+            }
+          } else if (mode >= 1 && mode <= 4 && amount >= 0) {
+            next.lineSpacing = { mode, amount };
+            if (mode === 2 && amount > 0) {
+              delete next.lineHeight;
+            }
+          }
+        } else {
+          next.lineHeight = 1;
+          next.lineSpacing = { mode: 0, amount: 1 };
+        }
+      }
+      if (Number.isFinite(pp.spaceBefore))
+        next.spaceBefore = Number(pp.spaceBefore);
+      if (Number.isFinite(pp.spaceAfter))
+        next.spaceAfter = Number(pp.spaceAfter);
+      if (Number.isFinite(pp.leftIndent))
+        next.leftIndent = Number(pp.leftIndent);
+      if (Number.isFinite(pp.firstLineIndent))
+        next.firstLineIndent = Number(pp.firstLineIndent);
+      if (Number.isFinite(pp.rightIndent))
+        next.rightIndent = Number(pp.rightIndent);
+      if (Number.isFinite(pp.defaultTabStops))
+        next.defaultTabStops = Number(pp.defaultTabStops);
+      applyNullableProp(next, "decimalTab", pp.decimalTabNull, pp.decimalTab, String);
+      if (Number.isFinite(pp.borders))
+        next.paraBorders = Number(pp.borders);
+      if (pp.strokeNull === true) {
+        next.paraBorderStroke = null;
+      } else if (pp.stroke && typeof pp.stroke === "object") {
+        const parsedStroke = parseStrokeArchive(pp.stroke);
+        if (parsedStroke === null) {
+          next.paraBorderStroke = null;
+        } else if (parsedStroke) {
+          next.paraBorderStroke = buildCompactStrokeStyle(parsedStroke, "#000000", undefined);
+        }
+      }
+      applyNullableProp(next, "ruleOffset", pp.ruleOffsetNull, pp.ruleOffset, parsePoint);
+      if (Number.isFinite(pp.ruleWidth) && Number(pp.ruleWidth) >= 0) {
+        next.ruleWidth = Number(pp.ruleWidth);
+      }
+      if (pp.tabsNull === true) {
+        next.tabs = null;
+      } else if (pp.tabs && Array.isArray(pp.tabs.tabs)) {
+        next.tabs = pp.tabs.tabs.map((t) => ({
+          pos: Number.isFinite(Number(t?.position)) ? Number(t.position) : 0,
+          alignment: Number.isFinite(Number(t?.alignment)) ? Number(t.alignment) : 0,
+          leader: typeof t?.leader === "string" ? t.leader : ""
+        })).filter((t) => t.pos > 0).sort((a, b) => a.pos - b.pos);
+      }
+    }, () => ({}), visited);
+  }
+  function resolveListStyle(un, styleId, visited = new Set) {
+    const mergeArr = (base, over) => {
+      if (!Array.isArray(over) || over.length === 0)
+        return base;
+      const out = [...base];
+      for (let i = 0;i < over.length; i++) {
+        if (over[i] !== undefined && over[i] !== null)
+          out[i] = over[i];
+      }
+      return out;
+    };
+    return walkStyleChain(un, styleId, (m) => m?.info?.type === 2023, (state, msgs) => {
+      const d = msgs[0]?.data || {};
+      state.labelTypes = mergeArr(state.labelTypes, d.labelTypes);
+      state.strings = mergeArr(state.strings, d.strings);
+      state.numberTypes = mergeArr(state.numberTypes, d.numberTypes);
+      state.indents = mergeArr(state.indents, d.indents);
+      state.textIndents = mergeArr(state.textIndents, d.textIndents);
+      state.tieredNumbers = mergeArr(state.tieredNumbers, d.tieredNumbers);
+      if (Array.isArray(d.geometries) && d.geometries.length > 0) {
+        state.geometries = mergeArr(state.geometries, d.geometries.map((g) => g && typeof g === "object" ? {
+          scale: Number.isFinite(g.scale) ? Number(g.scale) : 1,
+          baselineOffset: Number.isFinite(g.baselineOffset) ? Number(g.baselineOffset) : 0,
+          scaleWithText: g.scaleWithText !== false
+        } : null));
+      }
+      applyNullableProp(state, "fontColor", d.fontColorNull, d.fontColor, toRgba);
+      applyNullableProp(state, "fontName", d.fontNameNull, d.fontName, String);
+      applyNullableProp(state, "shadow", d.shadowNull, d.shadow, parseShadowArchive);
+    }, () => ({
+      labelTypes: [],
+      strings: [],
+      numberTypes: [],
+      indents: [],
+      textIndents: [],
+      tieredNumbers: [],
+      geometries: [],
+      fontColor: null,
+      fontName: null,
+      shadow: null
+    }), visited);
+  }
+  function resolveCellStyle(un, styleId, visited = new Set) {
+    return walkStyleChain(un, styleId, (m) => m?.info?.type === 6004, (next, msgs) => {
+      const cp = msgs[0]?.data?.cellProperties;
+      if (!cp)
+        return;
+      if (cp.cellFill && typeof cp.cellFill === "object") {
+        const parsed = parseFillArchive(cp.cellFill);
+        next.fillColor = parsed.fillColor;
+        next.fillGradient = parsed.fillGradient;
+        next.hasExplicitFill = true;
+      }
+      if (Number.isFinite(cp.verticalAlignment)) {
+        next.verticalAlign = cp.verticalAlignment === 1 ? "middle" : cp.verticalAlignment === 2 ? "bottom" : "top";
+      }
+      if (cp.padding && typeof cp.padding === "object") {
+        next.padding = {
+          top: Number(cp.padding.top || 0),
+          right: Number(cp.padding.right || 0),
+          bottom: Number(cp.padding.bottom || 0),
+          left: Number(cp.padding.left || 0)
+        };
+      }
+      if (typeof cp.textWrap === "boolean") {
+        next.textWrap = cp.textWrap;
+      }
+      const strokeBorder = cp.topStroke || cp.bottomStroke || cp.leftStroke || cp.rightStroke;
+      if (strokeBorder?.color) {
+        next.borderColor = toRgba(strokeBorder.color) || next.borderColor;
+      }
+      const sideStrokes = {
+        top: cp.topStroke || cp.deprecatedTopStroke?.stroke,
+        right: cp.rightStroke || cp.deprecatedRightStroke?.stroke,
+        bottom: cp.bottomStroke || cp.deprecatedBottomStroke?.stroke,
+        left: cp.leftStroke || cp.deprecatedLeftStroke?.stroke
+      };
+      const borders = { ...next.borders || {} };
+      let hasExplicitBorders = Boolean(next.hasExplicitBorders);
+      for (const [side, stroke] of Object.entries(sideStrokes)) {
+        if (!stroke || typeof stroke !== "object")
+          continue;
+        hasExplicitBorders = true;
+        const parsedBorder = parseCellStroke(stroke);
+        borders[side] = parsedBorder === undefined ? null : parsedBorder;
+      }
+      if (hasExplicitBorders) {
+        next.hasExplicitBorders = true;
+        next.borders = borders;
+      }
+    }, () => ({}), visited);
+  }
+  var TABLE_GRID_STROKE_FIELDS = [
+    ["headerRowSeparatorStroke", "deprecatedHeaderRowSeparatorStroke"],
+    ["headerRowBorderStroke", "deprecatedHeaderRowBorderStroke"],
+    ["headerRowHorizontalStroke", "deprecatedHeaderRowHorizontalStroke"],
+    ["headerRowVerticalStroke", "deprecatedHeaderRowVerticalStroke"],
+    ["headerColumnBorderStroke", "deprecatedHeaderColumnBorderStroke"],
+    ["headerColumnSeparatorStroke", "deprecatedHeaderColumnSeparatorStroke"],
+    ["headerColumnHorizontalStroke", "deprecatedHeaderColumnHorizontalStroke"],
+    ["headerColumnVerticalStroke", "deprecatedHeaderColumnVerticalStroke"],
+    ["footerRowSeparatorStroke", "deprecatedFooterRowSeparatorStroke"],
+    ["footerRowBorderStroke", "deprecatedFooterRowBorderStroke"],
+    ["footerRowHorizontalStroke", "deprecatedFooterRowHorizontalStroke"],
+    ["footerRowVerticalStroke", "deprecatedFooterRowVerticalStroke"],
+    ["tableBodyHorizontalBorderStroke", "deprecatedTableBodyHorizontalBorderStroke"],
+    ["tableBodyVerticalBorderStroke", "deprecatedTableBodyVerticalBorderStroke"],
+    ["tableBodyHorizontalStroke", "deprecatedTableBodyHorizontalStroke"],
+    ["tableBodyVerticalStroke", "deprecatedTableBodyVerticalStroke"]
+  ];
+  var TABLE_VISIBILITY_FIELDS = [
+    "vStrokesVisible",
+    "hStrokesVisible",
+    "hrSeparatorVisible",
+    "hcSeparatorVisible",
+    "footerSeparatorVisible",
+    "tableBorderVisible",
+    "tableHeaderBorderVisible"
+  ];
+  function parseTableGridStroke(modernStroke, deprecatedStroke) {
+    if (modernStroke && typeof modernStroke === "object") {
+      return parseCellStroke(modernStroke);
+    }
+    if (deprecatedStroke && typeof deprecatedStroke === "object") {
+      if (deprecatedStroke.empty === true)
+        return null;
+      if (deprecatedStroke.stroke && typeof deprecatedStroke.stroke === "object") {
+        return parseCellStroke(deprecatedStroke.stroke);
+      }
+    }
+    return;
+  }
+  function resolveTableStyle(un, styleId, visited = new Set) {
+    return walkStyleChain(un, styleId, (m) => m?.info?.type === 6003, (state, msgs) => {
+      for (const msg of msgs) {
+        const tp = msg.data?.tableProperties;
+        if (!tp)
+          continue;
+        state.hasTableProperties = true;
+        if (typeof tp.bandedRows === "boolean")
+          state.bandedRows = tp.bandedRows;
+        if (tp.bandedFill && typeof tp.bandedFill === "object") {
+          state.bandedFillColor = parseFillArchive(tp.bandedFill).fillColor;
+        }
+        for (const visKey of TABLE_VISIBILITY_FIELDS) {
+          if (typeof tp[visKey] === "boolean") {
+            state[visKey] = tp[visKey];
+            state.hasGridSpec = true;
+          }
+        }
+        for (const [modernKey, depKey] of TABLE_GRID_STROKE_FIELDS) {
+          const parsed = parseTableGridStroke(tp[modernKey], tp[depKey]);
+          if (parsed !== undefined) {
+            state.gridStrokes[modernKey] = parsed;
+            state.hasGridSpec = true;
+          }
+        }
+      }
+    }, () => ({ hasTableProperties: false, hasGridSpec: false, gridStrokes: {} }), visited);
+  }
 
-(() => {
-  const root = globalThis.Key2Pdf ?? (globalThis.Key2Pdf = {});
+  // src/extractor/text_extractor.ts
+  function toRoman(num, upper = true) {
+    const map = [
+      [1000, "M"],
+      [900, "CM"],
+      [500, "D"],
+      [400, "CD"],
+      [100, "C"],
+      [90, "XC"],
+      [50, "L"],
+      [40, "XL"],
+      [10, "X"],
+      [9, "IX"],
+      [5, "V"],
+      [4, "IV"],
+      [1, "I"]
+    ];
+    let n = Math.max(1, Math.floor(num));
+    let res = "";
+    for (const [val, sym] of map) {
+      while (n >= val) {
+        res += sym;
+        n -= val;
+      }
+    }
+    return upper ? res : res.toLowerCase();
+  }
+  function toAlpha(num, upper = true) {
+    let n = Math.max(1, Math.floor(num));
+    let res = "";
+    while (n > 0) {
+      n--;
+      res = String.fromCharCode((upper ? 65 : 97) + n % 26) + res;
+      n = Math.floor(n / 26);
+    }
+    return res;
+  }
+  function formatListNumber(numType, count) {
+    switch (Number(numType || 0)) {
+      case 1:
+        return `(${count})`;
+      case 2:
+        return `${count})`;
+      case 3:
+        return `${toRoman(count, true)}.`;
+      case 4:
+        return `(${toRoman(count, true)})`;
+      case 5:
+        return `${toRoman(count, true)})`;
+      case 6:
+        return `${toRoman(count, false)}.`;
+      case 7:
+        return `(${toRoman(count, false)})`;
+      case 8:
+        return `${toRoman(count, false)})`;
+      case 9:
+        return `${toAlpha(count, true)}.`;
+      case 10:
+        return `(${toAlpha(count, true)})`;
+      case 11:
+        return `${toAlpha(count, true)})`;
+      case 12:
+        return `${toAlpha(count, false)}.`;
+      case 13:
+        return `(${toAlpha(count, false)})`;
+      case 14:
+        return `${toAlpha(count, false)})`;
+      default:
+        return `${count}.`;
+    }
+  }
+  function applyCapitalization(text, capType) {
+    const t = String(text || "");
+    if (capType === 1 || capType === 2)
+      return t.toUpperCase();
+    if (capType === 3) {
+      return t.replace(/\b\p{L}/gu, (ch) => ch.toLocaleUpperCase());
+    }
+    return t;
+  }
+  var APPLE_EPOCH_MS = Date.UTC(2001, 0, 1);
+  var DATE_LOCALE_DATA = {
+    en: {
+      monthsFull: [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December"
+      ],
+      monthsShort: [
+        "Jan",
+        "Feb",
+        "Mar",
+        "Apr",
+        "May",
+        "Jun",
+        "Jul",
+        "Aug",
+        "Sep",
+        "Oct",
+        "Nov",
+        "Dec"
+      ],
+      weekdaysFull: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+      weekdaysShort: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+      ampm: ["AM", "PM"],
+      dateTimeSep: ", ",
+      datePatterns: { 1: "M/d/yy", 2: "MMM d, y", 3: "MMMM d, y", 4: "EEEE, MMMM d, y" },
+      timePatterns: { 1: "h:mm a", 2: "h:mm:ss a", 3: "h:mm:ss a", 4: "h:mm:ss a" }
+    },
+    ja: {
+      monthsFull: [
+        "1月",
+        "2月",
+        "3月",
+        "4月",
+        "5月",
+        "6月",
+        "7月",
+        "8月",
+        "9月",
+        "10月",
+        "11月",
+        "12月"
+      ],
+      monthsShort: [
+        "1月",
+        "2月",
+        "3月",
+        "4月",
+        "5月",
+        "6月",
+        "7月",
+        "8月",
+        "9月",
+        "10月",
+        "11月",
+        "12月"
+      ],
+      weekdaysFull: ["日曜日", "月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日"],
+      weekdaysShort: ["日", "月", "火", "水", "木", "金", "土"],
+      ampm: ["午前", "午後"],
+      dateTimeSep: " ",
+      datePatterns: { 1: "yy/MM/dd", 2: "yyyy/MM/dd", 3: "yyyy年M月d日", 4: "yyyy年M月d日EEEE" },
+      timePatterns: { 1: "H:mm", 2: "H:mm:ss", 3: "H:mm:ss", 4: "H:mm:ss" }
+    },
+    zh: {
+      monthsFull: [
+        "1月",
+        "2月",
+        "3月",
+        "4月",
+        "5月",
+        "6月",
+        "7月",
+        "8月",
+        "9月",
+        "10月",
+        "11月",
+        "12月"
+      ],
+      monthsShort: [
+        "1月",
+        "2月",
+        "3月",
+        "4月",
+        "5月",
+        "6月",
+        "7月",
+        "8月",
+        "9月",
+        "10月",
+        "11月",
+        "12月"
+      ],
+      weekdaysFull: ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"],
+      weekdaysShort: ["周日", "周一", "周二", "周三", "周四", "周五", "周六"],
+      ampm: ["上午", "下午"],
+      dateTimeSep: " ",
+      datePatterns: { 1: "yy/MM/dd", 2: "yyyy/MM/dd", 3: "yyyy年M月d日", 4: "yyyy年M月d日EEEE" },
+      timePatterns: { 1: "H:mm", 2: "H:mm:ss", 3: "H:mm:ss", 4: "H:mm:ss" }
+    }
+  };
+  function normalizeDateLocale(localeIdentifier) {
+    const lang = String(localeIdentifier || "").toLowerCase().split(/[_\-@;]/)[0];
+    return Object.hasOwn(DATE_LOCALE_DATA, lang) ? lang : "en";
+  }
+  function renderIcuDateToken(ch, len, date, loc) {
+    const L = DATE_LOCALE_DATA[loc];
+    const pad2 = (v) => String(v).padStart(2, "0");
+    switch (ch) {
+      case "y":
+        return len === 2 ? pad2(date.getUTCFullYear() % 100) : String(date.getUTCFullYear()).padStart(len, "0");
+      case "M": {
+        const m = date.getUTCMonth();
+        if (len >= 4)
+          return L.monthsFull[m];
+        if (len === 3)
+          return L.monthsShort[m];
+        return len >= 2 ? pad2(m + 1) : String(m + 1);
+      }
+      case "d":
+        return len >= 2 ? pad2(date.getUTCDate()) : String(date.getUTCDate());
+      case "E":
+        return len >= 4 ? L.weekdaysFull[date.getUTCDay()] : L.weekdaysShort[date.getUTCDay()];
+      case "H":
+        return len >= 2 ? pad2(date.getUTCHours()) : String(date.getUTCHours());
+      case "h": {
+        const h12 = date.getUTCHours() % 12 === 0 ? 12 : date.getUTCHours() % 12;
+        return len >= 2 ? pad2(h12) : String(h12);
+      }
+      case "m":
+        return len >= 2 ? pad2(date.getUTCMinutes()) : String(date.getUTCMinutes());
+      case "s":
+        return len >= 2 ? pad2(date.getUTCSeconds()) : String(date.getUTCSeconds());
+      case "a":
+        return L.ampm[date.getUTCHours() < 12 ? 0 : 1];
+      default:
+        return ch.repeat(len);
+    }
+  }
+  function formatIcuDateTimePattern(pattern, date, localeIdentifier) {
+    const loc = normalizeDateLocale(localeIdentifier);
+    let out = "";
+    let i = 0;
+    const n = pattern.length;
+    while (i < n) {
+      const ch = pattern[i];
+      if (ch === "'") {
+        if (pattern[i + 1] === "'") {
+          out += "'";
+          i += 2;
+          continue;
+        }
+        let j = i + 1;
+        let lit = "";
+        while (j < n) {
+          if (pattern[j] === "'") {
+            if (pattern[j + 1] === "'") {
+              lit += "'";
+              j += 2;
+              continue;
+            }
+            break;
+          }
+          lit += pattern[j];
+          j++;
+        }
+        out += lit;
+        i = j + 1;
+        continue;
+      }
+      if (ch >= "a" && ch <= "z" || ch >= "A" && ch <= "Z") {
+        let j = i;
+        while (j < n && pattern[j] === ch)
+          j++;
+        out += renderIcuDateToken(ch, j - i, date, loc);
+        i = j;
+        continue;
+      }
+      out += ch;
+      i++;
+    }
+    return out;
+  }
+  function dateTimeStylePattern(dateStyle, timeStyle, localeIdentifier) {
+    const loc = normalizeDateLocale(localeIdentifier);
+    const L = DATE_LOCALE_DATA[loc];
+    const d = Number(dateStyle) > 0 ? L.datePatterns[Number(dateStyle)] || "" : "";
+    const t = Number(timeStyle) > 0 ? L.timePatterns[Number(timeStyle)] || "" : "";
+    if (d && t)
+      return d + L.dateTimeSep + t;
+    return d || t;
+  }
+  function formatAppleSecondsDate(seconds, field) {
+    if (!Number.isFinite(seconds))
+      return "";
+    const d = new Date(APPLE_EPOCH_MS + Number(seconds) * 1000);
+    if (Number.isNaN(d.getTime()))
+      return "";
+    const format = field && typeof field.format === "string" ? field.format.trim() : "";
+    if (format)
+      return formatIcuDateTimePattern(format, d, field?.localeIdentifier);
+    const dateStyle = Number(field?.dateStyle || 0);
+    const timeStyle = Number(field?.timeStyle || 0);
+    if (dateStyle > 0 || timeStyle > 0) {
+      const pattern = dateTimeStylePattern(dateStyle, timeStyle, field?.localeIdentifier);
+      if (pattern)
+        return formatIcuDateTimePattern(pattern, d, field?.localeIdentifier);
+    }
+    const yyyy = d.getUTCFullYear();
+    const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const dd = String(d.getUTCDate()).padStart(2, "0");
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  function normalizeStyleEntries(entries) {
+    if (!Array.isArray(entries))
+      return [];
+    return entries.map((e) => ({
+      index: Number(e?.characterIndex || 0),
+      id: refId(e?.object)
+    })).sort((a, b) => a.index - b.index);
+  }
+  function findStyleIdAt(sortedEntries, charIndex) {
+    let found;
+    for (const entry of sortedEntries) {
+      if (entry.index <= charIndex) {
+        found = entry.id;
+      } else {
+        break;
+      }
+    }
+    return found;
+  }
+  function findParaStyleIdAt(sortedEntries, charIndex) {
+    let found;
+    for (const entry of sortedEntries) {
+      if (entry.index <= charIndex) {
+        if (entry.id !== undefined)
+          found = entry.id;
+      } else {
+        break;
+      }
+    }
+    return found;
+  }
+  function formatNumberAttachment(num, field) {
+    const fmtName = String(field?.numberFormatName || "").toLowerCase();
+    const fmtCode = Number(field?.numberFormat || 0);
+    if (fmtName.includes("roman") || fmtCode === 1 || fmtCode === 2) {
+      return toRoman(num, fmtName.includes("upper") || fmtCode === 1);
+    }
+    if (fmtName.includes("alpha") || fmtCode === 3 || fmtCode === 4) {
+      return toAlpha(num, fmtName.includes("upper") || fmtCode === 3);
+    }
+    return String(num);
+  }
+  function resolveAttachmentOrFieldText(un, objId, slideNumber, ctx = {}) {
+    if (!objId)
+      return "";
+    const msgs = un.get(objId)?.messages || [];
+    for (const m of msgs) {
+      const t = m?.info?.type;
+      const d = m?.data;
+      if (!d)
+        continue;
+      if (t === 22)
+        return slideNumber ? String(slideNumber) : "";
+      if (t === 2043) {
+        const explicit = d.stringValue || d.super?.stringEquivalent || "";
+        if (explicit)
+          return String(explicit);
+        if (slideNumber && (ctx.isSlideNumberPlaceholder || Number(d.super?.kind || 0) === 0)) {
+          return formatNumberAttachment(slideNumber, d);
+        }
+        return "";
+      }
+      if (t === 2008)
+        return String(d.customMarkString || d.super?.stringEquivalent || "*");
+      if (t === 14 || t === 2004 || t === 2007 || t === 2009) {
+        return String(d.stringEquivalent || "");
+      }
+      if (t === 2034) {
+        if (Number.isFinite(d.date?.seconds))
+          return formatAppleSecondsDate(d.date.seconds, d);
+        return String(d.format || "");
+      }
+      if (t === 2031 || t === 2032 || t === 2033) {
+        const stored = ctx.index !== undefined ? ctx.rawText?.[ctx.index] : undefined;
+        if (stored !== undefined && stored !== "￼")
+          return "";
+        if (t === 2032)
+          return String(d.urlRef || "");
+        return "";
+      }
+    }
+    return "";
+  }
+  function resolveRubyText(un, rubyId) {
+    if (!rubyId)
+      return null;
+    const msgs = un.get(rubyId)?.messages || [];
+    for (const m of msgs) {
+      if (m?.info?.type === 2042 && typeof m.data?.rubyText === "string" && m.data.rubyText) {
+        return m.data.rubyText;
+      }
+    }
+    return null;
+  }
+  function extractRichText(un, storageId, options = {}) {
+    if (!storageId)
+      return null;
+    const storageMsg = (un.get(storageId)?.messages || []).find((m) => m?.info?.type === 2001 || m?.info?.type === 2005)?.data;
+    if (!storageMsg)
+      return null;
+    let rawText = Array.isArray(storageMsg.text) ? storageMsg.text.join("") : String(storageMsg.text || "");
+    if (!rawText)
+      return null;
+    const attachmentEntries = normalizeStyleEntries(storageMsg.tableAttachment?.entries);
+    const smartfieldEntries = normalizeStyleEntries(storageMsg.tableSmartfield?.entries);
+    const highlightEntries = normalizeStyleEntries(storageMsg.tableHighlight?.entries);
+    const inlineMap = new Map;
+    const fieldIndexSet = new Set;
+    for (const e of [...attachmentEntries, ...smartfieldEntries]) {
+      if (!e.id)
+        continue;
+      fieldIndexSet.add(e.index);
+      const resolved = resolveAttachmentOrFieldText(un, e.id, options.slideNumber, {
+        rawText,
+        index: e.index,
+        isSlideNumberPlaceholder: Boolean(options.isSlideNumberPlaceholder)
+      });
+      if (resolved)
+        inlineMap.set(e.index, resolved);
+    }
+    const isSlideNumOnly = rawText === "￼" && Boolean(options.slideNumber) && !fieldIndexSet.has(0);
+    if (isSlideNumOnly) {
+      rawText = String(options.slideNumber);
+    }
+    const previewResolved = rawText.replace(/\uFFFC/g, (_ch, idx) => inlineMap.get(idx) || "");
+    if (!previewResolved.trim())
+      return null;
+    const paraEntries = normalizeStyleEntries(storageMsg.tableParaStyle?.entries);
+    const charEntries = normalizeStyleEntries(storageMsg.tableCharStyle?.entries);
+    const layoutEntries = normalizeStyleEntries(storageMsg.tableLayoutStyle?.entries);
+    const listEntries = normalizeStyleEntries(storageMsg.tableListStyle?.entries);
+    const rubyEntries = normalizeStyleEntries(storageMsg.tableRubyfield?.entries);
+    const paraDataEntries = Array.isArray(storageMsg.tableParaData?.entries) ? storageMsg.tableParaData.entries.map((e) => ({
+      index: Number(e?.characterIndex || 0),
+      level: Number(e?.first || 0)
+    })).sort((a, b) => a.index - b.index) : [];
+    const layoutStyleId = findParaStyleIdAt(layoutEntries, 0);
+    const layoutStyle = layoutStyleId ? resolveColumnStyle(un, layoutStyleId) : {};
+    const findParaLevelAt = (charIndex) => {
+      let lv = 0;
+      for (const e of paraDataEntries) {
+        if (e.index <= charIndex)
+          lv = e.level;
+        else
+          break;
+      }
+      return Math.max(0, lv);
+    };
+    const splitPoints = new Set([0, rawText.length]);
+    for (const e of [...paraEntries, ...charEntries, ...highlightEntries, ...rubyEntries]) {
+      if (e.index > 0 && e.index < rawText.length)
+        splitPoints.add(e.index);
+    }
+    for (let i = 0;i < rawText.length; i++) {
+      if (rawText[i] === `
+` || !isSlideNumOnly && rawText[i] === "￼") {
+        splitPoints.add(i);
+        if (i + 1 <= rawText.length)
+          splitPoints.add(i + 1);
+      }
+    }
+    const sortedPoints = [...splitPoints].sort((a, b) => a - b);
+    const paragraphs = [];
+    let currentRuns = [];
+    let currentParaStyle = null;
+    let lastFontSize;
+    let lastFontName;
+    const baseParaId = findParaStyleIdAt(paraEntries, 0) || options.defaultParaStyleId || undefined;
+    const baseStyle = resolveCharParaStyle(un, baseParaId);
+    const listCounters = new Map;
+    let paraStartCharIndex = 0;
+    let lastEmittedRubyId;
+    const buildParagraph = (pStyle, runs, charStyleAtBreak = {}, paraIndex = 0) => {
+      const listId = findParaStyleIdAt(listEntries, paraIndex) || (pStyle.listStyleId !== undefined ? pStyle.listStyleId : baseStyle.listStyleId);
+      const listLevel = findParaLevelAt(paraIndex);
+      let listMarker = "";
+      let listIndent = 0;
+      let listMarkerColor = null;
+      let listMarkerFontName = null;
+      let listMarkerGeometry = null;
+      let listMarkerShadow = null;
+      if (listId) {
+        const ls = resolveListStyle(un, listId);
+        const lType = Number(ls.labelTypes?.[listLevel] ?? 0);
+        if (lType === 2) {
+          const str = ls.strings?.[listLevel];
+          listMarker = str ? `${str} ` : "• ";
+        } else if (lType === 3) {
+          const prev = listCounters.get(listLevel) || 0;
+          const nextCount = prev + 1;
+          listCounters.set(listLevel, nextCount);
+          for (const k of [...listCounters.keys()]) {
+            if (k > listLevel)
+              listCounters.delete(k);
+          }
+          if (ls.tieredNumbers?.[listLevel]) {
+            const segs = [];
+            for (let lv = 0;lv <= listLevel; lv++) {
+              const cnt = listCounters.get(lv) || 1;
+              segs.push(formatListNumber(ls.numberTypes?.[lv] ?? 0, cnt).replace(/[.)]+$/, ""));
+            }
+            listMarker = `${segs.join(".")}. `;
+          } else {
+            listMarker = `${formatListNumber(ls.numberTypes?.[listLevel] ?? 0, nextCount)} `;
+          }
+        } else if (lType === 1) {
+          listMarker = "• ";
+        }
+        if (listMarker) {
+          const textInd = Number(ls.textIndents?.[listLevel] || 0);
+          const ind = Number(ls.indents?.[listLevel] || 0);
+          listIndent = Math.max(textInd, ind);
+          listMarkerColor = ls.fontColor || null;
+          listMarkerFontName = ls.fontName || null;
+          listMarkerGeometry = ls.geometries?.[listLevel] || null;
+          listMarkerShadow = ls.shadow || null;
+        }
+      }
+      const resolvedTabs = pStyle.tabs !== undefined ? pStyle.tabs : Array.isArray(baseStyle.tabs) ? baseStyle.tabs : null;
+      const resolvedLineSpacing = pStyle.lineSpacing !== undefined ? pStyle.lineSpacing : baseStyle.lineSpacing || null;
+      const resolvedLineHeight = pStyle.lineHeight === null ? 1 : pStyle.lineHeight || baseStyle.lineHeight || 1;
+      const resolvedFontName = charStyleAtBreak.fontName !== undefined ? charStyleAtBreak.fontName || undefined : pStyle.fontName !== undefined ? pStyle.fontName || undefined : lastFontName || baseStyle.fontName || undefined;
+      return {
+        align: pStyle.align || baseStyle.align || "left",
+        lineHeight: resolvedLineHeight,
+        lineSpacing: resolvedLineSpacing,
+        spaceBefore: Number(pStyle.spaceBefore || 0),
+        spaceAfter: Number(pStyle.spaceAfter || 0),
+        leftIndent: Math.max(Number(pStyle.leftIndent || 0), listIndent),
+        firstLineIndent: Number(pStyle.firstLineIndent || 0),
+        rightIndent: Number(pStyle.rightIndent || 0),
+        tabs: resolvedTabs,
+        defaultTabStops: Number.isFinite(pStyle.defaultTabStops) ? Number(pStyle.defaultTabStops) : Number.isFinite(baseStyle.defaultTabStops) ? Number(baseStyle.defaultTabStops) : 0,
+        decimalTab: pStyle.decimalTab !== undefined ? pStyle.decimalTab : baseStyle.decimalTab || null,
+        paraBorders: pStyle.paraBorders !== undefined ? pStyle.paraBorders : baseStyle.paraBorders || 0,
+        paraBorderStroke: pStyle.paraBorderStroke !== undefined ? pStyle.paraBorderStroke : baseStyle.paraBorderStroke,
+        ruleOffset: pStyle.ruleOffset !== undefined ? pStyle.ruleOffset : baseStyle.ruleOffset || null,
+        ruleWidth: pStyle.ruleWidth !== undefined ? pStyle.ruleWidth : baseStyle.ruleWidth ?? null,
+        paraFillColor: pStyle.paraFillColor || null,
+        listMarker,
+        listMarkerColor,
+        listMarkerFontName,
+        listMarkerGeometry,
+        listMarkerShadow,
+        fontSize: charStyleAtBreak.fontSize || pStyle.fontSize || lastFontSize || baseStyle.fontSize || options.defaultFontSize || 24,
+        fontName: resolvedFontName,
+        runs
+      };
+    };
+    for (let p = 0;p < sortedPoints.length - 1; p++) {
+      const start = sortedPoints[p];
+      const end = sortedPoints[p + 1];
+      if (start >= end)
+        continue;
+      const slice = rawText.slice(start, end);
+      if (slice === `
+`) {
+        const pStyle = currentParaStyle || resolveCharParaStyle(un, findParaStyleIdAt(paraEntries, start) || baseParaId);
+        const cId = currentRuns.length === 0 ? findStyleIdAt(charEntries, start) : undefined;
+        const cStyle = cId ? resolveCharParaStyle(un, cId) : {};
+        paragraphs.push(buildParagraph(pStyle, currentRuns, cStyle, paraStartCharIndex));
+        currentRuns = [];
+        currentParaStyle = null;
+        paraStartCharIndex = end;
+        lastEmittedRubyId = undefined;
+        continue;
+      }
+      const cleanSlice = isSlideNumOnly ? slice : slice === "￼" ? inlineMap.get(start) || "" : slice.replace(/\uFFFC/g, "");
+      if (!cleanSlice)
+        continue;
+      const pId = findParaStyleIdAt(paraEntries, start) || baseParaId;
+      const cId = findStyleIdAt(charEntries, start);
+      const hlId = findStyleIdAt(highlightEntries, start);
+      const rubyId = findStyleIdAt(rubyEntries, start);
+      let rubyText = null;
+      if (rubyId) {
+        if (rubyId !== lastEmittedRubyId) {
+          rubyText = resolveRubyText(un, rubyId);
+          lastEmittedRubyId = rubyId;
+        }
+      } else {
+        lastEmittedRubyId = undefined;
+      }
+      const pResolved = resolveCharParaStyle(un, pId);
+      const cResolved = cId ? resolveCharParaStyle(un, cId) : {};
+      currentParaStyle = pResolved;
+      const merged = mergeTriStateObject(pResolved, cResolved);
+      const fontSize = merged.fontSize || options.defaultFontSize || 24;
+      const bold = Boolean(merged.bold ?? options.defaultBold);
+      const italic = Boolean(merged.italic);
+      const color = merged.color || merged.tsdFillColor || "#000000";
+      const bg = merged.backgroundColor !== undefined ? merged.backgroundColor || (hlId ? "rgba(255, 243, 161, 0.75)" : null) : hlId ? "rgba(255, 243, 161, 0.75)" : null;
+      lastFontSize = fontSize;
+      if (merged.fontName)
+        lastFontName = merged.fontName;
+      else if (merged.fontName === null)
+        lastFontName = undefined;
+      currentRuns.push({
+        text: applyCapitalization(cleanSlice, merged.capitalization),
+        fontSize: merged.capitalization === 2 ? Math.max(10, fontSize * 0.85) : fontSize,
+        fontName: merged.fontName || undefined,
+        color,
+        textFillGradient: merged.textFillGradient || null,
+        backgroundColor: bg,
+        bold,
+        italic,
+        underline: Boolean(merged.underline),
+        wordUnderline: Boolean(merged.wordUnderline),
+        underlineColor: merged.underlineColor || null,
+        underlineWidth: Number(merged.underlineWidth) > 0 ? Number(merged.underlineWidth) : null,
+        strikethru: Boolean(merged.strikethru),
+        wordStrikethru: Boolean(merged.wordStrikethru),
+        strikethruColor: merged.strikethruColor || null,
+        strikethruWidth: Number(merged.strikethruWidth) > 0 ? Number(merged.strikethruWidth) : null,
+        superscript: Number(merged.superscript || 0),
+        tracking: Number.isFinite(merged.tracking) ? Number(merged.tracking) : 0,
+        baselineShift: Number.isFinite(merged.baselineShift) ? Number(merged.baselineShift) : 0,
+        textStroke: merged.textStroke || null,
+        textShadow: merged.textShadow || null,
+        rubyText
+      });
+    }
+    if (currentRuns.length > 0 || paragraphs.length === 0) {
+      const pStyle = currentParaStyle || baseStyle;
+      paragraphs.push(buildParagraph(pStyle, currentRuns, {}, paraStartCharIndex));
+    } else if (rawText.endsWith(`
+`)) {
+      const lastIdx = rawText.length - 1;
+      const pStyle = resolveCharParaStyle(un, findParaStyleIdAt(paraEntries, lastIdx) || baseParaId);
+      const cId = findStyleIdAt(charEntries, lastIdx);
+      const cStyle = cId ? resolveCharParaStyle(un, cId) : {};
+      paragraphs.push(buildParagraph(pStyle, [], cStyle, rawText.length));
+    }
+    return {
+      plainText: previewResolved,
+      paragraphs,
+      align: baseStyle.align || "left",
+      lineHeight: baseStyle.lineHeight || 1,
+      lineSpacing: baseStyle.lineSpacing || null,
+      fontSize: baseStyle.fontSize || options.defaultFontSize || 24,
+      color: baseStyle.color || baseStyle.tsdFillColor || "#000000",
+      layoutStyle
+    };
+  }
 
-  const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d];
+  // src/extractor/chart_extractor.ts
+  function decodeVarintBig(bytes, state) {
+    let val = 0n;
+    let shift = 0n;
+    while (state.offset < bytes.length && shift < 70n) {
+      const b = bytes[state.offset++];
+      val += BigInt(b & 127) << shift;
+      if (!(b & 128))
+        return val;
+      shift += 7n;
+    }
+    return val;
+  }
+  function skipWireValue(bytes, st, wireType) {
+    if (wireType === 0)
+      decodeVarintBig(bytes, st);
+    else if (wireType === 1)
+      st.offset += 8;
+    else if (wireType === 2)
+      st.offset += Number(decodeVarintBig(bytes, st));
+    else if (wireType === 5)
+      st.offset += 4;
+    else
+      throw new Error(`unsupported wireType: ${wireType}`);
+  }
+  function parseReferenceId(bytes) {
+    const st = { offset: 0 };
+    while (st.offset < bytes.length) {
+      const tag = decodeVarintBig(bytes, st);
+      const fieldNo = Number(tag >> 3n);
+      const wireType = Number(tag & 7n);
+      if (fieldNo === 1 && wireType === 0)
+        return String(decodeVarintBig(bytes, st));
+      skipWireValue(bytes, st, wireType);
+    }
+    return null;
+  }
+  function parseSparseReferences(bytes) {
+    const result = [];
+    const st = { offset: 0 };
+    while (st.offset < bytes.length) {
+      const tag = decodeVarintBig(bytes, st);
+      const fieldNo = Number(tag >> 3n);
+      const wireType = Number(tag & 7n);
+      if (fieldNo === 2 && wireType === 2) {
+        const len = Number(decodeVarintBig(bytes, st));
+        const entry = bytes.subarray(st.offset, st.offset + len);
+        st.offset += len;
+        const es = { offset: 0 };
+        let index = 0;
+        let id = null;
+        while (es.offset < entry.length) {
+          const etag = decodeVarintBig(entry, es);
+          const ef = Number(etag >> 3n);
+          const ew = Number(etag & 7n);
+          if (ef === 1 && ew === 0)
+            index = Number(decodeVarintBig(entry, es));
+          else if (ef === 2 && ew === 2) {
+            const elen = Number(decodeVarintBig(entry, es));
+            id = parseReferenceId(entry.subarray(es.offset, es.offset + elen));
+            es.offset += elen;
+          } else
+            skipWireValue(entry, es, ew);
+        }
+        result.push({ index, id });
+      } else
+        skipWireValue(bytes, st, wireType);
+    }
+    return result;
+  }
+  function parsePointOrSize(bytes) {
+    const st = { offset: 0 };
+    let a = Number.NaN;
+    let b = Number.NaN;
+    while (st.offset < bytes.length) {
+      const tag = decodeVarintBig(bytes, st);
+      const fieldNo = Number(tag >> 3n);
+      const wireType = Number(tag & 7n);
+      if ((fieldNo === 1 || fieldNo === 2) && wireType === 1 && st.offset + 8 <= bytes.length) {
+        const view = new DataView(bytes.buffer, bytes.byteOffset + st.offset, 8);
+        st.offset += 8;
+        if (fieldNo === 1)
+          a = view.getFloat64(0, true);
+        else
+          b = view.getFloat64(0, true);
+      } else if ((fieldNo === 1 || fieldNo === 2) && wireType === 5 && st.offset + 4 <= bytes.length) {
+        const view = new DataView(bytes.buffer, bytes.byteOffset + st.offset, 4);
+        st.offset += 4;
+        if (fieldNo === 1)
+          a = view.getFloat32(0, true);
+        else
+          b = view.getFloat32(0, true);
+      } else
+        skipWireValue(bytes, st, wireType);
+    }
+    if (!Number.isFinite(a) || !Number.isFinite(b))
+      return null;
+    return { a, b };
+  }
+  function getChartArchivePayload(chartDrawableData) {
+    const unknownSym = Object.getOwnPropertySymbols(chartDrawableData || {}).find((s) => String(s).includes("protobuf-ts/unknown"));
+    const unknownFields = unknownSym ? chartDrawableData[unknownSym] : null;
+    const f10000 = Array.isArray(unknownFields) ? unknownFields.find((f) => f?.no === 1e4 && f?.wireType === 2) : null;
+    if (!(f10000?.data instanceof Uint8Array))
+      return null;
+    const st = { offset: 0 };
+    const len = Number(decodeVarintBig(f10000.data, st));
+    return f10000.data.subarray(st.offset, st.offset + len);
+  }
+  function parseChartArchive(payload) {
+    const out = {
+      chartType: null,
+      legendFrame: null,
+      chartStyleId: null,
+      chartNonStyleId: null,
+      legendStyleId: null,
+      valueAxisStyleIds: [],
+      valueAxisNonStyleIds: [],
+      categoryAxisStyleIds: [],
+      categoryAxisNonStyleIds: [],
+      seriesThemeStyleIds: [],
+      seriesPrivateStyles: [],
+      seriesNonStyles: []
+    };
+    const st = { offset: 0 };
+    while (st.offset < payload.length) {
+      const tag = decodeVarintBig(payload, st);
+      const fieldNo = Number(tag >> 3n);
+      const wireType = Number(tag & 7n);
+      if (wireType === 0) {
+        const v = decodeVarintBig(payload, st);
+        if (fieldNo === 1)
+          out.chartType = Number(v);
+        continue;
+      }
+      if (wireType !== 2) {
+        skipWireValue(payload, st, wireType);
+        continue;
+      }
+      const len = Number(decodeVarintBig(payload, st));
+      const sub = payload.subarray(st.offset, st.offset + len);
+      st.offset += len;
+      if (fieldNo === 3) {
+        const rs = { offset: 0 };
+        let origin = null;
+        let size = null;
+        while (rs.offset < sub.length) {
+          const rtag = decodeVarintBig(sub, rs);
+          const rf = Number(rtag >> 3n);
+          const rw = Number(rtag & 7n);
+          if (rw === 2) {
+            const rlen = Number(decodeVarintBig(sub, rs));
+            const rsub = sub.subarray(rs.offset, rs.offset + rlen);
+            rs.offset += rlen;
+            if (rf === 1)
+              origin = parsePointOrSize(rsub);
+            else if (rf === 2)
+              size = parsePointOrSize(rsub);
+          } else
+            skipWireValue(sub, rs, rw);
+        }
+        if (origin && size) {
+          out.legendFrame = { x: origin.a, y: origin.b, width: size.a, height: size.b };
+        }
+      } else if ([9, 10, 11, 12, 13, 14, 15, 16, 17].includes(fieldNo)) {
+        const id = parseReferenceId(sub);
+        if (fieldNo === 9)
+          out.chartStyleId = id;
+        else if (fieldNo === 10)
+          out.chartNonStyleId = id;
+        else if (fieldNo === 11)
+          out.legendStyleId = id;
+        else if (fieldNo === 13)
+          out.valueAxisStyleIds.push(id);
+        else if (fieldNo === 14)
+          out.valueAxisNonStyleIds.push(id);
+        else if (fieldNo === 15)
+          out.categoryAxisStyleIds.push(id);
+        else if (fieldNo === 16)
+          out.categoryAxisNonStyleIds.push(id);
+        else if (fieldNo === 17)
+          out.seriesThemeStyleIds.push(id);
+      } else if (fieldNo === 18)
+        out.seriesPrivateStyles = parseSparseReferences(sub);
+      else if (fieldNo === 19)
+        out.seriesNonStyles = parseSparseReferences(sub);
+    }
+    return out;
+  }
+  function mapChartTypeCode(ct) {
+    if (ct === 5 || ct === 16)
+      return "pie";
+    if (ct === 25 || ct === 26)
+      return "donut";
+    if (ct === 4 || ct === 8 || ct === 15 || ct === 19)
+      return "area";
+    if (ct === 6 || ct === 7 || ct === 17 || ct === 18)
+      return "stackedBar";
+    if (ct === 1 || ct === 2 || ct === 12 || ct === 13 || ct === 20 || ct === 21)
+      return "bar";
+    if (ct === 3 || ct === 14)
+      return "line";
+    return null;
+  }
+  function parseChartContext(chartDrawableData) {
+    try {
+      const payload = getChartArchivePayload(chartDrawableData);
+      return payload ? parseChartArchive(payload) : null;
+    } catch {
+      return null;
+    }
+  }
+  function resolveChartStyleChain(un, id, types) {
+    if (!id)
+      return null;
+    const res = walkStyleChain(un, String(id), (m) => Boolean(m?.data && m.info?.type !== undefined && types.has(m.info.type)), (state, msgs) => {
+      state._found = true;
+      for (const m of msgs) {
+        for (const [k, v] of Object.entries(m.data || {})) {
+          if (v !== undefined)
+            state[k] = v;
+        }
+      }
+    }, () => ({ _found: false }));
+    if (!res._found)
+      return null;
+    delete res._found;
+    return res;
+  }
+  function extractChartDetails(un, chartDrawableData, width, height, chartType, options = {}) {
+    const details = {};
+    const parsed = options.parsed !== undefined ? options.parsed : parseChartContext(chartDrawableData);
+    if (!parsed)
+      return details;
+    if (parsed.legendFrame) {
+      details.legendFrame = parsed.legendFrame;
+      const w = Number(width) || 0;
+      const h = Number(height) || 0;
+      const cx = parsed.legendFrame.x + parsed.legendFrame.width / 2;
+      const cy = parsed.legendFrame.y + parsed.legendFrame.height / 2;
+      if (w > 0 && h > 0) {
+        details.legendPosition = cx >= w * 0.5 ? "right" : cx < w * 0.25 ? "left" : cy >= h * 0.5 ? "bottom" : "top";
+      } else {
+        details.legendPosition = "right";
+      }
+    }
+    const chartStyle = resolveChartStyleChain(un, parsed.chartStyleId, new Set([5010, 5022]));
+    if (chartStyle) {
+      if (chartStyle.tschchartinfodefaultbackgroundfill) {
+        const bg = parseFillArchive(chartStyle.tschchartinfodefaultbackgroundfill);
+        if (bg.fillColor || bg.fillGradient) {
+          details.backgroundFill = { fillColor: bg.fillColor, fillGradient: bg.fillGradient };
+        }
+      }
+      if (chartStyle.tschchartinfodefaultshowborder !== false) {
+        const bs = parseStrokeArchive(chartStyle.tschchartinfodefaultborderstroke);
+        if (bs && Number(bs.width) > 0) {
+          details.borderStroke = buildCompactStrokeStyle(bs, "#000000", bs.width);
+        }
+      }
+      if (chartStyle.tschchartinfodefaulttitlecolor) {
+        const tc = toRgba(chartStyle.tschchartinfodefaulttitlecolor);
+        if (tc)
+          details.titleColor = tc;
+      }
+    }
+    const legendStyle = resolveChartStyleChain(un, parsed.legendStyleId, new Set([5013, 5024]));
+    if (legendStyle) {
+      if (legendStyle.tschlegendmodeldefaultfill) {
+        const lf = parseFillArchive(legendStyle.tschlegendmodeldefaultfill);
+        if (lf.fillColor || lf.fillGradient) {
+          details.legendFill = { fillColor: lf.fillColor, fillGradient: lf.fillGradient };
+        }
+      }
+      if (legendStyle.tschlegendmodeldefaultstroke) {
+        const ls = parseStrokeArchive(legendStyle.tschlegendmodeldefaultstroke);
+        if (ls && Number(ls.width) > 0) {
+          details.legendStroke = buildCompactStrokeStyle(ls, "#000000", ls.width);
+        }
+      }
+    }
+    const nonStyle = resolveChartStyleChain(un, parsed.chartNonStyleId, new Set([5014, 5023]));
+    if (nonStyle) {
+      const titleStr = nonStyle.tschchartinfodefaulttitle || nonStyle.title;
+      if (typeof titleStr === "string" && titleStr)
+        details.title = titleStr;
+      const showLegend = nonStyle.tschchartinfodefaultshowlegend ?? nonStyle.showLegend;
+      if (typeof showLegend === "boolean")
+        details.showLegend = showLegend;
+      const showTitle = nonStyle.tschchartinfodefaultshowtitle ?? nonStyle.showTitle;
+      if (typeof showTitle === "boolean")
+        details.showTitle = showTitle;
+      if (Number.isFinite(Number(nonStyle.tschchartinfodefaultpiestartangle))) {
+        details.pieStartAngle = Number(nonStyle.tschchartinfodefaultpiestartangle);
+      }
+    }
+    const titleRefId = refId(chartDrawableData?.super?.title);
+    if (!details.title && titleRefId) {
+      const rich = extractRichText(un, titleRefId, {});
+      if (rich?.plainText)
+        details.title = rich.plainText;
+    }
+    if (details.title && details.showTitle === undefined) {
+      details.showTitle = chartDrawableData?.super?.titleHidden !== true;
+    }
+    for (const id of parsed.valueAxisStyleIds) {
+      const sd = resolveChartStyleChain(un, id, new Set([5012, 5026]));
+      if (!sd)
+        continue;
+      if (typeof sd.tschchartaxisvalueshowaxis === "boolean" && details.showValueAxis === undefined) {
+        details.showValueAxis = sd.tschchartaxisvalueshowaxis;
+      }
+      if (typeof sd.tschchartaxisvalueshowmajorgridlines === "boolean" && details.showValueMajorGridlines === undefined) {
+        details.showValueMajorGridlines = sd.tschchartaxisvalueshowmajorgridlines;
+      }
+    }
+    for (const id of parsed.categoryAxisStyleIds) {
+      const sd = resolveChartStyleChain(un, id, new Set([5012, 5026]));
+      if (sd && typeof sd.tschchartaxiscategoryshowaxis === "boolean") {
+        details.showCategoryAxis = sd.tschchartaxiscategoryshowaxis;
+        break;
+      }
+    }
+    for (const id of parsed.valueAxisNonStyleIds) {
+      const nd = resolveChartStyleChain(un, id, new Set([5016, 5027]));
+      if (!nd)
+        continue;
+      if (Number.isFinite(nd.tschchartaxisdefaultusermin?.numberArchive)) {
+        details.valueAxisMin = Number(nd.tschchartaxisdefaultusermin.numberArchive);
+      }
+      if (Number.isFinite(nd.tschchartaxisdefaultusermax?.numberArchive)) {
+        details.valueAxisMax = Number(nd.tschchartaxisdefaultusermax.numberArchive);
+      }
+      if (typeof nd.tschchartaxisvalueshowlabels === "boolean") {
+        details.showValueAxisLabels = nd.tschchartaxisvalueshowlabels;
+      }
+      if (typeof nd.tschchartaxiscategoryshowlabels === "boolean") {
+        details.showCategoryAxisLabels = nd.tschchartaxiscategoryshowlabels;
+      }
+    }
+    for (const id of parsed.categoryAxisNonStyleIds) {
+      const nd = resolveChartStyleChain(un, id, new Set([5016, 5027]));
+      if (!nd)
+        continue;
+      if (typeof nd.tschchartaxiscategoryshowlabels === "boolean") {
+        details.showCategoryAxisLabels = nd.tschchartaxiscategoryshowlabels;
+        break;
+      }
+    }
+    const styleEntries = [...parsed.seriesPrivateStyles];
+    parsed.seriesThemeStyleIds.forEach((id, idx) => {
+      if (id && !styleEntries.some((e) => e.index === idx))
+        styleEntries.push({ index: idx, id });
+    });
+    const seriesColors = [];
+    for (const e of styleEntries) {
+      if (e?.id == null || e?.index == null)
+        continue;
+      const sd = resolveChartStyleChain(un, e.id, new Set([5011, 5028]));
+      if (!sd)
+        continue;
+      let fill = null;
+      if (chartType === "area")
+        fill = sd.tschchartseriesareafill;
+      else if (chartType === "pie" || chartType === "donut")
+        fill = sd.tschchartseriespiefill;
+      else if (chartType === "bar" || chartType === "stackedBar") {
+        fill = sd.tschchartseriesbarfill || sd.tschchartseriescolumnfill;
+      }
+      fill = fill || sd.tschchartseriesdefaultfill || sd.fill || null;
+      let color = fill ? parseFillArchive(fill).fillColor : null;
+      if (!color && chartType === "line" && sd.tschchartserieslinestroke?.color) {
+        color = toRgba(sd.tschchartserieslinestroke.color) || null;
+      }
+      if (color)
+        seriesColors[e.index] = color;
+    }
+    if (seriesColors.some(Boolean))
+      details.seriesColors = seriesColors;
+    const labelFieldByType = {
+      bar: "tschchartseriesbarshowvaluelabels",
+      stackedBar: "tschchartseriesbarshowvaluelabels",
+      line: "tschchartserieslineshowvaluelabels",
+      area: "tschchartseriesareashowvaluelabels",
+      pie: "tschchartseriespieshowvaluelabels",
+      donut: "tschchartseriespieshowvaluelabels"
+    };
+    const labelField = (chartType ? labelFieldByType[chartType] : undefined) || "tschchartseriesdefaultshowvaluelabels";
+    for (const e of parsed.seriesNonStyles) {
+      if (e?.id == null)
+        continue;
+      const nd = resolveChartStyleChain(un, e.id, new Set([5015, 5029]));
+      if (!nd)
+        continue;
+      const flag = nd[labelField] ?? nd.tschchartseriesdefaultshowvaluelabels;
+      if (flag === true) {
+        details.showValueLabels = true;
+        break;
+      }
+    }
+    return details;
+  }
 
+  // src/extractor/path_extractor.ts
+  function convertEditableSubpaths(subpaths) {
+    const elements = [];
+    for (const sp of subpaths || []) {
+      const nodes = sp?.nodes || [];
+      if (nodes.length === 0)
+        continue;
+      const ptOf = (p) => ({
+        x: Number(p?.x || 0),
+        y: Number(p?.y || 0)
+      });
+      const firstPt = ptOf(nodes[0].nodePoint);
+      elements.push({ type: 1, points: [firstPt] });
+      const segCount = sp.closed ? nodes.length : nodes.length - 1;
+      for (let i = 0;i < segCount; i++) {
+        const cur = nodes[i];
+        const nxt = nodes[(i + 1) % nodes.length];
+        const p0 = ptOf(cur.nodePoint);
+        const p1 = ptOf(nxt.nodePoint);
+        const outCp = cur.outControlPoint ? ptOf(cur.outControlPoint) : p0;
+        const inCp = nxt.inControlPoint ? ptOf(nxt.inControlPoint) : p1;
+        const isStraight = outCp.x === p0.x && outCp.y === p0.y && inCp.x === p1.x && inCp.y === p1.y;
+        if (isStraight) {
+          elements.push({ type: 2, points: [p1] });
+        } else {
+          elements.push({ type: 4, points: [outCp, inCp, p1] });
+        }
+      }
+      if (sp.closed) {
+        elements.push({ type: 5, points: [] });
+      }
+    }
+    return elements;
+  }
+  function normalizeElementsToBBox(elements, initW, initH) {
+    let normalized = elements;
+    let natW = initW;
+    let natH = initH;
+    const bbox = computePathBounds(normalized, 1);
+    if (bbox) {
+      if (Math.abs(bbox.minX) > 0.0001 || Math.abs(bbox.minY) > 0.0001) {
+        normalized = normalized.map((el) => ({
+          ...el,
+          points: el.points.map((pt) => ({ x: pt.x - bbox.minX, y: pt.y - bbox.minY }))
+        }));
+      }
+      if (bbox.width > 0.0001)
+        natW = bbox.width;
+      if (bbox.height > 0.0001)
+        natH = bbox.height;
+    }
+    return { elements: normalized, natW, natH };
+  }
+  function extractPathElements(pathsource, targetW, targetH) {
+    if (!pathsource)
+      return null;
+    const bps = pathsource.bezierPathSource;
+    const connSrc = pathsource.connectionLinePathSource;
+    const clps = connSrc?.super;
+    const ebps = pathsource.editableBezierPathSource;
+    const cps = pathsource.calloutPathSource;
+    const sps = pathsource.scalarPathSource;
+    const pps = pathsource.pointPathSource;
+    const hFlip = Boolean(pathsource.horizontalFlip);
+    const vFlip = Boolean(pathsource.verticalFlip);
+    const src = clps || bps;
+    if (src?.path?.elements?.length) {
+      let elements = src.path.elements.map((el) => ({
+        type: Number(el.type),
+        points: (el.points || []).map((pt) => ({
+          x: Number(pt.x || 0),
+          y: Number(pt.y || 0)
+        }))
+      }));
+      let natW = Number(src.naturalSize?.width || 0);
+      let natH = Number(src.naturalSize?.height || 0);
+      if (!clps) {
+        const normed = normalizeElementsToBBox(elements, natW, natH);
+        elements = normed.elements;
+        natW = normed.natW;
+        natH = normed.natH;
+      } else {
+        const rawBbox = computePathBounds(elements, 1);
+        if (rawBbox) {
+          const shiftX = rawBbox.minX > 0.0001 && rawBbox.maxX > natW + 0.0001 ? rawBbox.minX : 0;
+          const shiftY = rawBbox.minY > 0.0001 && rawBbox.maxY > natH + 0.0001 ? rawBbox.minY : 0;
+          if (shiftX > 0 || shiftY > 0) {
+            elements = elements.map((el) => ({
+              ...el,
+              points: el.points.map((pt) => ({ x: pt.x - shiftX, y: pt.y - shiftY }))
+            }));
+          }
+        }
+      }
+      const out = {
+        isConnection: Boolean(clps),
+        elements,
+        naturalWidth: natW,
+        naturalHeight: natH,
+        targetWidth: targetW,
+        targetHeight: targetH,
+        horizontalFlip: hFlip,
+        verticalFlip: vFlip
+      };
+      if (connSrc) {
+        out.connectionType = Number(connSrc.type || 0);
+        out.outsetFrom = Number.isFinite(connSrc.outsetFrom) ? Math.max(0, Number(connSrc.outsetFrom)) : 0;
+        out.outsetTo = Number.isFinite(connSrc.outsetTo) ? Math.max(0, Number(connSrc.outsetTo)) : 0;
+      }
+      return out;
+    }
+    if (ebps?.subpaths?.length) {
+      const rawElements = convertEditableSubpaths(ebps.subpaths);
+      if (rawElements.length > 0) {
+        const normed = normalizeElementsToBBox(rawElements, Number(ebps.naturalSize?.width || targetW), Number(ebps.naturalSize?.height || targetH));
+        return {
+          isConnection: false,
+          elements: normed.elements,
+          naturalWidth: normed.natW,
+          naturalHeight: normed.natH,
+          targetWidth: targetW,
+          targetHeight: targetH,
+          horizontalFlip: hFlip,
+          verticalFlip: vFlip
+        };
+      }
+    }
+    if (cps) {
+      return {
+        isConnection: false,
+        elements: [],
+        callout: {
+          tailPosition: cps.tailPosition ? { x: Number(cps.tailPosition.x || 0), y: Number(cps.tailPosition.y || 0) } : { x: 20, y: (Number(cps.naturalSize?.height) || targetH) + 20 },
+          tailSize: Number(cps.tailSize || 24),
+          cornerRadius: Number(cps.cornerRadius || 12),
+          centerTail: Boolean(cps.centerTail)
+        },
+        naturalWidth: Number(cps.naturalSize?.width || targetW),
+        naturalHeight: Number(cps.naturalSize?.height || targetH),
+        targetWidth: targetW,
+        targetHeight: targetH,
+        horizontalFlip: hFlip,
+        verticalFlip: vFlip
+      };
+    }
+    if (sps) {
+      return {
+        isConnection: false,
+        elements: [],
+        scalarType: Number(sps.type || 0),
+        scalarValue: Number(sps.scalar || 0),
+        naturalWidth: Number(sps.naturalSize?.width || targetW),
+        naturalHeight: Number(sps.naturalSize?.height || targetH),
+        targetWidth: targetW,
+        targetHeight: targetH,
+        horizontalFlip: hFlip,
+        verticalFlip: vFlip
+      };
+    }
+    if (pps) {
+      return {
+        isConnection: false,
+        elements: [],
+        pointType: Number(pps.type || 0),
+        controlPoint: pps.point ? { x: Number(pps.point.x || 0), y: Number(pps.point.y || 0) } : null,
+        naturalWidth: Number(pps.naturalSize?.width || targetW),
+        naturalHeight: Number(pps.naturalSize?.height || targetH),
+        targetWidth: targetW,
+        targetHeight: targetH,
+        horizontalFlip: hFlip,
+        verticalFlip: vFlip
+      };
+    }
+    return null;
+  }
+
+  // src/extractor/table_extractor.ts
+  function extractTableHeaderMeta(un, headerStorageOrRef, count, defaultSize, targetTotal) {
+    const rawSizes = Array(count).fill(defaultSize);
+    const hiddenIndices = new Set;
+    const cellStyleIds = Array(count).fill(undefined);
+    const textStyleIds = Array(count).fill(undefined);
+    const bucketRefs = [];
+    const directId = refId(headerStorageOrRef);
+    if (directId) {
+      bucketRefs.push(directId);
+    } else if (Array.isArray(headerStorageOrRef?.buckets)) {
+      for (const bRef of headerStorageOrRef.buckets) {
+        const bId = refId(bRef);
+        if (bId)
+          bucketRefs.push(bId);
+      }
+    }
+    let hasExplicitSizes = false;
+    for (const bId of bucketRefs) {
+      const bucket = (un.get(bId)?.messages || []).find((m) => m?.info?.type === 6006)?.data;
+      for (const hdr of bucket?.headers || []) {
+        const idx = Number(hdr?.index);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= count)
+          continue;
+        const sz = Number(hdr?.size);
+        if (Number.isFinite(sz) && sz > 0) {
+          rawSizes[idx] = sz;
+          hasExplicitSizes = true;
+        }
+        if (Number(hdr?.hidingState || 0) > 0) {
+          hiddenIndices.add(idx);
+        }
+        const csId = refId(hdr?.cellStyle);
+        if (csId)
+          cellStyleIds[idx] = csId;
+        const tsId = refId(hdr?.textStyle);
+        if (tsId)
+          textStyleIds[idx] = tsId;
+      }
+    }
+    const visibleSizes = [];
+    for (let i = 0;i < count; i++) {
+      if (!hiddenIndices.has(i))
+        visibleSizes.push(rawSizes[i]);
+    }
+    const visCount = visibleSizes.length;
+    let sizes = visibleSizes;
+    if (targetTotal > 0 && visCount > 0) {
+      if (!hasExplicitSizes) {
+        sizes = Array(visCount).fill(targetTotal / visCount);
+      } else {
+        const sum = visibleSizes.reduce((acc, v) => acc + v, 0);
+        if (sum > 0 && Math.abs(sum - targetTotal) > 0.5) {
+          const factor = targetTotal / sum;
+          sizes = visibleSizes.map((v) => v * factor);
+        }
+      }
+    }
+    return { sizes, hiddenIndices, cellStyleIds, textStyleIds };
+  }
+  function decodeCellId(cellIdObj) {
+    if (!cellIdObj)
+      return null;
+    if (cellIdObj.expandedCoord) {
+      return {
+        row: Number(cellIdObj.expandedCoord.row || 0),
+        col: Number(cellIdObj.expandedCoord.column || 0)
+      };
+    }
+    if (Number.isFinite(cellIdObj.packedData)) {
+      const p = Number(cellIdObj.packedData) >>> 0;
+      return {
+        row: p & 65535,
+        col: p >>> 16 & 255
+      };
+    }
+    return null;
+  }
+  function decodeAstMergeRanges(modelData, rowCount, colCount) {
+    const formulas = modelData?.mergeOwner?.formulaStore?.formulas;
+    if (!Array.isArray(formulas) || formulas.length === 0)
+      return [];
+    const merges = [];
+    for (const f of formulas) {
+      const nodes = f?.formula?.aSTNodeArray?.aSTNode || [];
+      for (const node of nodes) {
+        const tract = node?.aSTColonTract;
+        if (!tract)
+          continue;
+        const absRows = Array.isArray(tract.absoluteRow) ? tract.absoluteRow : [];
+        const absCols = Array.isArray(tract.absoluteColumn) ? tract.absoluteColumn : [];
+        if (absRows.length === 0 || absCols.length === 0)
+          continue;
+        const rRange = absRows[0];
+        const cRange = absCols[0];
+        const r0 = Number(rRange?.rangeBegin);
+        const r1 = Number.isFinite(rRange?.rangeEnd) ? Number(rRange.rangeEnd) : r0;
+        const c0 = Number(cRange?.rangeBegin);
+        const c1 = Number.isFinite(cRange?.rangeEnd) ? Number(cRange.rangeEnd) : c0;
+        const rowSpan = r1 - r0 + 1;
+        const colSpan = c1 - c0 + 1;
+        if (Number.isInteger(r0) && Number.isInteger(c0) && r0 >= 0 && c0 >= 0 && r0 < rowCount && c0 < colCount && rowSpan >= 1 && colSpan >= 1 && (rowSpan > 1 || colSpan > 1)) {
+          merges.push({ row: r0, col: c0, rowSpan, colSpan });
+        }
+      }
+    }
+    return merges;
+  }
+  function extractTableMerges(un, modelData, rowCount, colCount) {
+    const merges = [];
+    const seen = new Set;
+    const pushMerge = (m) => {
+      const key = `${m.row},${m.col}`;
+      if (seen.has(key))
+        return;
+      seen.add(key);
+      merges.push(m);
+    };
+    const mergeId = refId(modelData?.baseDataStore?.mergeRegionMap) || refId(modelData?.mergeOwner);
+    if (mergeId) {
+      const mergeData = (un.get(mergeId)?.messages || []).find((m) => m?.info?.type === 6144)?.data;
+      for (const cr of mergeData?.cellRange || []) {
+        const origin = decodeCellId(cr?.origin);
+        const sz = cr?.size;
+        if (!origin || !sz)
+          continue;
+        const colSpan = Number.isFinite(sz.numColumns) ? Number(sz.numColumns) : Number(sz.packedData || 0) >>> 0 & 65535;
+        const rowSpan = Number.isFinite(sz.numRows) ? Number(sz.numRows) : Number(sz.packedData || 0) >>> 16 & 65535;
+        if (origin.row >= 0 && origin.col >= 0 && origin.row < rowCount && origin.col < colCount && rowSpan >= 1 && colSpan >= 1 && (rowSpan > 1 || colSpan > 1)) {
+          pushMerge({ row: origin.row, col: origin.col, rowSpan, colSpan });
+        }
+      }
+    }
+    for (const m of decodeAstMergeRanges(modelData, rowCount, colCount)) {
+      pushMerge(m);
+    }
+    return merges;
+  }
+  function extractTableBanding(un, modelData) {
+    const fallback = { alternatingRows: true, bandedFillColor: null, tableStyle: null };
+    const styleId = refId(modelData?.tableStyle);
+    if (!styleId)
+      return fallback;
+    const style = resolveTableStyle(un, styleId);
+    if (!style?.hasTableProperties)
+      return fallback;
+    return {
+      alternatingRows: style.bandedRows === undefined ? true : style.bandedRows === true,
+      bandedFillColor: style.bandedFillColor || null,
+      tableStyle: style
+    };
+  }
+  function extractStrokeSidecar(un, modelData) {
+    const scId = refId(modelData?.strokeSidecar);
+    const sc = scId ? (un.get(scId)?.messages || []).find((m) => m?.info?.type === 6305)?.data : null;
+    if (!sc)
+      return null;
+    const sideMap = new Map;
+    const recordEdge = (r, c, side, border, order) => {
+      const key = `${r},${c}`;
+      let entry = sideMap.get(key);
+      if (!entry) {
+        entry = { borders: {}, orders: {} };
+        sideMap.set(key, entry);
+      }
+      const prevOrder = entry.orders[side] ?? -1;
+      if (order >= prevOrder) {
+        entry.borders[side] = border;
+        entry.orders[side] = order;
+      }
+    };
+    const layerGroups = [
+      ["top", true, sc.topRowStrokeLayers],
+      ["bottom", true, sc.bottomRowStrokeLayers],
+      ["left", false, sc.leftColumnStrokeLayers],
+      ["right", false, sc.rightColumnStrokeLayers]
+    ];
+    for (const [side, isRowLayer, refs] of layerGroups) {
+      for (const layerRef of Array.isArray(refs) ? refs : []) {
+        const layerId = refId(layerRef);
+        const layer = layerId ? (un.get(layerId)?.messages || []).find((m) => m?.info?.type === 6306)?.data : layerRef?.strokeRuns ? layerRef : null;
+        if (!layer)
+          continue;
+        const baseIdx = Number(layer.rowColumnIndex || 0);
+        const runs = [...layer.strokeRuns || []].sort((a, b) => Number(a?.order || 0) - Number(b?.order || 0));
+        for (const run of runs) {
+          const parsed = parseCellStroke(run?.stroke);
+          if (parsed === undefined)
+            continue;
+          const origin = Number(run?.origin || 0);
+          const len = Math.max(0, Number(run?.length || 0));
+          const order = Number(run?.order || 0);
+          for (let offset = 0;offset < len; offset++) {
+            const idx = origin + offset;
+            if (idx < 0)
+              continue;
+            if (isRowLayer) {
+              recordEdge(baseIdx, idx, side, parsed, order);
+            } else {
+              recordEdge(idx, baseIdx, side, parsed, order);
+            }
+          }
+        }
+      }
+    }
+    if (sideMap.size === 0)
+      return null;
+    const out = new Map;
+    for (const [key, entry] of sideMap.entries()) {
+      out.set(key, entry.borders);
+    }
+    return out;
+  }
+  function pickFirstDefined(...vals) {
+    for (const v of vals) {
+      if (v !== undefined)
+        return v;
+    }
+    return;
+  }
+  function resolveTableGridCellBorders(tableStyle, vrTop, vcLeft, vrBottom, vcRight, visRowIdx, visColIdx, rowCount, hdrRows, hdrCols, footerRows) {
+    if (!tableStyle?.hasGridSpec)
+      return null;
+    const gs = tableStyle.gridStrokes || {};
+    const visRowCount = visRowIdx.length;
+    const visColCount = visColIdx.length;
+    const zoneForRow = (origR) => ({
+      isHdrRow: origR < hdrRows,
+      isFooter: footerRows > 0 && origR >= rowCount - footerRows
+    });
+    const zoneForCol = (origC) => ({
+      isHdrCol: origC < hdrCols
+    });
+    const evalHStroke = (origR, origC, isOuter, isHrSep, isFooterSep) => {
+      const { isHdrRow, isFooter } = zoneForRow(origR);
+      const { isHdrCol } = zoneForCol(origC);
+      if (isOuter) {
+        const visible = (isHdrRow ? tableStyle.tableHeaderBorderVisible !== false : true) && tableStyle.tableBorderVisible !== false;
+        if (!visible)
+          return null;
+        return isHdrRow ? pickFirstDefined(gs.headerRowBorderStroke, gs.tableBodyHorizontalBorderStroke) : isFooter ? pickFirstDefined(gs.footerRowBorderStroke, gs.tableBodyHorizontalBorderStroke) : isHdrCol ? pickFirstDefined(gs.headerColumnBorderStroke, gs.tableBodyHorizontalBorderStroke) : gs.tableBodyHorizontalBorderStroke;
+      }
+      if (isFooterSep) {
+        if (tableStyle.footerSeparatorVisible === false)
+          return null;
+        return pickFirstDefined(gs.footerRowSeparatorStroke, tableStyle.hStrokesVisible === false ? null : gs.tableBodyHorizontalStroke);
+      }
+      if (isHrSep) {
+        if (tableStyle.hrSeparatorVisible === false)
+          return null;
+        return pickFirstDefined(gs.headerRowSeparatorStroke, tableStyle.hStrokesVisible === false ? null : gs.tableBodyHorizontalStroke);
+      }
+      if (tableStyle.hStrokesVisible === false)
+        return null;
+      return isHdrRow ? pickFirstDefined(gs.headerRowHorizontalStroke, gs.tableBodyHorizontalStroke) : isFooter ? pickFirstDefined(gs.footerRowHorizontalStroke, gs.tableBodyHorizontalStroke) : isHdrCol ? pickFirstDefined(gs.headerColumnHorizontalStroke, gs.tableBodyHorizontalStroke) : gs.tableBodyHorizontalStroke;
+    };
+    const evalVStroke = (origR, origC, isOuter, isHcSep) => {
+      const { isHdrRow, isFooter } = zoneForRow(origR);
+      const { isHdrCol } = zoneForCol(origC);
+      if (isOuter) {
+        const visible = (isHdrRow || isHdrCol ? tableStyle.tableHeaderBorderVisible !== false : true) && tableStyle.tableBorderVisible !== false;
+        if (!visible)
+          return null;
+        return isHdrCol ? pickFirstDefined(gs.headerColumnBorderStroke, gs.tableBodyVerticalBorderStroke) : isHdrRow ? pickFirstDefined(gs.headerRowBorderStroke, gs.tableBodyVerticalBorderStroke) : isFooter ? pickFirstDefined(gs.footerRowBorderStroke, gs.tableBodyVerticalBorderStroke) : gs.tableBodyVerticalBorderStroke;
+      }
+      if (isHcSep) {
+        if (tableStyle.hcSeparatorVisible === false)
+          return null;
+        return pickFirstDefined(gs.headerColumnSeparatorStroke, tableStyle.vStrokesVisible === false ? null : gs.tableBodyVerticalStroke);
+      }
+      if (tableStyle.vStrokesVisible === false)
+        return null;
+      return isHdrRow ? pickFirstDefined(gs.headerRowVerticalStroke, gs.tableBodyVerticalStroke) : isFooter ? pickFirstDefined(gs.footerRowVerticalStroke, gs.tableBodyVerticalStroke) : isHdrCol ? pickFirstDefined(gs.headerColumnVerticalStroke, gs.tableBodyVerticalStroke) : gs.tableBodyVerticalStroke;
+    };
+    const rTop = visRowIdx[vrTop];
+    const rBot = visRowIdx[vrBottom];
+    const cLeft = visColIdx[vcLeft];
+    const cRight = visColIdx[vcRight];
+    const topZone = zoneForRow(rTop);
+    const botZone = zoneForRow(rBot);
+    const leftZone = zoneForCol(cLeft);
+    const rightZone = zoneForCol(cRight);
+    const prevRZone = vrTop > 0 ? zoneForRow(visRowIdx[vrTop - 1]) : null;
+    const nextRZone = vrBottom < visRowCount - 1 ? zoneForRow(visRowIdx[vrBottom + 1]) : null;
+    const prevCZone = vcLeft > 0 ? zoneForCol(visColIdx[vcLeft - 1]) : null;
+    const nextCZone = vcRight < visColCount - 1 ? zoneForCol(visColIdx[vcRight + 1]) : null;
+    const top = evalHStroke(rTop, cLeft, vrTop === 0, Boolean(prevRZone?.isHdrRow && !topZone.isHdrRow), Boolean(topZone.isFooter && !prevRZone?.isFooter));
+    const bottom = evalHStroke(rBot, cLeft, vrBottom === visRowCount - 1, Boolean(botZone.isHdrRow && nextRZone && !nextRZone.isHdrRow), Boolean(!botZone.isFooter && nextRZone?.isFooter));
+    const left = evalVStroke(rTop, cLeft, vcLeft === 0, Boolean(prevCZone?.isHdrCol && !leftZone.isHdrCol));
+    const right = evalVStroke(rTop, cRight, vcRight === visColCount - 1, Boolean(rightZone.isHdrCol && nextCZone && !nextCZone.isHdrCol));
+    const borders = {};
+    let hasExplicitBorders = false;
+    for (const [side, val] of [
+      ["top", top],
+      ["right", right],
+      ["bottom", bottom],
+      ["left", left]
+    ]) {
+      if (val !== undefined) {
+        borders[side] = val;
+        hasExplicitBorders = true;
+      }
+    }
+    return hasExplicitBorders ? { borders, hasExplicitBorders } : null;
+  }
+  function formatTableNumberCell(rawStr, fmt) {
+    if (!fmt || Number(fmt.formatType) !== 256)
+      return rawStr;
+    const str = String(rawStr ?? "").trim();
+    if (!/^-?\d+(?:\.\d+)?$/.test(str))
+      return rawStr;
+    let formatted = str;
+    const dec = Number(fmt.decimalPlaces);
+    if (Number.isInteger(dec) && dec >= 0 && dec <= 20) {
+      const num = Number(str);
+      if (Number.isFinite(num) && Math.abs(num) < 1000000000000000) {
+        formatted = num.toFixed(dec);
+      }
+    }
+    if (fmt.showThousandsSeparator === true) {
+      const [intPart, fracPart] = formatted.split(".");
+      const withCommas = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+      formatted = fracPart !== undefined ? `${withCommas}.${fracPart}` : withCommas;
+    }
+    return formatted;
+  }
+  function extractTableCellsMeta(un, modelData, rows, zoneTextStyleIds = {}) {
+    const richCells = new Map;
+    const cellStyleRefIds = new Map;
+    const textStyleRefIds = new Map;
+    const styleTableId = refId(modelData?.baseDataStore?.styleTable);
+    const styleRefByKey = new Map;
+    if (styleTableId) {
+      const styleList = (un.get(styleTableId)?.messages || []).find((m) => m?.info?.type === 6005 || m?.info?.type === 6201)?.data;
+      for (const entry of styleList?.entries || []) {
+        const sRef = refId(entry?.reference);
+        if (Number.isFinite(entry?.key) && sRef) {
+          styleRefByKey.set(Number(entry.key), sRef);
+        }
+      }
+    }
+    const fmtTableId = refId(modelData?.baseDataStore?.formatTable);
+    const formatByKey = new Map;
+    if (fmtTableId) {
+      const fmtList = (un.get(fmtTableId)?.messages || []).find((m) => m?.info?.type === 6005 || m?.info?.type === 6201)?.data;
+      for (const entry of fmtList?.entries || []) {
+        if (Number.isFinite(entry?.key) && entry?.format) {
+          formatByKey.set(Number(entry.key), entry.format);
+        }
+      }
+    }
+    const rtTableId = refId(modelData?.baseDataStore?.richTextTable);
+    const payloadStorageByKey = new Map;
+    const directPayloads = [];
+    if (rtTableId) {
+      const rtList = (un.get(rtTableId)?.messages || []).find((m) => m?.info?.type === 6005 || m?.info?.type === 6201)?.data;
+      for (const entry of rtList?.entries || []) {
+        const payloadId = refId(entry?.richTextPayload);
+        const payload = payloadId ? (un.get(payloadId)?.messages || []).find((m) => m?.info?.type === 6218)?.data : null;
+        const storageId = refId(payload?.storage);
+        if (!payload || !storageId)
+          continue;
+        if (payload.cellid) {
+          const coord = decodeCellId(payload.cellid);
+          if (coord && rows[coord.row]?.[coord.col] !== undefined) {
+            directPayloads.push({ row: coord.row, col: coord.col, storageId });
+          }
+        }
+        if (Number.isFinite(entry?.key)) {
+          payloadStorageByKey.set(Number(entry.key), storageId);
+        }
+      }
+    }
+    const rowCount = Number(modelData?.numberOfRows || rows.length);
+    const hdrRows = Number(modelData?.numberOfHeaderRows || 0);
+    const hdrCols = Number(modelData?.numberOfHeaderColumns || 0);
+    const footerRows = Number(modelData?.numberOfFooterRows || 0);
+    const defaultTsForCell = (r, c) => {
+      if (footerRows > 0 && r >= rowCount - footerRows)
+        return zoneTextStyleIds.footer;
+      if (r < hdrRows)
+        return zoneTextStyleIds.headerRow;
+      if (c < hdrCols)
+        return zoneTextStyleIds.headerCol;
+      return zoneTextStyleIds.body;
+    };
+    const tileSize = Math.max(1, Number(modelData?.baseDataStore?.tiles?.tileSize || 256));
+    for (const tileRef of modelData?.baseDataStore?.tiles?.tiles || []) {
+      const tileId = refId(tileRef?.tile);
+      const tileData = tileId ? (un.get(tileId)?.messages || []).find((m) => m?.info?.type === 6002)?.data : null;
+      const baseRow = Number(tileRef?.tileid || 0) * tileSize;
+      for (const rInfo of tileData?.rowInfos || []) {
+        const r = baseRow + Number(rInfo?.tileRowIndex || 0);
+        const buf = rInfo?.cellStorageBuffer;
+        const offs = rInfo?.cellOffsets;
+        if (!rows[r] || !buf?.length || !offs?.length)
+          continue;
+        const wide = Boolean(rInfo?.hasWideOffsets);
+        const stride = wide ? 4 : 2;
+        const sentinel = wide ? 4294967295 : 65535;
+        const dv = new DataView(offs.buffer, offs.byteOffset, offs.byteLength);
+        const present = [];
+        for (let c = 0;c < Math.min(rows[r].length, Math.floor(offs.length / stride)); c++) {
+          const off = wide ? dv.getUint32(c * 4, true) : dv.getUint16(c * 2, true);
+          if (off < sentinel)
+            present.push({ col: c, off });
+        }
+        for (let i = 0;i < present.length; i++) {
+          const cur = present[i];
+          const end = i + 1 < present.length ? present[i + 1].off : buf.length;
+          const cellLen = end - cur.off;
+          if (cellLen < 12 || buf[cur.off] !== 5)
+            continue;
+          const cellType = buf[cur.off + 1];
+          const cDv = new DataView(buf.buffer, buf.byteOffset + cur.off, cellLen);
+          const flags = cDv.getUint32(8, true);
+          let pos = 12;
+          if (flags & 1)
+            pos += 16;
+          if (flags & 2) {
+            if (cellType === 5 && pos + 8 <= cellLen) {
+              const formatted = formatAppleSecondsDate(cDv.getFloat64(pos, true));
+              if (formatted && !rows[r][cur.col])
+                rows[r][cur.col] = formatted;
+            }
+            pos += 8;
+          }
+          if (flags & 4)
+            pos += 8;
+          let stringOrLegacyRtId = null;
+          if (flags & 8) {
+            if (pos + 4 <= cellLen)
+              stringOrLegacyRtId = cDv.getUint32(pos, true);
+            pos += 4;
+          }
+          let richTextId = null;
+          if (flags & 16) {
+            if (pos + 4 <= cellLen)
+              richTextId = cDv.getUint32(pos, true);
+            pos += 4;
+          }
+          if (flags & 32) {
+            if (pos + 4 <= cellLen) {
+              const csId = styleRefByKey.get(cDv.getUint32(pos, true));
+              if (csId)
+                cellStyleRefIds.set(`${r},${cur.col}`, csId);
+            }
+            pos += 4;
+          }
+          let cellTsId;
+          if (flags & 64) {
+            if (pos + 4 <= cellLen) {
+              cellTsId = styleRefByKey.get(cDv.getUint32(pos, true));
+              if (cellTsId)
+                textStyleRefIds.set(`${r},${cur.col}`, cellTsId);
+            }
+            pos += 4;
+          }
+          for (const skipBit of [128, 256, 512, 1024, 2048]) {
+            if (flags & skipBit)
+              pos += 4;
+          }
+          let baseFmtId = null;
+          if (flags & 4096) {
+            if (pos + 4 <= cellLen)
+              baseFmtId = cDv.getUint32(pos, true);
+            pos += 4;
+          }
+          let numberFmtId = null;
+          if (flags & 8192) {
+            if (pos + 4 <= cellLen)
+              numberFmtId = cDv.getUint32(pos, true);
+            pos += 4;
+          }
+          if ((cellType === 2 || cellType === 10) && rows[r][cur.col]) {
+            const numFmt = numberFmtId !== null ? formatByKey.get(numberFmtId) : null;
+            const baseFmt = baseFmtId !== null ? formatByKey.get(baseFmtId) : null;
+            const fmt = numFmt && Number(numFmt.formatType) === 256 ? numFmt : baseFmt;
+            if (fmt)
+              rows[r][cur.col] = formatTableNumberCell(rows[r][cur.col], fmt);
+          }
+          if (cellType === 9) {
+            const rtKey = richTextId ?? stringOrLegacyRtId;
+            const storageId = rtKey !== null ? payloadStorageByKey.get(rtKey) : undefined;
+            if (storageId) {
+              const rich = extractRichText(un, storageId, {
+                defaultParaStyleId: cellTsId || defaultTsForCell(r, cur.col)
+              });
+              if (rich?.plainText) {
+                rows[r][cur.col] = rich.plainText;
+                richCells.set(`${r},${cur.col}`, rich);
+              }
+            }
+          }
+        }
+      }
+    }
+    for (const dp of directPayloads) {
+      const cellKey = `${dp.row},${dp.col}`;
+      if (richCells.has(cellKey))
+        continue;
+      const rich = extractRichText(un, dp.storageId, {
+        defaultParaStyleId: textStyleRefIds.get(cellKey) || defaultTsForCell(dp.row, dp.col)
+      });
+      if (rich?.plainText && !rows[dp.row][dp.col]) {
+        rows[dp.row][dp.col] = rich.plainText;
+        richCells.set(cellKey, rich);
+      }
+    }
+    return { richCells, cellStyleRefIds, textStyleRefIds };
+  }
+  function extractTableItem(un, helpers, drawableId, data, geom, pos, inheritedOpacity, zIndex) {
+    const modelId = refId(data?.tableModel);
+    const modelData = modelId ? (un.get(modelId)?.messages || []).find((m) => m?.info?.type === 6001)?.data : null;
+    const rowCount = Math.max(0, Number(modelData?.numberOfRows || 0));
+    const colCount = Math.max(0, Number(modelData?.numberOfColumns || 0));
+    if (!geom || !modelData || rowCount <= 0 || colCount <= 0)
+      return null;
+    const geomW = Number(geom.size?.width || 0);
+    const geomH = Number(geom.size?.height || 0);
+    const rawRows = helpers.parseTableRows(un, modelData);
+    const cellsMeta = extractTableCellsMeta(un, modelData, rawRows, {
+      body: refId(modelData.bodyTextStyle),
+      headerRow: refId(modelData.headerRowTextStyle),
+      headerCol: refId(modelData.headerColumnTextStyle),
+      footer: refId(modelData.footerRowTextStyle)
+    });
+    const rawRichCells = cellsMeta.richCells;
+    const banding = extractTableBanding(un, modelData);
+    const sidecarBorders = extractStrokeSidecar(un, modelData);
+    const tableNameEnabled = modelData.tableNameEnabled === true;
+    const tableName = typeof modelData.tableName === "string" ? modelData.tableName : "";
+    const hasTableName = tableNameEnabled && tableName.length > 0;
+    const tableNameTextStyle = hasTableName ? resolveCharParaStyle(un, refId(modelData.tableNameStyle)) : null;
+    const tableNameShapeStyle = hasTableName ? resolveShapeStyle(un, refId(modelData.tableNameShapeStyle)) : null;
+    const rawTitleH = Number(modelData.tableNameHeight || 0);
+    const tableNameHeight = hasTableName ? rawTitleH > 0 ? rawTitleH : Math.max(24, Math.round(Number(tableNameTextStyle?.fontSize || 18) * 1.6)) : 0;
+    const bodyTargetH = geomH > 0 ? Math.max(0, geomH - tableNameHeight) : 0;
+    const colMeta = extractTableHeaderMeta(un, modelData?.baseDataStore?.columnHeaders, colCount, Number(modelData.defaultColumnWidth || 98), geomW);
+    const rowMeta = extractTableHeaderMeta(un, modelData?.baseDataStore?.rowHeaders, rowCount, Number(modelData.defaultRowHeight || 22), bodyTargetH);
+    const visibleRowIdx = [];
+    for (let r = 0;r < rowCount; r++) {
+      if (!rowMeta.hiddenIndices.has(r))
+        visibleRowIdx.push(r);
+    }
+    const visibleColIdx = [];
+    for (let c = 0;c < colCount; c++) {
+      if (!colMeta.hiddenIndices.has(c))
+        visibleColIdx.push(c);
+    }
+    const rows = visibleRowIdx.map((r) => visibleColIdx.map((c) => rawRows[r]?.[c] ?? ""));
+    const rawMerges = extractTableMerges(un, modelData, rowCount, colCount);
+    const rowMap = new Map(visibleRowIdx.map((origR, newR) => [origR, newR]));
+    const colMap = new Map(visibleColIdx.map((origC, newC) => [origC, newC]));
+    const merges = rawMerges.map((m) => {
+      const nr = rowMap.get(m.row);
+      const nc = colMap.get(m.col);
+      if (nr === undefined || nc === undefined)
+        return null;
+      let nrSpan = 0;
+      for (let rr = m.row;rr < m.row + m.rowSpan; rr++) {
+        if (rowMap.has(rr))
+          nrSpan++;
+      }
+      let ncSpan = 0;
+      for (let cc = m.col;cc < m.col + m.colSpan; cc++) {
+        if (colMap.has(cc))
+          ncSpan++;
+      }
+      return nrSpan > 0 && ncSpan > 0 ? { row: nr, col: nc, rowSpan: nrSpan, colSpan: ncSpan } : null;
+    }).filter((m) => m !== null);
+    const mergeSpanByHead = new Map(merges.map((m) => [`${m.row},${m.col}`, m]));
+    const hdrRows = Number(modelData.numberOfHeaderRows || 0);
+    const hdrCols = Number(modelData.numberOfHeaderColumns || 0);
+    const footerRows = Number(modelData.numberOfFooterRows || 0);
+    const bodyCs = resolveCellStyle(un, refId(modelData.bodyCellStyle));
+    const hdrRowCs = resolveCellStyle(un, refId(modelData.headerRowStyle));
+    const hdrColCs = resolveCellStyle(un, refId(modelData.headerColumnStyle));
+    const ftrRowCs = resolveCellStyle(un, refId(modelData.footerRowStyle));
+    const bodyTs = resolveCharParaStyle(un, refId(modelData.bodyTextStyle));
+    const hdrRowTs = resolveCharParaStyle(un, refId(modelData.headerRowTextStyle));
+    const hdrColTs = resolveCharParaStyle(un, refId(modelData.headerColumnTextStyle));
+    const ftrRowTs = resolveCharParaStyle(un, refId(modelData.footerRowTextStyle));
+    let hasAnyCustomStyle = false;
+    const cellStyles = visibleRowIdx.map((r, vr) => visibleColIdx.map((c, vc) => {
+      const isFooter = footerRows > 0 && r >= rowCount - footerRows;
+      const isHdrRow = r < hdrRows;
+      const isHdrCol = c < hdrCols;
+      const baseCs = isFooter ? ftrRowCs : isHdrRow ? hdrRowCs : isHdrCol ? hdrColCs : bodyCs;
+      const baseTs = isFooter ? ftrRowTs : isHdrRow ? hdrRowTs : isHdrCol ? hdrColTs : bodyTs;
+      const rowCs = resolveCellStyle(un, rowMeta.cellStyleIds[r]);
+      const colCs = resolveCellStyle(un, colMeta.cellStyleIds[c]);
+      const cellCs = resolveCellStyle(un, cellsMeta.cellStyleRefIds.get(`${r},${c}`));
+      const rowTs = resolveCharParaStyle(un, rowMeta.textStyleIds[r]);
+      const colTs = resolveCharParaStyle(un, colMeta.textStyleIds[c]);
+      const cellTs = resolveCharParaStyle(un, cellsMeta.textStyleRefIds.get(`${r},${c}`));
+      const merged = mergeTriStateObject(baseTs, rowTs, colTs, cellTs, baseCs, rowCs, colCs, cellCs);
+      const mergeHead = mergeSpanByHead.get(`${vr},${vc}`);
+      const vrBottom = mergeHead ? Math.min(visibleRowIdx.length - 1, vr + mergeHead.rowSpan - 1) : vr;
+      const vcRight = mergeHead ? Math.min(visibleColIdx.length - 1, vc + mergeHead.colSpan - 1) : vc;
+      const gridEdge = resolveTableGridCellBorders(banding.tableStyle, vr, vc, vrBottom, vcRight, visibleRowIdx, visibleColIdx, rowCount, hdrRows, hdrCols, footerRows);
+      const rBot = visibleRowIdx[vrBottom];
+      const cRight = visibleColIdx[vcRight];
+      const scTop = sidecarBorders?.get(`${r},${c}`)?.top;
+      const scLeft = sidecarBorders?.get(`${r},${c}`)?.left;
+      const scBottom = sidecarBorders?.get(`${rBot},${c}`)?.bottom;
+      const scRight = sidecarBorders?.get(`${r},${cRight}`)?.right;
+      const sidecarSrc = scTop !== undefined || scLeft !== undefined || scBottom !== undefined || scRight !== undefined ? {
+        hasExplicitBorders: true,
+        borders: { top: scTop, right: scRight, bottom: scBottom, left: scLeft }
+      } : null;
+      const mergedBorders = {};
+      let hasExplicitBorders = false;
+      for (const src of [gridEdge, baseCs, rowCs, colCs, cellCs, sidecarSrc]) {
+        if (src?.hasExplicitBorders)
+          hasExplicitBorders = true;
+        if (src?.borders && typeof src.borders === "object") {
+          for (const side of ["top", "right", "bottom", "left"]) {
+            if (src.borders[side] !== undefined) {
+              mergedBorders[side] = src.borders[side];
+            }
+          }
+        }
+      }
+      const borders = materializeBorders(mergedBorders, hasExplicitBorders);
+      if (Object.keys(merged).length === 0 && !hasExplicitBorders)
+        return null;
+      hasAnyCustomStyle = true;
+      const hasFillValue = Boolean(merged.fillColor || merged.fillGradient);
+      const explicitCellTransparent = Boolean(!hasFillValue && (cellCs?.hasExplicitFill || rowCs?.hasExplicitFill || colCs?.hasExplicitFill));
+      return {
+        fillColor: merged.fillColor || null,
+        fillGradient: merged.fillGradient || null,
+        transparentFill: Boolean(merged.hasExplicitFill && !hasFillValue),
+        cellTransparentFill: explicitCellTransparent,
+        borderColor: merged.borderColor || null,
+        borders,
+        color: merged.color || merged.tsdFillColor || null,
+        fontSize: merged.fontSize || null,
+        fontName: merged.fontName || null,
+        bold: typeof merged.bold === "boolean" ? merged.bold : undefined,
+        italic: typeof merged.italic === "boolean" ? merged.italic : undefined,
+        align: merged.align || null,
+        verticalAlign: merged.verticalAlign || null,
+        padding: merged.padding || null,
+        textWrap: typeof merged.textWrap === "boolean" ? merged.textWrap : undefined,
+        tabs: Array.isArray(merged.tabs) ? merged.tabs : null,
+        defaultTabStops: Number.isFinite(merged.defaultTabStops) ? Number(merged.defaultTabStops) : 0,
+        decimalTab: typeof merged.decimalTab === "string" ? merged.decimalTab : null
+      };
+    }));
+    const richCells = visibleRowIdx.map((origR) => visibleColIdx.map((origC) => {
+      const rich = rawRichCells.get(`${origR},${origC}`);
+      if (!rich)
+        return null;
+      return {
+        plainText: rich.plainText,
+        paragraphs: rich.paragraphs,
+        align: rich.align,
+        lineHeight: rich.lineHeight,
+        lineSpacing: rich.lineSpacing,
+        fontSize: rich.fontSize,
+        color: rich.color
+      };
+    }));
+    const hasRichCells = richCells.some((row) => row.some(Boolean));
+    const tableItem = {
+      id: drawableId,
+      kind: "table",
+      zIndex,
+      x: pos.x,
+      y: pos.y,
+      angle: pos.angleDeg,
+      width: geomW || colMeta.sizes.reduce((s, w) => s + w, 0),
+      height: geomH || tableNameHeight + rowMeta.sizes.reduce((s, h) => s + h, 0),
+      rows,
+      cellStyles: hasAnyCustomStyle ? cellStyles : undefined,
+      richCells: hasRichCells ? richCells : undefined,
+      columnWidths: colMeta.sizes,
+      rowHeights: rowMeta.sizes,
+      merges,
+      headerRows: visibleRowIdx.filter((r) => r < hdrRows).length,
+      headerColumns: visibleColIdx.filter((c) => c < hdrCols).length,
+      alternatingRows: banding.alternatingRows,
+      bandedFillColor: banding.bandedFillColor,
+      fontSize: 28,
+      inheritedOpacity
+    };
+    if (hasTableName) {
+      tableItem.tableName = tableName;
+      tableItem.tableNameEnabled = true;
+      tableItem.tableNameHeight = tableNameHeight;
+      tableItem.tableNameBorderEnabled = modelData.tableNameBorderEnabled === true;
+      if (tableNameTextStyle && Object.keys(tableNameTextStyle).length > 0) {
+        tableItem.tableNameTextStyle = tableNameTextStyle;
+      }
+      if (tableNameShapeStyle && Object.keys(tableNameShapeStyle).length > 0) {
+        tableItem.tableNameShapeStyle = tableNameShapeStyle;
+      }
+    }
+    return tableItem;
+  }
+
+  // src/rich_keynote_extractor.ts
+  var DEFAULT_SCENE_WIDTH = 1920;
+  var DEFAULT_SCENE_HEIGHT = 1080;
+  var KNOWN_DRAWABLE_TYPES = new Set([7, 12, 2011, 3004, 3005, 3007, 3008, 3009, 5021, 6000]);
+  function pickNaturalSize(pathsource, type, data) {
+    return pathsource?.bezierPathSource?.naturalSize || pathsource?.connectionLinePathSource?.super?.naturalSize || pathsource?.editableBezierPathSource?.naturalSize || pathsource?.calloutPathSource?.naturalSize || pathsource?.scalarPathSource?.naturalSize || pathsource?.pointPathSource?.naturalSize || (type === 3005 || type === 3007 ? data.naturalSize || data.originalSize : undefined);
+  }
+  function applyDirectLineEndOverrides(shapeStyle, data) {
+    const directHead = data?.headLineEnd || data?.super?.headLineEnd || data?.super?.super?.headLineEnd;
+    if (directHead && typeof directHead === "object") {
+      shapeStyle.headLineEnd = parseLineEnd(directHead);
+    }
+    const directTail = data?.tailLineEnd || data?.super?.tailLineEnd || data?.super?.super?.tailLineEnd;
+    if (directTail && typeof directTail === "object") {
+      shapeStyle.tailLineEnd = parseLineEnd(directTail);
+    }
+  }
+  function extractDrawableHyperlink(data) {
+    let cur = data;
+    for (let depth = 0;depth < 6 && cur && typeof cur === "object"; depth++) {
+      if (typeof cur.hyperlinkUrl === "string") {
+        const trimmed = cur.hyperlinkUrl.trim();
+        if (trimmed)
+          return trimmed;
+      }
+      cur = cur.super;
+    }
+    return null;
+  }
+  function buildMediaStyle(shapeStyle) {
+    const hasMediaDecoration = shapeStyle.strokeWidth > 0 || Boolean(shapeStyle.frame?.frameName) || Boolean(shapeStyle.patternedStroke?.patternName) || Boolean(shapeStyle.shadow) || Boolean(shapeStyle.reflection);
+    if (!hasMediaDecoration)
+      return null;
+    const out = {
+      strokeColor: shapeStyle.strokeColor || null,
+      strokeWidth: shapeStyle.strokeWidth || 0,
+      strokeCap: shapeStyle.strokeCap || null,
+      strokeJoin: shapeStyle.strokeJoin || null,
+      miterLimit: shapeStyle.miterLimit || null,
+      dashPattern: shapeStyle.dashPattern || null,
+      smartStroke: shapeStyle.smartStroke || null,
+      shadow: shapeStyle.shadow || null,
+      reflection: shapeStyle.reflection || null
+    };
+    if (shapeStyle.frame?.frameName)
+      out.frame = shapeStyle.frame;
+    if (shapeStyle.patternedStroke?.patternName)
+      out.patternedStroke = shapeStyle.patternedStroke;
+    return out;
+  }
+
+  class RichKeynoteExtractor {
+    static async extractDocument(inputBytes) {
+      const parser = globalThis.ManabaExtIworkParser || globalThis.Key2Pdf?.__rawIworkParser;
+      if (!parser?.__decodeRaw) {
+        throw new Error("iwork_parser_raw_bridge_unavailable");
+      }
+      const buffer = inputBytes instanceof Uint8Array ? inputBytes.buffer.slice(inputBytes.byteOffset, inputBytes.byteOffset + inputBytes.byteLength) : inputBytes;
+      const decoded = await parser.__decodeRaw(buffer);
+      const { zip, limits, objects: un, decodedMessages, skippedFrames, helpers } = decoded;
+      const docMsg = [...un.values()].flatMap((entry) => entry.messages || []).find((m) => m?.info?.type === 2)?.data;
+      const slideNodeIds = [];
+      const visitedNodes = new Set;
+      const collectSlideNodes = (nodeId) => {
+        if (!nodeId || visitedNodes.has(nodeId))
+          return;
+        visitedNodes.add(nodeId);
+        const nodeMsg = (un.get(nodeId)?.messages || []).find((m) => m?.info?.type === 4)?.data;
+        if (!nodeMsg)
+          return;
+        if (refId(nodeMsg.slide) && nodeMsg.isHidden !== true)
+          slideNodeIds.push(nodeId);
+        for (const childRef of nodeMsg.children || []) {
+          collectSlideNodes(refId(childRef));
+        }
+      };
+      for (const sRef of docMsg?.slideTree?.slides || []) {
+        collectSlideNodes(refId(sRef));
+      }
+      collectSlideNodes(refId(docMsg?.slideTree?.rootSlideNode));
+      const sceneW = Math.max(320, Number(docMsg?.size?.width) || DEFAULT_SCENE_WIDTH);
+      const sceneH = Math.max(240, Number(docMsg?.size?.height) || DEFAULT_SCENE_HEIGHT);
+      const dataFiles = Object.keys(zip.files).filter((f) => /(?:^|\/)data\//i.test(f));
+      const mediaCache = new Map;
+      const loadMediaById = async (mediaId) => {
+        if (!mediaId)
+          return null;
+        if (mediaCache.has(mediaId))
+          return mediaCache.get(mediaId) ?? null;
+        const mediaPath = helpers.findDataFile(dataFiles, mediaId);
+        let loaded = null;
+        if (mediaPath) {
+          const fileObj = zip.file?.(mediaPath);
+          if (fileObj) {
+            const bytes = await helpers.readZipBytes(fileObj, mediaPath, limits);
+            const mimeType = helpers.detectMime(mediaPath);
+            loaded = { bytes, mimeType };
+          }
+        }
+        mediaCache.set(mediaId, loaded);
+        return loaded;
+      };
+      const scenes = [];
+      for (const [slideIdx, nodeId] of slideNodeIds.entries()) {
+        const nodeData = (un.get(nodeId)?.messages || []).find((m) => m?.info?.type === 4)?.data;
+        const slideId = refId(nodeData?.slide);
+        const slideData = slideId ? (un.get(slideId)?.messages || []).find((m) => m?.info?.type === 5)?.data : null;
+        if (!slideData)
+          continue;
+        const masterId = refId(slideData.templateSlide) || refId(slideData.master);
+        const masterData = masterId ? (un.get(masterId)?.messages || []).find((m) => m?.info?.type === 5 || m?.info?.type === 6)?.data : null;
+        const slideStyleId = refId(slideData.style) || refId(masterData?.style);
+        const background = resolveSlideStyle(un, slideStyleId);
+        if (background.fillImage?.mediaId) {
+          const bgMedia = await loadMediaById(background.fillImage.mediaId);
+          background.fillImage = bgMedia ? { ...background.fillImage, ...bgMedia } : null;
+        }
+        const items = [];
+        const itemBoundsById = new Map;
+        const zState = { value: 0 };
+        const masterNumPhId = refId(masterData?.slideNumberPlaceholder);
+        const masterPlaceholderIds = new Set([
+          refId(masterData?.titlePlaceholder),
+          refId(masterData?.bodyPlaceholder),
+          refId(masterData?.objectPlaceholder),
+          masterNumPhId
+        ].filter((v) => Boolean(v)));
+        const slideNumPhId = refId(slideData.slideNumberPlaceholder);
+        const masterNumPhEntry = masterNumPhId ? un.get(masterNumPhId) : null;
+        const masterNumPhData = masterNumPhEntry ? (masterNumPhEntry.messages || []).find((m) => m?.info?.type === 7 || m?.info?.type === 12)?.data || null : null;
+        const walkedDrawableIds = new Set;
+        const isPlaceholderHidden = (drawableId, type, data) => {
+          if (type !== 7 && type !== 12)
+            return false;
+          const kind = Number(data?.kind || 0);
+          if (kind === 1 || slideNumPhId && drawableId === slideNumPhId) {
+            if (nodeData?.isSlideNumberVisible === false)
+              return true;
+            if (docMsg?.slideNumbersVisible === false)
+              return true;
+            if (background.slideNumberPlaceholderVisibility === false)
+              return true;
+          }
+          if (kind === 2 && background.titlePlaceholderVisibility === false)
+            return true;
+          if (kind === 3 && background.bodyPlaceholderVisibility === false)
+            return true;
+          if (kind === 4 && background.objectPlaceholderVisibility === false)
+            return true;
+          return false;
+        };
+        const walkDrawable = async (drawableId, parentTransform) => {
+          if (!drawableId)
+            return;
+          walkedDrawableIds.add(drawableId);
+          const objEntry = un.get(drawableId);
+          const primary = (objEntry?.messages || []).find((m) => m?.info?.type !== undefined && KNOWN_DRAWABLE_TYPES.has(m.info.type)) || objEntry?.messages?.[0];
+          if (!primary)
+            return;
+          const type = primary.info?.type;
+          const data = primary.data || {};
+          if (isPlaceholderHidden(drawableId, type, data))
+            return;
+          const isSlideNumPh = (type === 7 || type === 12) && (Number(data?.kind || 0) === 1 || Boolean(slideNumPhId && drawableId === slideNumPhId) || Boolean(masterNumPhId && drawableId === masterNumPhId));
+          const geom = getGeometry(data) || (isSlideNumPh && masterNumPhData ? getGeometry(masterNumPhData) : undefined);
+          const rawX = Number(geom?.position?.x || 0);
+          const rawY = Number(geom?.position?.y || 0);
+          const rawAngle = Number(geom?.angle || 0);
+          const geomW = Number(geom?.size?.width || 0);
+          const geomH = Number(geom?.size?.height || 0);
+          const pathsource = getPathSource(data) || (isSlideNumPh && masterNumPhData ? getPathSource(masterNumPhData) : undefined);
+          const natSize = pickNaturalSize(pathsource, type, data) || (isSlideNumPh && masterNumPhData ? pickNaturalSize(pathsource, type, masterNumPhData) : undefined);
+          const natW = Number(natSize?.width || 0);
+          const natH = Number(natSize?.height || 0);
+          const isTextBox = Boolean(data.isTextBox) || type === 7 || type === 12;
+          const hyperlinkUrl = extractDrawableHyperlink(data) || parentTransform?.hyperlinkUrl || null;
+          const styleObjId = getObjectStyleId(objEntry, data) || (isSlideNumPh && masterNumPhEntry ? getObjectStyleId(masterNumPhEntry, masterNumPhData) : undefined);
+          const shapeStyle = resolveShapeStyle(un, styleObjId);
+          applyDirectLineEndOverrides(shapeStyle, data);
+          if (Number.isFinite(data?.strokePatternOffsetDistance)) {
+            shapeStyle.dashOffset = Number(data.strokePatternOffsetDistance);
+          }
+          const inheritedOpacity = Math.min(1, Math.max(0, Number(parentTransform?.opacity ?? 1)));
+          const ownOpacity = Number.isFinite(shapeStyle.opacity) ? Math.min(1, Math.max(0, Number(shapeStyle.opacity))) : 1;
+          if (shapeStyle.fillImage?.mediaId) {
+            const fillMedia = await loadMediaById(shapeStyle.fillImage.mediaId);
+            shapeStyle.fillImage = fillMedia ? { ...shapeStyle.fillImage, ...fillMedia } : null;
+          }
+          const lineEps = 0.0001;
+          const hasExplicitZeroLine = !isTextBox && Boolean(geom?.size) && (geomW > lineEps && Math.abs(geomH) <= lineEps || Math.abs(geomW) <= lineEps && geomH > lineEps);
+          const resolvedW = hasExplicitZeroLine && Math.abs(geomW) <= lineEps ? 0 : geomW > 0 ? geomW : natW > 0 ? natW : sceneW;
+          const resolvedH = hasExplicitZeroLine && Math.abs(geomH) <= lineEps ? 0 : geomH > 0 ? geomH : natH > 0 ? natH : 48;
+          const pos = applyParentTransform(rawX, rawY, rawAngle, geomW || natW, geomH || natH, parentTransform);
+          if (type === 3008) {
+            const hasGroupLinkBox = Boolean(hyperlinkUrl) && geomW > 0.0001 && geomH > 0.0001;
+            if (hasGroupLinkBox) {
+              items.push({
+                id: `link-${drawableId}`,
+                kind: "link",
+                zIndex: zState.value++,
+                x: pos.x,
+                y: pos.y,
+                width: resolvedW,
+                height: resolvedH,
+                angle: pos.angleDeg,
+                hyperlinkUrl
+              });
+            }
+            const nextTransform = {
+              offsetX: pos.x,
+              offsetY: pos.y,
+              width: geomW,
+              height: geomH,
+              angleDeg: pos.angleDeg,
+              opacity: inheritedOpacity * ownOpacity,
+              hyperlinkUrl: hasGroupLinkBox ? null : hyperlinkUrl
+            };
+            for (const childRef of data.children || []) {
+              await walkDrawable(refId(childRef), nextTransform);
+            }
+            return;
+          }
+          itemBoundsById.set(drawableId, {
+            x: pos.x,
+            y: pos.y,
+            width: resolvedW,
+            height: resolvedH,
+            angle: pos.angleDeg
+          });
+          if (type === 3005 || type === 3007) {
+            const mediaId = type === 3007 ? data.audioOnly ? refId(data.audioOnlyImageData) || refId(data.databaseAudioOnlyImageData) || refId(data.posterImageData) || refId(data.databasePosterImageData) : refId(data.posterImageData) || refId(data.databasePosterImageData) || refId(data.audioOnlyImageData) || refId(data.databaseAudioOnlyImageData) : refId(data.adjustedImageData) || refId(data.enhancedImageData) || refId(data.data) || refId(data.databaseData);
+            const media = await loadMediaById(mediaId);
+            let thumbnailMedia = null;
+            if (type === 3005) {
+              const thumbId = refId(data.thumbnailAdjustedImageData) || refId(data.thumbnailData) || refId(data.databaseThumbnailData);
+              if (thumbId)
+                thumbnailMedia = await loadMediaById(thumbId);
+            }
+            let maskRect = null;
+            let maskPath = null;
+            let maskAngle = 0;
+            let instantAlphaPath = null;
+            if (type === 3005) {
+              const maskId = refId(data.mask);
+              if (maskId) {
+                const maskMsg = (un.get(maskId)?.messages || []).find((m) => m?.info?.type === 3006)?.data;
+                const maskGeom = getGeometry(maskMsg);
+                maskAngle = Number(maskGeom?.angle || 0);
+                if (maskGeom && maskGeom.size?.width > 0 && maskGeom.size?.height > 0) {
+                  maskRect = {
+                    x: Number(maskGeom.position?.x || 0),
+                    y: Number(maskGeom.position?.y || 0),
+                    width: Number(maskGeom.size.width),
+                    height: Number(maskGeom.size.height)
+                  };
+                }
+                const mp = maskMsg?.pathsource || getPathSource(maskMsg);
+                if (mp) {
+                  const mw = maskRect?.width || resolvedW;
+                  const mh = maskRect?.height || resolvedH;
+                  maskPath = extractPathElements(mp, mw, mh);
+                }
+              }
+              if (data.instantAlphaPath?.elements?.length) {
+                const iaNatW = Number(data.naturalSize?.width || resolvedW) || resolvedW;
+                const iaNatH = Number(data.naturalSize?.height || resolvedH) || resolvedH;
+                instantAlphaPath = {
+                  isConnection: false,
+                  elements: data.instantAlphaPath.elements.map((el) => ({
+                    type: Number(el.type),
+                    points: (el.points || []).map((pt) => ({
+                      x: Number(pt.x || 0),
+                      y: Number(pt.y || 0)
+                    }))
+                  })),
+                  naturalWidth: iaNatW,
+                  naturalHeight: iaNatH,
+                  targetWidth: resolvedW,
+                  targetHeight: resolvedH,
+                  horizontalFlip: false,
+                  verticalFlip: false
+                };
+              }
+            }
+            const thumbnailBytes = thumbnailMedia?.bytes || null;
+            const thumbnailMimeType = thumbnailMedia?.mimeType || "image/png";
+            items.push({
+              id: drawableId,
+              kind: "image",
+              zIndex: zState.value++,
+              x: pos.x,
+              y: pos.y,
+              width: resolvedW,
+              height: resolvedH,
+              angle: pos.angleDeg,
+              opacity: Number.isFinite(shapeStyle.opacity) ? shapeStyle.opacity : 1,
+              inheritedOpacity,
+              mediaStyle: buildMediaStyle(shapeStyle),
+              maskRect,
+              maskPath,
+              maskAngle,
+              instantAlphaPath,
+              bytes: media?.bytes || null,
+              mimeType: media?.mimeType || "image/png",
+              thumbnailBytes,
+              thumbnailMimeType,
+              fallbackBytes: thumbnailBytes,
+              fallbackMimeType: thumbnailMimeType,
+              hyperlinkUrl
+            });
+            return;
+          }
+          if (type === 5021) {
+            const chart = helpers.parseChart(data);
+            if (chart) {
+              const chartCtx = parseChartContext(data);
+              const detailedType = mapChartTypeCode(chartCtx?.chartType);
+              const baseChart = detailedType ? { ...chart, type: detailedType } : chart;
+              const details = extractChartDetails(un, data, resolvedW, resolvedH, baseChart.type, {
+                parsed: chartCtx
+              });
+              const { seriesColors, ...chartExtra } = details;
+              if (Array.isArray(seriesColors) && seriesColors.some(Boolean)) {
+                baseChart.series = baseChart.series.map((s, i) => seriesColors[i] ? { ...s, color: seriesColors[i] } : s);
+              }
+              items.push({
+                id: drawableId,
+                kind: "chart",
+                zIndex: zState.value++,
+                x: pos.x,
+                y: pos.y,
+                width: resolvedW,
+                height: resolvedH,
+                angle: pos.angleDeg,
+                inheritedOpacity,
+                chart: { ...baseChart, ...chartExtra },
+                hyperlinkUrl
+              });
+            }
+            return;
+          }
+          if (type === 6000) {
+            const tableItem = extractTableItem(un, helpers, drawableId, data, geom, pos, inheritedOpacity, zState.value);
+            if (tableItem) {
+              if (hyperlinkUrl)
+                tableItem.hyperlinkUrl = hyperlinkUrl;
+              zState.value++;
+              items.push(tableItem);
+            }
+            return;
+          }
+          if (type === 3009) {
+            const pathInfo = extractPathElements(pathsource, resolvedW, resolvedH);
+            if (pathInfo) {
+              items.push({
+                id: drawableId,
+                kind: "connection",
+                zIndex: zState.value++,
+                x: pos.x,
+                y: pos.y,
+                width: resolvedW,
+                height: resolvedH,
+                angle: pos.angleDeg,
+                connectedFromId: refId(data.connectedFrom),
+                connectedToId: refId(data.connectedTo),
+                pathInfo,
+                shapeStyle,
+                inheritedOpacity,
+                hyperlinkUrl
+              });
+            }
+            return;
+          }
+          const storageId = getStorageId(data) || (isSlideNumPh && masterNumPhData ? getStorageId(masterNumPhData) : undefined);
+          const defaultParaStyleId = shapeStyle?.paragraphStyle || undefined;
+          const richText = extractRichText(un, storageId, {
+            slideNumber: slideIdx + 1,
+            isPlaceholder: type === 7 || type === 12,
+            isSlideNumberPlaceholder: isSlideNumPh,
+            defaultFontSize: data.kind === 2 ? 48 : data.kind === 3 ? 28 : 24,
+            defaultBold: data.kind === 2,
+            defaultParaStyleId
+          });
+          const effectiveVerticalAlign = richText?.layoutStyle?.verticalAlign || shapeStyle.verticalAlign;
+          const effectivePadding = richText?.layoutStyle?.padding || shapeStyle.padding;
+          const hasVisibleShape = Boolean(shapeStyle.fillColor) || Boolean(shapeStyle.fillGradient) || Boolean(shapeStyle.fillImage?.bytes) || Boolean(shapeStyle.shadow) || Boolean(shapeStyle.frame?.frameName) || Boolean(shapeStyle.patternedStroke?.patternName) || shapeStyle.strokeWidth > 0 || Boolean(shapeStyle.headLineEnd) || Boolean(shapeStyle.tailLineEnd);
+          const pathInfo = hasVisibleShape ? extractPathElements(pathsource, resolvedW, resolvedH) : null;
+          let resolvedX = pos.x;
+          let resolvedY = pos.y;
+          if (richText) {
+            if (geomW === 0 && natW > 0) {
+              if (richText.align === "center")
+                resolvedX = pos.x - natW / 2;
+              else if (richText.align === "right")
+                resolvedX = pos.x - natW;
+            }
+            if (geomH === 0 && natH > 0) {
+              if (effectiveVerticalAlign === "middle")
+                resolvedY = pos.y - natH / 2;
+              else if (effectiveVerticalAlign === "bottom")
+                resolvedY = pos.y - natH;
+            }
+            itemBoundsById.set(drawableId, {
+              x: resolvedX,
+              y: resolvedY,
+              width: resolvedW,
+              height: resolvedH,
+              angle: pos.angleDeg
+            });
+          }
+          const hasExplicitBox = geomW > 0.0001 && geomH > 0.0001;
+          const isAutoSizedShapeText = Boolean(richText) && (geomW <= 0.0001 || geomH <= 0.0001) && !hasExplicitZeroLine;
+          const emittedShape = hasVisibleShape && !isAutoSizedShapeText;
+          if (emittedShape) {
+            items.push({
+              id: drawableId,
+              kind: "shape",
+              zIndex: zState.value++,
+              x: resolvedX,
+              y: resolvedY,
+              width: resolvedW,
+              height: resolvedH,
+              angle: pos.angleDeg,
+              shapeStyle,
+              pathInfo,
+              isLine: hasExplicitZeroLine,
+              inheritedOpacity,
+              hyperlinkUrl
+            });
+          }
+          if (richText) {
+            const { layoutStyle: layoutSt, ...richTextFields } = richText;
+            const columns = layoutSt?.columns !== undefined ? layoutSt.columns : shapeStyle.columns ?? null;
+            const shrinkToFit = layoutSt?.shrinkToFit ?? Boolean(shapeStyle.shrinkToFit);
+            items.push({
+              id: `text-${drawableId}`,
+              kind: "text",
+              zIndex: zState.value++,
+              x: pos.x,
+              y: pos.y,
+              resolvedX,
+              resolvedY,
+              width: resolvedW,
+              height: resolvedH,
+              geomWidth: geomW,
+              geomHeight: geomH,
+              hasExplicitBox,
+              naturalWidth: natW,
+              naturalHeight: natH,
+              angle: pos.angleDeg,
+              opacity: ownOpacity,
+              inheritedOpacity,
+              padding: effectivePadding,
+              verticalAlign: effectiveVerticalAlign,
+              shrinkToFit,
+              columns,
+              columnContinuous: Boolean(layoutSt?.continuous),
+              boxShapeStyle: isAutoSizedShapeText && hasVisibleShape ? shapeStyle : null,
+              shapeFillColor: shapeStyle.fillColor || null,
+              shapeFillGradient: shapeStyle.fillGradient || null,
+              hyperlinkUrl: emittedShape ? null : hyperlinkUrl,
+              ...richTextFields
+            });
+          } else if (!emittedShape && hyperlinkUrl && resolvedW > 0 && resolvedH > 0) {
+            items.push({
+              id: `link-${drawableId}`,
+              kind: "link",
+              zIndex: zState.value++,
+              x: resolvedX,
+              y: resolvedY,
+              width: resolvedW,
+              height: resolvedH,
+              angle: pos.angleDeg,
+              hyperlinkUrl
+            });
+          }
+        };
+        const rootTransform = { offsetX: 0, offsetY: 0, angleDeg: 0, opacity: 1 };
+        const masterDrawableSet = new Set;
+        if (masterData) {
+          for (const dRef of masterData.drawablesZOrder || masterData.ownedDrawables || []) {
+            const dId = refId(dRef);
+            if (!dId)
+              continue;
+            masterDrawableSet.add(dId);
+            if (masterPlaceholderIds.has(dId))
+              continue;
+            await walkDrawable(dId, rootTransform);
+          }
+        }
+        for (const dRef of slideData.drawablesZOrder || slideData.ownedDrawables || []) {
+          await walkDrawable(refId(dRef), rootTransform);
+        }
+        if (slideNumPhId && !walkedDrawableIds.has(slideNumPhId)) {
+          await walkDrawable(slideNumPhId, rootTransform);
+        } else if (!slideNumPhId && masterNumPhId && !walkedDrawableIds.has(masterNumPhId) && (nodeData?.isSlideNumberVisible === true || masterDrawableSet.has(masterNumPhId))) {
+          await walkDrawable(masterNumPhId, rootTransform);
+        }
+        for (const item of items) {
+          if (item.kind === "connection") {
+            item.fromBounds = item.connectedFromId ? itemBoundsById.get(item.connectedFromId) || null : null;
+            item.toBounds = item.connectedToId ? itemBoundsById.get(item.connectedToId) || null : null;
+          }
+        }
+        const noteId = refId(slideData.note);
+        const noteData = noteId ? (un.get(noteId)?.messages || []).find((m) => m?.info?.type === 15)?.data : null;
+        const noteRich = extractRichText(un, refId(noteData?.containedStorage), {});
+        const notes = noteRich?.plainText ? [noteRich.plainText] : [];
+        scenes.push({
+          id: `slide-${slideIdx + 1}`,
+          slideNumber: slideIdx + 1,
+          width: sceneW,
+          height: sceneH,
+          background,
+          items,
+          notes
+        });
+      }
+      return { scenes, decodedMessages, skippedFrames };
+    }
+  }
+
+  // src/index.ts
+  var PDF_MAGIC = [37, 80, 68, 70, 45];
   function isValidPdfBytes(bytes) {
     if (!(bytes instanceof Uint8Array) || bytes.length < PDF_MAGIC.length) {
       return false;
@@ -10262,67 +7926,43 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
   }
 
   class Key2Pdf {
-    /**
-     * .key バイト列をブラウザ内で直接レンダリングしマルチページ PDF を返す
-     * @param {Uint8Array} keyBytes
-     * @param {{ maxRenderWidth?: number, jpegQuality?: number, extractEmbeddedPreview?: boolean }} [options]
-     * @returns {Promise<{ ok: boolean, pdfBytes?: Uint8Array, pageCount?: number, source?: string, reason?: string }>}
-     */
     static async renderKeyToPdf(keyBytes, options = {}) {
       if (!(keyBytes instanceof Uint8Array) || keyBytes.length === 0) {
         return { ok: false, reason: "empty_input" };
       }
-
       if (options.extractEmbeddedPreview) {
         const embedded = await Key2Pdf.tryExtractEmbeddedPreview(keyBytes);
-        if (embedded.ok) return embedded;
+        if (embedded.ok)
+          return embedded;
       }
-
-      const Extractor = root.RichKeynoteExtractor;
-      const Renderer = root.CanvasRenderer;
-      if (!Extractor || !Renderer) {
-        return { ok: false, reason: "key2pdf_modules_unavailable" };
-      }
-
       let doc;
       try {
-        doc = await Extractor.extractDocument(keyBytes);
+        doc = await RichKeynoteExtractor.extractDocument(keyBytes);
       } catch (err) {
         return {
           ok: false,
-          reason: `iwork_parse_failed:${err instanceof Error ? err.message : String(err)}`,
+          reason: `iwork_parse_failed:${err instanceof Error ? err.message : String(err)}`
         };
       }
-
-      const rendered = await Renderer.renderDocumentToPdf(doc, {
+      const rendered = await CanvasRenderer.renderDocumentToPdf(doc, {
         keyBytes,
         maxRenderWidth: options.maxRenderWidth,
-        jpegQuality: options.jpegQuality,
+        jpegQuality: options.jpegQuality
       });
-      if (!rendered.ok) return rendered;
+      if (!rendered.ok)
+        return rendered;
       return {
         ...rendered,
-        source: "key2pdf-renderer",
+        source: "key2pdf-renderer"
       };
     }
-
-    /**
-     * .key 内の同梱 QuickLook/Preview.pdf を抽出する（存在しない場合は ok: false）
-     * @param {Uint8Array} keyBytes
-     * @returns {Promise<{ ok: boolean, pdfBytes?: Uint8Array, source?: string, reason?: string }>}
-     */
     static async tryExtractEmbeddedPreview(keyBytes) {
-      const ZipReaderClass = root.ZipReader || globalThis.ManabaExt?.ZipReader;
-      if (!ZipReaderClass) {
-        return { ok: false, reason: "zip_reader_unavailable" };
-      }
       let reader;
       try {
-        reader = new ZipReaderClass(keyBytes);
+        reader = new ZipReader(keyBytes);
       } catch {
         return { ok: false, reason: "invalid_key_archive" };
       }
-
       for (const cand of ["QuickLook/Preview.pdf", "Preview.pdf"]) {
         const bytes = await reader.readEntry(cand);
         if (isValidPdfBytes(bytes)) {
@@ -10339,8 +7979,20 @@ globalThis.ManabaExtIworkParser=ManabaExtIworkParser;
       return { ok: false, reason: "embedded_preview_not_found" };
     }
   }
+  var convert = Key2Pdf.renderKeyToPdf;
 
+  // src/browser.ts
+  var root = globalThis.Key2Pdf ?? {};
+  globalThis.Key2Pdf = root;
+  root.ZipReader = ZipReader;
+  root.PdfBuilder = PdfBuilder;
+  root.RichKeynoteExtractor = RichKeynoteExtractor;
+  root.CanvasRenderer = CanvasRenderer;
   root.Key2Pdf = Key2Pdf;
-  root.convert = Key2Pdf.renderKeyToPdf;
+  root.convert = convert;
   globalThis.Key2PdfEngine = Key2Pdf;
+  if (globalThis.ManabaExt) {
+    globalThis.ManabaExt.ZipReader = ZipReader;
+    globalThis.ManabaExt.PdfBuilder = PdfBuilder;
+  }
 })();
